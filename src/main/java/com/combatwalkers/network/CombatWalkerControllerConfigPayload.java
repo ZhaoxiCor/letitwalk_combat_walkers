@@ -3,7 +3,7 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerControllerBlock;
-import com.combatwalkers.content.ChairPoseConfig;
+import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import io.netty.buffer.ByteBuf;
@@ -55,7 +55,7 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
             WalkerCoreBlockEntity core = CombatWalkerControllerBlock.findWalkerCore(level, payload.controllerPos());
             if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
                 access.setConstructionMode(payload.constructionMode());
-                ChairPoseConfig.applyTorsoHeightStabilization(core, payload.torsoHeightStabilization());
+                WalkerPoseAccess.applyTorsoHeightStabilization(core, payload.torsoHeightStabilization());
             }
         });
     }

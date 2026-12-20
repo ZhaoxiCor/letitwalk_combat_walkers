@@ -1,6 +1,5 @@
 package com.combatwalkers.mixin;
 
-import com.combatwalkers.content.ChairPoseConfig;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.LegGait;
@@ -97,7 +96,7 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("HEAD"))
     private static void cbw$enterPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
-        if (!ChairPoseConfig.isTorsoHeightStabilized(be)) {
+        if (!WalkerPoseAccess.torsoHeightStabilized(be)) {
             CBW_PLAN_WALKER.set(be);
         } else {
             CBW_PLAN_WALKER.remove();
@@ -120,7 +119,7 @@ public abstract class WalkerBrainMixin {
                     ordinal = 0,
                     shift = At.Shift.AFTER))
     private static void cbw$unstableTorsoHeight(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be)) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be)) {
             return;
         }
         cbw$modifyHeightError(be, pose);
@@ -324,7 +323,7 @@ public abstract class WalkerBrainMixin {
     private static void cbw$phaseLockHighGearArmSwing(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                       Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                       long time, double run, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be) || be.gear < 2
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
                 || be.parked || be.flying || !be.upright()) {
             return;
         }

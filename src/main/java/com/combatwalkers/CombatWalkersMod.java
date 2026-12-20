@@ -8,7 +8,6 @@ import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
-import com.combatwalkers.network.PoseConfigPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import dev.letitwalk.ModContent;
 import net.minecraft.server.level.ServerLevel;
@@ -33,7 +32,6 @@ public final class CombatWalkersMod {
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
-        modBus.addListener(PoseConfigPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);

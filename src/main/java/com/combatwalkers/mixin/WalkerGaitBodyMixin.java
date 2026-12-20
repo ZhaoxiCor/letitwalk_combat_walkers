@@ -1,6 +1,6 @@
 package com.combatwalkers.mixin;
 
-import com.combatwalkers.content.ChairPoseConfig;
+import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
 import dev.letitwalk.walker.WalkerGaitBody;
@@ -36,7 +36,7 @@ public abstract class WalkerGaitBodyMixin {
     private static void cbw$addHighSpeedForwardLean(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                     Pose3dc pose, BlockPos core, Vec3 fwd, double minStand,
                                                     boolean footed, double bank, long time, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be)) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be)) {
             return;
         }
         List<LegRuntime> walking = be.walking();
@@ -64,7 +64,7 @@ public abstract class WalkerGaitBodyMixin {
     private static void cbw$dampTurnForearmSway(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                Pose3dc pose, BlockPos core, Vec3 fwd, double minStand,
                                                boolean footed, double bank, long time, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be) || be.parked || be.flying || !be.upright()) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.parked || be.flying || !be.upright()) {
             return;
         }
         double turn = Math.min(1.0, Math.abs(be.yawRate) / 0.35);

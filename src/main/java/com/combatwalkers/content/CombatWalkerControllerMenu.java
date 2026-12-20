@@ -80,7 +80,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                     Component.translatable("message.letitwalk_combat_walkers.controller_not_bound"), true);
             return;
         }
-        boolean torso = ChairPoseConfig.isTorsoHeightStabilized(core);
+        boolean torso = WalkerPoseAccess.torsoHeightStabilized(core);
         Component title = Component.translatable("gui.letitwalk_combat_walkers.title.controller");
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new CombatWalkerControllerMenu(id, inv, pos, state, torso), title),

@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Combat Walker Controller GUI: displays combat stats, hosts the Construction
- * Mode switch and the walker Pose Config page (torso height stabilization).
+ * Combat Walker Controller GUI: displays combat stats and hosts the Construction
+ * Mode and torso height stabilization switches.
  */
 public class CombatWalkerControllerScreen extends Screen implements MenuAccess<CombatWalkerControllerMenu> {
     private static final int GUI_W = 520;

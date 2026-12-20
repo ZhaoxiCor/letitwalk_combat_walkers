@@ -6,6 +6,7 @@ import com.combatwalkers.content.CombatWalkerControllerBlock;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.walker.WalkerTracker;
@@ -213,6 +214,31 @@ public final class CombatWalkerGameTests {
                 pos, state, false);
         if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.torsoHeightStabilization()) {
             h.fail("controller menu flags mismatch");
+            return;
+        }
+
+        // Pose posture setting lives on the walker core and is edited by the controller.
+        TestWalkerCore poseCore = new TestWalkerCore(pos);
+        if (!WalkerPoseAccess.torsoHeightStabilized(poseCore)) {
+            h.fail("walker torso height stabilization must default to on");
+            return;
+        }
+        WalkerPoseAccess.applyTorsoHeightStabilization(poseCore, false);
+        if (WalkerPoseAccess.torsoHeightStabilized(poseCore)) {
+            h.fail("walker pose flag was not updated");
+            return;
+        }
+        CompoundTag poseTag = new CompoundTag();
+        poseCore.write(poseTag, h.getLevel().registryAccess(), true);
+        TestWalkerCore poseRestored = new TestWalkerCore(pos);
+        poseRestored.read(poseTag, h.getLevel().registryAccess(), true);
+        if (WalkerPoseAccess.torsoHeightStabilized(poseRestored)) {
+            h.fail("walker pose flag was not persisted in block entity data");
+            return;
+        }
+        WalkerPoseAccess.applyTorsoHeightStabilization(poseRestored, true);
+        if (!WalkerPoseAccess.torsoHeightStabilized(poseRestored)) {
+            h.fail("walker pose flag could not be restored to on");
             return;
         }
 

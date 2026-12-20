@@ -1,7 +1,7 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
-import com.combatwalkers.content.ChairPoseConfig;
+import com.combatwalkers.content.WalkerPoseAccess;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.letitwalk.content.SimpleFacingBlock;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -64,7 +64,7 @@ public final class PoseWalkGameTests {
             if (on.core == null || off.core == null) {
                 return;
             }
-            ChairPoseConfig.applyTorsoHeightStabilization(off.core, false);
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
             startMotor(level, on.core);
             startMotor(level, off.core);
             on.begin(level);
@@ -105,8 +105,8 @@ public final class PoseWalkGameTests {
                 h.fail("biped fell/tipped: on=" + on.healthy + " off=" + off.healthy);
                 return;
             }
-            if (!ChairPoseConfig.isTorsoHeightStabilized(on.core)
-                    || ChairPoseConfig.isTorsoHeightStabilized(off.core)) {
+            if (!WalkerPoseAccess.torsoHeightStabilized(on.core)
+                    || WalkerPoseAccess.torsoHeightStabilized(off.core)) {
                 h.fail("walker pose flags not applied as expected");
                 return;
             }
@@ -167,7 +167,7 @@ public final class PoseWalkGameTests {
             if (on.core == null || off.core == null) {
                 return;
             }
-            ChairPoseConfig.applyTorsoHeightStabilization(off.core, false);
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
             startMotor(level, on.core);
             startMotor(level, off.core);
             on.begin(level);
@@ -256,7 +256,7 @@ public final class PoseWalkGameTests {
             if (on.core == null || off.core == null) {
                 return;
             }
-            ChairPoseConfig.applyTorsoHeightStabilization(off.core, false);
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
             startMotor(level, on.core);
             startMotor(level, off.core);
             on.begin(level);
