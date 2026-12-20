@@ -90,6 +90,7 @@ public final class ChairPilotControl {
     private static final Set<FaceRef> lastSentFaces = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
+    private static int redstoneRefreshTicks;
     // Hold bits that expire in let_it_walk unless WalkerControlPayload is refreshed within 10 ticks.
     // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
     // another input source (e.g. a redstone proxy) while no pilot key is held.
@@ -115,6 +116,7 @@ public final class ChairPilotControl {
         lastSentFaces.clear();
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
+        redstoneRefreshTicks = 0;
         limb = 0;
         limbUp = 0.0;
         limbFwd = 0.0;
@@ -152,6 +154,7 @@ public final class ChairPilotControl {
         lastSentFaces.clear();
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
+        redstoneRefreshTicks = 0;
     }
 
     public static boolean isActive() {
@@ -459,8 +462,8 @@ public final class ChairPilotControl {
 
     /**
      * REDSTONE_CHANNEL keys: while held, trigger the key's marked Create Redstone Link
-     * frequency pair (wireless redstone). The server keeps a persistent link entry for
-     * each held pair until the key is released.
+     * frequency pair (wireless redstone). Mirroring Create's Linked Controller, the
+     * payload is sent on change and refreshed every 5 ticks while held.
      */
     private static void updateRedstoneChannels(long window) {
         if (active == null) {
@@ -478,10 +481,15 @@ public final class ChairPilotControl {
                 activeRedstoneChannels.add(pair);
             }
         }
-        if (!activeRedstoneChannels.equals(lastSentRedstoneChannels)) {
+        boolean changed = !activeRedstoneChannels.equals(lastSentRedstoneChannels);
+        redstoneRefreshTicks++;
+        // Same as Create's Linked Controller: send immediately on change, then refresh
+        // pressed channels every 5 ticks; the server entries expire after 30 ticks.
+        if (changed || (!activeRedstoneChannels.isEmpty() && redstoneRefreshTicks >= 5)) {
             lastSentRedstoneChannels.clear();
             lastSentRedstoneChannels.addAll(activeRedstoneChannels);
             PacketDistributor.sendToServer(new RedstoneChannelPayload(active, new ArrayList<>(lastSentRedstoneChannels)));
+            redstoneRefreshTicks = 0;
         }
     }
 

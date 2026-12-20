@@ -17,9 +17,10 @@ import java.util.WeakHashMap;
 
 /**
  * Server-side active wireless redstone channels triggered by REDSTONE_CHANNEL keys.
- * Each held frequency pair owns a persistent Create Redstone Link entry (15 strength)
- * that lives in Create's network until the key is released, the chair is removed or the
- * player logs out. No per-tick timeout refresh is required.
+ * Mirrors Create's Linked Controller server logic: each held frequency pair owns a
+ * Create Redstone Link entry with a 30-tick countdown, refreshed by the client's 5-tick
+ * payload while the key is held. Releasing the key, timing out, removing the chair or
+ * logging out removes the entry and updates receivers back to 0.
  */
 public final class ChairRedstoneChannels {
     public record Owner(UUID player, BlockPos chair) {
@@ -28,19 +29,22 @@ public final class ChairRedstoneChannels {
         }
     }
 
+    private static final int TIMEOUT = 30;
+
     private static final class LinkEntry implements IRedstoneLinkable {
         private final BlockPos pos;
         private final Couple<Frequency> key;
-        private boolean alive = true;
+        private int countdown;
 
-        private LinkEntry(BlockPos pos, Couple<Frequency> key) {
+        private LinkEntry(BlockPos pos, Couple<Frequency> key, int countdown) {
             this.pos = pos;
             this.key = key;
+            this.countdown = countdown;
         }
 
         @Override
         public int getTransmittedStrength() {
-            return alive ? 15 : 0;
+            return countdown > 0 ? 15 : 0;
         }
 
         @Override
@@ -54,7 +58,7 @@ public final class ChairRedstoneChannels {
 
         @Override
         public boolean isAlive() {
-            return alive;
+            return countdown > 0;
         }
 
         @Override
@@ -84,9 +88,10 @@ public final class ChairRedstoneChannels {
         List<ActiveChannel> kept = new ArrayList<>();
         for (ActiveChannel channel : old) {
             if (next.contains(channel.pair())) {
+                channel.entry().countdown = TIMEOUT;
                 kept.add(channel);
             } else {
-                channel.entry().alive = false;
+                channel.entry().countdown = 0;
                 Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, channel.entry());
             }
         }
@@ -99,7 +104,7 @@ public final class ChairRedstoneChannels {
                 }
             }
             if (!present) {
-                LinkEntry entry = new LinkEntry(owner.chair(), toCouple(pair));
+                LinkEntry entry = new LinkEntry(owner.chair(), toCouple(pair), TIMEOUT);
                 kept.add(new ActiveChannel(pair, entry));
                 Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, entry);
             }
@@ -112,6 +117,42 @@ public final class ChairRedstoneChannels {
             }
         } else {
             owners.put(owner, kept);
+        }
+    }
+
+    /** Called every server tick (LevelTickEvent.Post ordering like Create's own handler). */
+    public static void tick() {
+        if (ACTIVE.isEmpty()) {
+            return;
+        }
+        for (ServerLevel level : List.copyOf(ACTIVE.keySet())) {
+            Map<Owner, List<ActiveChannel>> owners = ACTIVE.get(level);
+            if (owners == null) {
+                continue;
+            }
+            for (Owner owner : List.copyOf(owners.keySet())) {
+                List<ActiveChannel> channels = owners.get(owner);
+                if (channels == null) {
+                    continue;
+                }
+                List<ActiveChannel> remain = new ArrayList<>(channels.size());
+                for (ActiveChannel channel : channels) {
+                    channel.entry().countdown--;
+                    if (channel.entry().countdown <= 0) {
+                        Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, channel.entry());
+                    } else {
+                        remain.add(channel);
+                    }
+                }
+                if (remain.isEmpty()) {
+                    owners.remove(owner);
+                } else {
+                    owners.put(owner, remain);
+                }
+            }
+            if (owners.isEmpty()) {
+                ACTIVE.remove(level);
+            }
         }
     }
 

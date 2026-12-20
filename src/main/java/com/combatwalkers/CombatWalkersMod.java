@@ -17,6 +17,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 
 @Mod(ModRegistry.MOD_ID)
@@ -30,6 +31,7 @@ public final class CombatWalkersMod {
         modBus.addListener(OpenChairMenuPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
         }
@@ -51,5 +53,9 @@ public final class CombatWalkersMod {
     private static void onServerStopped(ServerStoppedEvent event) {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
+    }
+
+    private static void onServerTick(ServerTickEvent.Post event) {
+        ChairRedstoneChannels.tick();
     }
 }

@@ -271,20 +271,29 @@ public final class ChairGameTests {
             h.fail("frequency item pairs with identical components must compare equal");
             return;
         }
-        // Hold the key once; the server manager must refresh Create's 30-tick entries each tick.
-        com.combatwalkers.content.ChairRedstoneChannels.setActive(level, owner, List.of(firstCopy));
+        // Hold the key: client refreshes the payload every 5 ticks; entries expire after 30 unreported ticks.
+        int[] ticks = {0};
+        h.onEachTick(() -> {
+            if (ticks[0] < 45 && ticks[0] % 5 == 0) {
+                com.combatwalkers.content.ChairRedstoneChannels.setActive(level, owner, List.of(firstCopy));
+            }
+            ticks[0]++;
+        });
         h.runAfterDelay(45, () -> {
             if (receiver.zeroTicks > 0 || receiver.minStrength < 15) {
                 h.fail("redstone link signal dropped while held: zeroTicks=" + receiver.zeroTicks
                         + " min=" + receiver.minStrength);
                 return;
             }
-            com.combatwalkers.content.ChairRedstoneChannels.clear(level, owner);
-            if (receiver.strength != 0) {
-                h.fail("redstone link signal was not cleared after release: " + receiver.strength);
-                return;
-            }
-            h.succeed();
+            // Stop refreshing: like Create's ManualFrequencyEntry, the entry must expire after 30 ticks.
+            h.runAfterDelay(32, () -> {
+                if (receiver.strength != 0) {
+                    h.fail("redstone link signal did not expire after refresh stopped: " + receiver.strength);
+                    return;
+                }
+                com.combatwalkers.content.ChairRedstoneChannels.clear(level, owner);
+                h.succeed();
+            });
         });
     }
 }
