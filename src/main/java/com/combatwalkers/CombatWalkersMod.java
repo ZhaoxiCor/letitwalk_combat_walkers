@@ -42,6 +42,7 @@ public final class CombatWalkersMod {
     private static void addCreative(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey().equals(ModContent.TAB.getKey())) {
             event.accept(ModRegistry.CONTROL_CHAIR_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get());
         }
     }
 

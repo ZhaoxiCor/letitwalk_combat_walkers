@@ -1,0 +1,337 @@
+package com.combatwalkers.gametest;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.demo.DemoWalkers;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
+
+@GameTestHolder(ModRegistry.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class CombatWalkerGameTests {
+    private static final double EPS = 1.0E-6D;
+
+    private CombatWalkerGameTests() {
+    }
+
+    private static class TestWalkerCore extends WalkerCoreBlockEntity {
+        private TestWalkerCore(BlockPos pos) {
+            super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos,
+                    dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
+        }
+    }
+
+    @GameTest(template = "chair_test")
+    public static void combatWalkerStateRules(GameTestHelper h) {
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(pos);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (access.isCombatWalker()) {
+            h.fail("fresh walker must not be a combat walker");
+            return;
+        }
+        if (!access.convertToCombatWalker() || !access.isCombatWalker()) {
+            h.fail("convertToCombatWalker did not convert the walker");
+            return;
+        }
+        if (access.convertToCombatWalker()) {
+            h.fail("convertToCombatWalker must be idempotent");
+            return;
+        }
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (state == null) {
+            h.fail("combat state missing after conversion");
+            return;
+        }
+        checkStat(h, "armor", state.armor(), 20.0);
+        checkStat(h, "maxArmor", state.maxArmor(), 20.0);
+        checkStat(h, "shield", state.shield(), 20.0);
+        checkStat(h, "maxShield", state.maxShield(), 20.0);
+        checkStat(h, "capacitance", state.capacitance(), 20.0);
+        checkStat(h, "maxCapacitance", state.maxCapacitance(), 20.0);
+        checkStat(h, "cpu", state.cpu(), 20.0);
+        checkStat(h, "maxCpu", state.maxCpu(), 20.0);
+        checkStat(h, "powerGrid", state.powerGrid(), 20.0);
+        checkStat(h, "maxPowerGrid", state.maxPowerGrid(), 20.0);
+        if (state.isDestroyed()) {
+            h.fail("fresh combat walker must not be destroyed");
+            return;
+        }
+
+        if (!access.damageCombatWalker(5.0F)) {
+            h.fail("damage was not applied");
+            return;
+        }
+        checkStat(h, "shield after 5 damage", state.shield(), 15.0);
+        checkStat(h, "armor after 5 damage", state.armor(), 20.0);
+
+        // 15 shield absorbed, 3 overflows into armor.
+        access.damageCombatWalker(18.0F);
+        checkStat(h, "shield after 18 damage", state.shield(), 0.0);
+        checkStat(h, "armor after 18 damage", state.armor(), 17.0);
+
+        // Shield regenerates 0.2 per second (20 ticks); armor never regenerates.
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickRegen();
+        }
+        checkStat(h, "shield after 1s regen", state.shield(), 0.2);
+        checkStat(h, "armor after 1s regen", state.armor(), 17.0);
+
+        // While shield is present armor is untouched; overflow only applies once shield is gone.
+        access.damageCombatWalker(0.1F);
+        checkStat(h, "shield after 0.1 damage", state.shield(), 0.1);
+        checkStat(h, "armor after 0.1 damage", state.armor(), 17.0);
+        access.damageCombatWalker(0.1F);
+        checkStat(h, "shield after shield break", state.shield(), 0.0);
+        checkStat(h, "armor after shield break", state.armor(), 17.0);
+
+        access.damageCombatWalker(15.0F);
+        checkStat(h, "armor before death", state.armor(), 2.0);
+        if (state.isDestroyed()) {
+            h.fail("walker destroyed while armor remained");
+            return;
+        }
+        for (int i = 0; i < 100; i++) {
+            state.tickRegen();
+        }
+        checkStat(h, "shield after 5s regen", state.shield(), 1.0);
+        checkStat(h, "armor stays unhealed", state.armor(), 2.0);
+
+        access.damageCombatWalker(100.0F);
+        if (!state.isDestroyed() || state.armor() != 0.0) {
+            h.fail("armor reaching zero did not destroy walker: armor=" + state.armor()
+                    + " destroyed=" + state.isDestroyed());
+            return;
+        }
+        if (access.damageCombatWalker(1.0F)) {
+            h.fail("destroyed walker accepted further damage");
+            return;
+        }
+        state.tickRegen();
+        if (state.shield() != 0.0) {
+            h.fail("destroyed walker regenerated shield: " + state.shield());
+            return;
+        }
+
+        // NBT round-trip preserves conversion, all stats and destruction.
+        TestWalkerCore saved = new TestWalkerCore(pos);
+        CombatWalkerAccess savedAccess = (CombatWalkerAccess) saved;
+        savedAccess.convertToCombatWalker();
+        savedAccess.damageCombatWalker(7.0F);
+        CompoundTag tag = new CompoundTag();
+        saved.write(tag, h.getLevel().registryAccess(), false);
+        TestWalkerCore loaded = new TestWalkerCore(pos);
+        loaded.read(tag, h.getLevel().registryAccess(), false);
+        CombatWalkerAccess loadedAccess = (CombatWalkerAccess) loaded;
+        if (!loadedAccess.isCombatWalker()) {
+            h.fail("combat state did not persist");
+            return;
+        }
+        CombatWalkerState loadedState = loadedAccess.getCombatWalkerState();
+        checkStat(h, "loaded shield", loadedState.shield(), 13.0);
+        checkStat(h, "loaded armor", loadedState.armor(), 20.0);
+        checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 20.0);
+        checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 20.0);
+        checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 20.0);
+
+        TestWalkerCore destroyed = new TestWalkerCore(pos);
+        CombatWalkerAccess destroyedAccess = (CombatWalkerAccess) destroyed;
+        destroyedAccess.convertToCombatWalker();
+        destroyedAccess.damageCombatWalker(100.0F);
+        CompoundTag destroyedTag = new CompoundTag();
+        destroyed.write(destroyedTag, h.getLevel().registryAccess(), false);
+        TestWalkerCore reloadedDestroyed = new TestWalkerCore(pos);
+        reloadedDestroyed.read(destroyedTag, h.getLevel().registryAccess(), false);
+        CombatWalkerAccess reloadedAccess = (CombatWalkerAccess) reloadedDestroyed;
+        if (!reloadedAccess.isCombatWalker() || !reloadedAccess.getCombatWalkerState().isDestroyed()) {
+            h.fail("destroyed state did not persist");
+            return;
+        }
+
+        TestWalkerCore plain = new TestWalkerCore(pos);
+        plain.read(new CompoundTag(), h.getLevel().registryAccess(), false);
+        if (((CombatWalkerAccess) plain).isCombatWalker()) {
+            h.fail("unconverted walker became combat after reading empty tag");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void combatWalkerControllerPlacementAndDeath(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = flatPad(level, 63);
+        String build = DemoWalkers.build(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_BIPED, pad.getY() + 1).getString();
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel sub = find(h, pad);
+            WalkerCoreBlockEntity core = sub == null ? null : coreAt(level, sub);
+            if (sub == null || core == null) {
+                h.fail("assembled walker missing: " + build);
+                return;
+            }
+            Direction placeDir = null;
+            BlockPos placePos = null;
+            for (Direction dir : Direction.values()) {
+                BlockPos candidate = core.getBlockPos().relative(dir);
+                if (level.getBlockState(candidate).isAir()
+                        && Sable.HELPER.getContaining(level, candidate) == sub) {
+                    placeDir = dir;
+                    placePos = candidate;
+                    break;
+                }
+            }
+            if (placeDir == null) {
+                h.fail("no free walker block adjacent to core at " + core.getBlockPos());
+                return;
+            }
+            if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+                h.fail("walker should not start as combat walker");
+                return;
+            }
+
+            Player player = h.makeMockPlayer(GameType.SURVIVAL);
+            player.setPos(core.getBlockPos().getX() + 0.5, core.getBlockPos().getY() + 0.5,
+                    core.getBlockPos().getZ() + 0.5);
+            player.setItemInHand(InteractionHand.MAIN_HAND,
+                    new ItemStack(ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get()));
+            UseOnContext context = new UseOnContext(player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(core.getBlockPos()), placeDir,
+                            core.getBlockPos(), false));
+            InteractionResult result = ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get().useOn(context);
+            if (!result.consumesAction()) {
+                h.fail("controller placement failed: " + result);
+                return;
+            }
+            if (!level.getBlockState(placePos).is(ModRegistry.COMBAT_WALKER_CONTROLLER.get())) {
+                h.fail("controller block was not placed at " + placePos);
+                return;
+            }
+            if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+                h.fail("placing controller did not convert the walker into a combat walker");
+                return;
+            }
+            CombatWalkerState state = access.getCombatWalkerState();
+            checkStat(h, "converted armor", state.armor(), 20.0);
+            checkStat(h, "converted shield", state.shield(), 20.0);
+            checkStat(h, "converted capacitance", state.capacitance(), 20.0);
+            checkStat(h, "converted cpu", state.cpu(), 20.0);
+            checkStat(h, "converted powerGrid", state.powerGrid(), 20.0);
+
+            // Shield takes damage first; armor stays intact.
+            access.damageCombatWalker(10.0F);
+            checkStat(h, "shield after 10 damage", state.shield(), 10.0);
+            checkStat(h, "armor after 10 damage", state.armor(), 20.0);
+        }).thenExecuteFor(20, () -> {
+        }).thenExecute(() -> {
+            SubLevel sub = find(h, pad);
+            WalkerCoreBlockEntity core = sub == null ? null : coreAt(level, sub);
+            if (sub == null || core == null) {
+                h.fail("walker disappeared before destruction check");
+                return;
+            }
+            if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+                h.fail("combat state lost on walker");
+                return;
+            }
+            CombatWalkerState state = access.getCombatWalkerState();
+            // 20 ticks of regeneration (0.2/s); armor must stay at 20.
+            double expectedShield = 10.2;
+            if (Math.abs(state.shield() - expectedShield) > 0.06) {
+                h.fail("shield regeneration wrong after 1s: expected ~" + expectedShield
+                        + " got " + state.shield());
+                return;
+            }
+            checkStat(h, "armor after regen", state.armor(), 20.0);
+
+            // Depleting armor destroys the walker and removes its Sable structure.
+            access.damageCombatWalker(1000.0F);
+            if (!state.isDestroyed()) {
+                h.fail("armor depletion did not destroy combat walker");
+                return;
+            }
+        }).thenIdle(40).thenExecute(() -> {
+            SubLevel sub = find(h, pad);
+            ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+            if (sub != null && !sub.isRemoved() && container != null
+                    && container.getSubLevel(sub.getUniqueId()) != null) {
+                h.fail("destroyed combat walker structure was not removed");
+                return;
+            }
+            forceChunks(level, pad, false);
+            h.succeed();
+        });
+    }
+
+    private static void checkStat(GameTestHelper h, String name, double actual, double expected) {
+        if (Math.abs(actual - expected) > EPS) {
+            h.fail(name + " mismatch: expected " + expected + " got " + actual);
+        }
+    }
+
+    private static BlockPos flatPad(ServerLevel level, int slot) {
+        BlockPos pad = new BlockPos(slot * 96, 100, 0);
+        forceChunks(level, pad, true);
+        for (int x = -24; x < 24; x++) {
+            for (int z = -24; z < 120; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y < 24; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        return pad;
+    }
+
+    private static void forceChunks(ServerLevel level, BlockPos pad, boolean force) {
+        for (int cx = pad.getX() - 40 >> 4; cx <= pad.getX() + 40 >> 4; cx++) {
+            for (int cz = pad.getZ() - 40 >> 4; cz <= pad.getZ() + 130 >> 4; cz++) {
+                level.setChunkForced(cx, cz, force);
+            }
+        }
+    }
+
+    @Nullable
+    private static SubLevel find(GameTestHelper h, BlockPos pad) {
+        BoundingBox3d box = new BoundingBox3d(pad.getX() - 30, pad.getY() - 4, pad.getZ() - 30,
+                pad.getX() + 30, pad.getY() + 40, pad.getZ() + 140);
+        for (SubLevel sub : Sable.HELPER.getAllIntersecting(h.getLevel(), box)) {
+            if (WalkerTracker.coreOf(sub) != null) {
+                return sub;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static WalkerCoreBlockEntity coreAt(ServerLevel level, SubLevel sub) {
+        BlockPos pos = WalkerTracker.coreOf(sub);
+        return pos != null ? WalkerCoreBlockEntity.at(level, pos) : null;
+    }
+}

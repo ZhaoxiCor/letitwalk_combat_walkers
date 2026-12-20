@@ -1,15 +1,32 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.walker.LegRuntime;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Allows the control chair's direct pilot input (WalkerControlPayload -> receiveInput)
@@ -18,9 +35,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * effective keys/drive/turn are merged instead of last-writer-wins.
  */
 @Mixin(WalkerCoreBlockEntity.class)
-public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess {
+public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, CombatWalkerAccess {
     @Unique
     private static final String CBW_TORSO_HEIGHT_STABILIZED_TAG = "cbwTorsoHeightStabilized";
+    @Unique
+    private static final String CBW_COMBAT_STATE_TAG = "cbwCombatState";
+    @Unique
+    private CombatWalkerState cbw$combatState;
+    @Unique
+    private int cbw$combatSyncTicks;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -198,14 +221,126 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess {
         }
     }
 
+    @Override
+    @Unique
+    public boolean isCombatWalker() {
+        return cbw$combatState != null;
+    }
+
+    @Override
+    @Unique
+    public CombatWalkerState getCombatWalkerState() {
+        return cbw$combatState;
+    }
+
+    @Override
+    @Unique
+    public boolean convertToCombatWalker() {
+        if (cbw$combatState != null) {
+            return false;
+        }
+        cbw$combatState = new CombatWalkerState();
+        cbw$combatSyncTicks = 0;
+        ((WalkerCoreBlockEntity) (Object) this).syncToClients();
+        return true;
+    }
+
+    @Override
+    @Unique
+    public boolean damageCombatWalker(float amount) {
+        if (cbw$combatState == null || cbw$combatState.isDestroyed()) {
+            return false;
+        }
+        if (!cbw$combatState.hurt(amount)) {
+            return false;
+        }
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        if (cbw$combatState.isDestroyed()) {
+            cbw$destroyCombatWalker(self);
+        } else {
+            self.syncToClients();
+        }
+        return true;
+    }
+
+    @Inject(method = "sable$tick", at = @At("RETURN"))
+    private void cbw$tickCombatWalker(ServerSubLevel subLevel, CallbackInfo ci) {
+        if (cbw$combatState == null || cbw$combatState.isDestroyed()) {
+            return;
+        }
+        double before = cbw$combatState.shield();
+        cbw$combatState.tickRegen();
+        if (cbw$combatState.shield() != before) {
+            WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+            self.setChanged();
+            if (++cbw$combatSyncTicks >= 20) {
+                cbw$combatSyncTicks = 0;
+                self.syncToClients();
+            }
+        }
+    }
+
+    @Unique
+    private void cbw$destroyCombatWalker(WalkerCoreBlockEntity self) {
+        self.syncToClients();
+        if (self.getLevel() instanceof ServerLevel server) {
+            ServerSubLevelContainer container = SubLevelContainer.getContainer(server);
+            if (container != null) {
+                Set<UUID> bodyIds = new LinkedHashSet<>();
+                SubLevel hull = Sable.HELPER.getContaining(server, self.getBlockPos());
+                if (hull != null) {
+                    bodyIds.add(hull.getUniqueId());
+                }
+                Iterable<SubLevel> dependencies = self.sable$getLoadingDependencies();
+                if (dependencies != null) {
+                    for (SubLevel dependency : dependencies) {
+                        if (dependency != null) {
+                            bodyIds.add(dependency.getUniqueId());
+                        }
+                    }
+                }
+                for (LegRuntime leg : self.legs) {
+                    if (leg.built != null) {
+                        bodyIds.addAll(leg.built.segments);
+                    }
+                }
+                bodyIds.addAll(self.carried.keySet());
+
+                List<ServerSubLevel> bodies = new ArrayList<>();
+                for (UUID id : bodyIds) {
+                    SubLevel found = container.getSubLevel(id);
+                    if (found instanceof ServerSubLevel body && !body.isRemoved()) {
+                        bodies.add(body);
+                    }
+                }
+                for (ServerSubLevel body : bodies) {
+                    if (container.getSubLevel(body.getUniqueId()) == body && !body.isRemoved()) {
+                        container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+                    }
+                }
+            }
+            server.getServer().getPlayerList().broadcastSystemMessage(
+                    Component.translatable("message.letitwalk_combat_walkers.combat_walker_destroyed"), false);
+        }
+    }
+
     @Inject(method = "write", at = @At("TAIL"))
     private void cbw$writePoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
         tag.putBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG, cbw$torsoHeightStabilized);
+        if (cbw$combatState != null) {
+            tag.put(CBW_COMBAT_STATE_TAG, cbw$combatState.save(new CompoundTag()));
+        } else {
+            tag.remove(CBW_COMBAT_STATE_TAG);
+        }
     }
 
     @Inject(method = "read", at = @At("TAIL"))
     private void cbw$readPoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
         cbw$torsoHeightStabilized = !tag.contains(CBW_TORSO_HEIGHT_STABILIZED_TAG)
                 || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
+        cbw$combatState = tag.contains(CBW_COMBAT_STATE_TAG, 10)
+                ? CombatWalkerState.load(tag.getCompound(CBW_COMBAT_STATE_TAG))
+                : null;
+        cbw$combatSyncTicks = 0;
     }
 }
