@@ -3,8 +3,6 @@ package com.combatwalkers.client;
 import com.combatwalkers.content.ControlChairMenu;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.network.chat.Component;
@@ -55,38 +53,21 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         return menu;
     }
 
-    private int left() {
-        return (this.width - GUI_W) / 2;
+    private static final int SCREEN_MARGIN = 4;
+
+    /** Logical canvas -> screen scale so the whole 608x296 UI always fits the current window. */
+    private float uiScale() {
+        float availableW = Math.max(1.0F, this.width - SCREEN_MARGIN * 2.0F);
+        float availableH = Math.max(1.0F, this.height - SCREEN_MARGIN * 2.0F);
+        return Math.max(0.05F, Math.min(1.0F, Math.min(availableW / GUI_W, availableH / GUI_H)));
     }
 
-    private int top() {
-        return (this.height - GUI_H) / 2;
+    private float originX(float scale) {
+        return (this.width - GUI_W * scale) / 2.0F;
     }
 
-    @Override
-    protected void init() {
-        int left = left();
-        int top = top();
-        int bx = left + KB_X;
-
-        this.addRenderableWidget(Button.builder(
-                        Component.translatable("gui.letitwalk_combat_walkers.reset_defaults"),
-                        button -> ChairKeymap.resetDefaults())
-                .bounds(bx, top + BUTTON_Y, BUTTON_W, BUTTON_H).build());
-
-        this.addRenderableWidget(Button.builder(
-                        Component.translatable("gui.letitwalk_combat_walkers.clear_key"),
-                        button -> {
-                            if (selectedKey != null) {
-                                ChairKeymap.setFunction(selectedKey.glfw(), null);
-                            }
-                        })
-                .bounds(bx + BUTTON_W + BUTTON_GAP, top + BUTTON_Y, BUTTON_W, BUTTON_H).build());
-
-        this.addRenderableWidget(Button.builder(
-                        Component.translatable("gui.letitwalk_combat_walkers.done"),
-                        button -> this.onClose())
-                .bounds(bx + (BUTTON_W + BUTTON_GAP) * 2, top + BUTTON_Y, BUTTON_W, BUTTON_H).build());
+    private float originY(float scale) {
+        return (this.height - GUI_H * scale) / 2.0F;
     }
 
     @Override
@@ -114,21 +95,51 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(graphics, mouseX, mouseY, partialTick);
         ChairKeymap.ensureLoaded();
-        int left = left();
-        int top = top();
+        float scale = uiScale();
+        float originX = originX(scale);
+        float originY = originY(scale);
+        int uiMouseX = (int) Math.floor((mouseX - originX) / scale);
+        int uiMouseY = (int) Math.floor((mouseY - originY) / scale);
 
-        graphics.fill(left, top, left + GUI_W, top + GUI_H, 0xE612161C);
-        border(graphics, left, top, GUI_W, GUI_H, 0xFF3C4758);
-        graphics.drawString(this.font, this.title, left + 12, top + 7, 0xFFE8F1FF, false);
+        graphics.pose().pushPose();
+        graphics.pose().translate(originX, originY, 0.0F);
+        graphics.pose().scale(scale, scale, 1.0F);
+        graphics.fill(0, 0, GUI_W, GUI_H, 0xE612161C);
+        border(graphics, 0, 0, GUI_W, GUI_H, 0xFF3C4758);
+        graphics.drawString(this.font, this.title, 12, 7, 0xFFE8F1FF, false);
 
-        renderKeyboard(graphics, left, top, mouseX, mouseY);
-        renderFunctionPanel(graphics, left, top, mouseX, mouseY);
-        renderHints(graphics, left, top);
+        renderKeyboard(graphics, 0, 0, uiMouseX, uiMouseY);
+        renderFunctionPanel(graphics, 0, 0, uiMouseX, uiMouseY);
+        renderButtons(graphics, uiMouseX, uiMouseY);
+        renderHints(graphics, 0, 0);
+        graphics.pose().popPose();
 
-        for (Renderable renderable : this.renderables) {
-            renderable.render(graphics, mouseX, mouseY, partialTick);
+        renderTooltip(graphics, 0, 0, uiMouseX, uiMouseY, mouseX, mouseY);
+    }
+
+    private void renderButton(GuiGraphics graphics, int x, int y, int w, int h, Component label, boolean hovered) {
+        drawBox(graphics, x, y, w, h, hovered ? 0xFF4C5E75 : 0xFF3B4759,
+                hovered ? 0xFFA8D8FF : 0xFF6B7C93);
+        float scale = Math.min(1.0F, (w - 8.0F) / Math.max(1, this.font.width(label)));
+        float tw = this.font.width(label) * scale;
+        float ty = y + (h - 9.0F * scale) / 2.0F;
+        drawScaled(graphics, this.font, label, x + (w - tw) / 2.0F, ty, scale,
+                hovered ? 0xFFFFFFFF : 0xFFE4EDF8);
+    }
+
+    private void renderButtons(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        int bx = KB_X;
+        String[] keys = {
+                "gui.letitwalk_combat_walkers.reset_defaults",
+                "gui.letitwalk_combat_walkers.clear_key",
+                "gui.letitwalk_combat_walkers.done"
+        };
+        for (int i = 0; i < 3; i++) {
+            int x = bx + (BUTTON_W + BUTTON_GAP) * i;
+            boolean hovered = uiMouseX >= x && uiMouseX < x + BUTTON_W
+                    && uiMouseY >= BUTTON_Y && uiMouseY < BUTTON_Y + BUTTON_H;
+            renderButton(graphics, x, BUTTON_Y, BUTTON_W, BUTTON_H, Component.translatable(keys[i]), hovered);
         }
-        renderTooltip(graphics, left, top, mouseX, mouseY);
     }
 
     private void renderKeyboard(GuiGraphics graphics, int left, int top, int mouseX, int mouseY) {
@@ -287,7 +298,8 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                 x, y + 45, 0.75F, 0xFF8FA0B8);
     }
 
-    private void renderTooltip(GuiGraphics graphics, int left, int top, int mouseX, int mouseY) {
+    private void renderTooltip(GuiGraphics graphics, int left, int top, int mouseX, int mouseY,
+                               int screenMouseX, int screenMouseY) {
         int px = left + PANEL_X;
         int configY = top + CONFIG_Y;
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
@@ -303,7 +315,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                             ? Component.translatable("gui.letitwalk_combat_walkers.unassigned")
                             : stack.getHoverName());
                     lines.add(Component.translatable("gui.letitwalk_combat_walkers.frequency_help"));
-                    graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+                    graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
                     return;
                 }
             }
@@ -327,24 +339,46 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                 lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_count", binding.faces().size()));
             }
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.key_help"));
-            graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+            graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
             return;
         }
         PilotFunction function = hitFunction(mouseX, mouseY, left, top);
         if (function != null) {
             graphics.renderComponentTooltip(this.font, List.of(
                     Component.translatable(function.fullKey()),
-                    Component.translatable("gui.letitwalk_combat_walkers.function_help")), mouseX, mouseY);
+                    Component.translatable("gui.letitwalk_combat_walkers.function_help")), screenMouseX, screenMouseY);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        float scale = uiScale();
+        double uiMouseX = (mouseX - originX(scale)) / scale;
+        double uiMouseY = (mouseY - originY(scale)) / scale;
+        if (button == 0 && uiMouseY >= BUTTON_Y && uiMouseY < BUTTON_Y + BUTTON_H) {
+            int bx = KB_X;
+            if (uiMouseX >= bx && uiMouseX < bx + BUTTON_W) {
+                ChairKeymap.resetDefaults();
+                return true;
+            }
+            if (uiMouseX >= bx + BUTTON_W + BUTTON_GAP && uiMouseX < bx + BUTTON_W * 2 + BUTTON_GAP) {
+                if (selectedKey != null) {
+                    ChairKeymap.setFunction(selectedKey.glfw(), null);
+                }
+                return true;
+            }
+            if (uiMouseX >= bx + (BUTTON_W + BUTTON_GAP) * 2 && uiMouseX < bx + BUTTON_W * 3 + BUTTON_GAP * 2) {
+                this.onClose();
+                return true;
+            }
+        }
+        mouseX = uiMouseX;
+        mouseY = uiMouseY;
         if (super.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
-        int left = left();
-        int top = top();
+        int left = 0;
+        int top = 0;
         int px = left + PANEL_X;
         int configY = top + CONFIG_Y;
 
