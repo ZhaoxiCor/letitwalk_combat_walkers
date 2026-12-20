@@ -168,6 +168,15 @@ public final class ChairGameTests {
                     + level.getSignal(sourcePos, Direction.NORTH));
             return;
         }
+        // Only the marked face may emit; the five other sides must stay unpowered.
+        for (Direction d : Direction.values()) {
+            int sig = d == Direction.NORTH ? 15 : 0;
+            int actual = level.getSignal(emitterBlock.relative(d), d);
+            if (actual != sig) {
+                h.fail("marked face leaked signal on side " + d + ": expected " + sig + " got " + actual);
+                return;
+            }
+        }
         if (!level.hasNeighborSignal(emitterBlock)) {
             h.fail("marked face did not power the marked block");
             return;

@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.content.FaceRef;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -292,6 +293,29 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         int configY = top + CONFIG_Y;
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
         PilotFunction selectedFunction = selectedBinding != null ? selectedBinding.function() : null;
+        if (selectedKey != null && selectedFunction == PilotFunction.FACE_ACTIVATION
+                && mouseX >= px + 6 && mouseX < px + 92
+                && mouseY >= configY && mouseY < configY + CONFIG_H) {
+            List<FaceRef> faces = ChairKeymap.getFaces(selectedKey.glfw());
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_list_title", faces.size()));
+            if (faces.isEmpty()) {
+                lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_mark_panel_empty"));
+            } else {
+                for (int i = 0; i < Math.min(faces.size(), 12); i++) {
+                    FaceRef face = faces.get(i);
+                    lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_mark_row",
+                            i + 1, face.pos().getX(), face.pos().getY(), face.pos().getZ(),
+                            Component.translatable("gui.letitwalk_combat_walkers.direction." + face.face().getName())));
+                }
+                if (faces.size() > 12) {
+                    lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_mark_panel_more", faces.size() - 12));
+                }
+            }
+            lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_remove_hint"));
+            graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+            return;
+        }
         if (selectedKey != null && selectedFunction == PilotFunction.REDSTONE_CHANNEL) {
             for (int slot = 0; slot < 2; slot++) {
                 int sx = px + 8 + slot * 24;

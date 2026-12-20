@@ -362,6 +362,20 @@ public final class ChairKeymap {
         return true;
     }
 
+    /**
+     * @return true when the face was present and removed.
+     */
+    public static boolean removeFace(int glfwKey, FaceRef face) {
+        ensureLoaded();
+        KeyBinding binding = BINDINGS.get(glfwKey);
+        if (binding == null || !binding.faces.remove(face)) {
+            return false;
+        }
+        cleanup(glfwKey);
+        save();
+        return true;
+    }
+
     public static void clearFaces(int glfwKey) {
         ensureLoaded();
         KeyBinding binding = BINDINGS.get(glfwKey);
