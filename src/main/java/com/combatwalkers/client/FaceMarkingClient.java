@@ -39,7 +39,7 @@ public final class FaceMarkingClient {
         FaceMarkingClient.chairPos = chairPos.immutable();
         FaceMarkingClient.glfwKey = glfwKey;
         FaceMarkingClient.keyCap = keyCap;
-        showMessage(Component.translatable("gui.combat_walkers.face_mark_start", keyCap));
+        showMessage(Component.translatable("gui.letitwalk_combat_walkers.face_mark_start", keyCap));
     }
 
     private static void finish(boolean reopen) {
@@ -51,7 +51,7 @@ public final class FaceMarkingClient {
         if (reopen && chairPos != null && mc.player != null) {
             int count = ChairKeymap.getFaces(glfwKey).size();
             mc.player.displayClientMessage(
-                    Component.translatable("gui.combat_walkers.face_mark_done", count), true);
+                    Component.translatable("gui.letitwalk_combat_walkers.face_mark_done", count), true);
             PacketDistributor.sendToServer(new OpenChairMenuPayload(chairPos));
         }
         chairPos = null;
@@ -88,20 +88,20 @@ public final class FaceMarkingClient {
         if (hit != null) {
             if (Sable.HELPER.getContaining(mc.level, hit.getBlockPos()) == null
                     || mc.level.getBlockState(hit.getBlockPos()).isAir()) {
-                showMessage(Component.translatable("gui.combat_walkers.face_mark_invalid"));
+                showMessage(Component.translatable("gui.letitwalk_combat_walkers.face_mark_invalid"));
                 return;
             }
             FaceRef face = new FaceRef(hit.getBlockPos(), hit.getDirection());
             boolean added = ChairKeymap.addFace(glfwKey, face);
             int count = ChairKeymap.getFaces(glfwKey).size();
             showMessage(added
-                    ? Component.translatable("gui.combat_walkers.face_mark_added", keyCap, count)
-                    : Component.translatable("gui.combat_walkers.face_mark_duplicate", count));
+                    ? Component.translatable("gui.letitwalk_combat_walkers.face_mark_added", keyCap, count)
+                    : Component.translatable("gui.letitwalk_combat_walkers.face_mark_duplicate", count));
             return;
         }
         if (mc.player.isShiftKeyDown()) {
             ChairKeymap.clearFaces(glfwKey);
-            showMessage(Component.translatable("gui.combat_walkers.face_mark_cleared", keyCap));
+            showMessage(Component.translatable("gui.letitwalk_combat_walkers.face_mark_cleared", keyCap));
         }
     }
 
