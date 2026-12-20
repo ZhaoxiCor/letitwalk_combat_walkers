@@ -184,7 +184,6 @@ public final class ChairGameTests {
                 new ItemStack(net.minecraft.world.item.Items.REDSTONE),
                 new ItemStack(net.minecraft.world.item.Items.GLOWSTONE_DUST));
         com.combatwalkers.content.ChairRedstoneChannels.setActive(level, channelOwner, java.util.List.of(channelPair));
-        com.combatwalkers.content.ChairRedstoneChannels.tick();
         com.combatwalkers.content.ChairRedstoneChannels.clear(level, channelOwner);
 
         h.succeed();
@@ -262,13 +261,27 @@ public final class ChairGameTests {
             h.fail("frequency item pairs with identical items must compare equal");
             return;
         }
+        var wrenchItem = BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("create", "wrench"));
+        CompoundTag wrenchTag = new ItemStack(wrenchItem).saveOptional(level.registryAccess()) instanceof CompoundTag t ? t : new CompoundTag();
+        ItemStack wrenchA = ItemStack.parseOptional(level.registryAccess(), wrenchTag);
+        ItemStack wrenchB = ItemStack.parseOptional(level.registryAccess(), wrenchTag.copy());
+        var wrenchPairA = new com.combatwalkers.content.RedstoneChannelPair(wrenchA, wrenchA);
+        var wrenchPairB = new com.combatwalkers.content.RedstoneChannelPair(wrenchB, wrenchB);
+        if (!wrenchPairA.equals(wrenchPairB) || wrenchPairA.hashCode() != wrenchPairB.hashCode()) {
+            h.fail("frequency item pairs with identical components must compare equal");
+            return;
+        }
         // Hold the key once; the server manager must refresh Create's 30-tick entries each tick.
         com.combatwalkers.content.ChairRedstoneChannels.setActive(level, owner, List.of(firstCopy));
         h.runAfterDelay(45, () -> {
-            com.combatwalkers.content.ChairRedstoneChannels.clear(level, owner);
             if (receiver.zeroTicks > 0 || receiver.minStrength < 15) {
                 h.fail("redstone link signal dropped while held: zeroTicks=" + receiver.zeroTicks
                         + " min=" + receiver.minStrength);
+                return;
+            }
+            com.combatwalkers.content.ChairRedstoneChannels.clear(level, owner);
+            if (receiver.strength != 0) {
+                h.fail("redstone link signal was not cleared after release: " + receiver.strength);
                 return;
             }
             h.succeed();

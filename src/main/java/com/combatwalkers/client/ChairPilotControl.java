@@ -366,21 +366,29 @@ public final class ChairPilotControl {
         int pitch = (int) Math.round(leanPitch);
         int limbState = WalkerControlPayload.limbs(limb, (int) Math.round(limbUp), (int) Math.round(limbFwd));
         int turn = (int) Math.max(-127.0, Math.min(127.0, turnPending * 10.0));
-        sinceSend++;
-        boolean changed = keys != lastSent || roll != lastRoll || pitch != lastPitch
-                || limbState != lastLimbSent || turn != 0;
-        boolean holding = (keys & PILOT_HOLD_MASK) != 0;
-        if (changed || (holding && sinceSend >= 5)) {
-            PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) roll, (byte) pitch,
-                    limbState, (byte) turn, WalkerControlPayload.BLOCK, ""));
-            if (turn != 0) {
-                turnPending = 0.0;
-            }
-            lastLimbSent = limbState;
-            lastSent = keys;
-            lastRoll = roll;
-            lastPitch = pitch;
+        if (isProxyControlHeld(window)) {
+            // A redstone channel or face-activation key is held: let the redstone proxy /
+            // face signal own the walker input. Sending gear/crab-only pilot payloads here
+            // would overwrite the proxy's held key bits (e.g. DASH) every few ticks.
+            lastSent = -2;
             sinceSend = 0;
+        } else {
+            sinceSend++;
+            boolean changed = keys != lastSent || roll != lastRoll || pitch != lastPitch
+                    || limbState != lastLimbSent || turn != 0;
+            boolean holding = (keys & PILOT_HOLD_MASK) != 0;
+            if (changed || (holding && sinceSend >= 5)) {
+                PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) roll, (byte) pitch,
+                        limbState, (byte) turn, WalkerControlPayload.BLOCK, ""));
+                if (turn != 0) {
+                    turnPending = 0.0;
+                }
+                lastLimbSent = limbState;
+                lastSent = keys;
+                lastRoll = roll;
+                lastPitch = pitch;
+                sinceSend = 0;
+            }
         }
 
         pilotTicks++;
@@ -432,9 +440,27 @@ public final class ChairPilotControl {
         }
     }
 
+    private static boolean isProxyControlHeld(long window) {
+        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : ChairKeymap.bindings().entrySet()) {
+            ChairKeymap.KeyBinding binding = entry.getValue();
+            PilotFunction function = binding.function();
+            if (function == null || !InputConstants.isKeyDown(window, entry.getKey())) {
+                continue;
+            }
+            if (function == PilotFunction.REDSTONE_CHANNEL && !binding.channelPair().isEmpty()) {
+                return true;
+            }
+            if (function == PilotFunction.FACE_ACTIVATION && !binding.faces().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * REDSTONE_CHANNEL keys: while held, trigger the key's marked Create Redstone Link
-     * frequency pair (wireless redstone). Held entries are refreshed by the server each tick.
+     * frequency pair (wireless redstone). The server keeps a persistent link entry for
+     * each held pair until the key is released.
      */
     private static void updateRedstoneChannels(long window) {
         if (active == null) {
