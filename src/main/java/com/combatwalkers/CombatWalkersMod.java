@@ -2,9 +2,11 @@ package com.combatwalkers;
 
 import com.combatwalkers.client.ClientSetup;
 import com.combatwalkers.content.ChairFaceSignals;
+import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
+import com.combatwalkers.network.RedstoneChannelPayload;
 import dev.letitwalk.ModContent;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.api.distmarker.Dist;
@@ -15,6 +17,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 
 @Mod(ModRegistry.MOD_ID)
@@ -24,9 +27,11 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
         modBus.addListener(FaceActivationPayload::register);
+        modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
         }
@@ -41,10 +46,16 @@ public final class CombatWalkersMod {
     private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity().level() instanceof ServerLevel level) {
             ChairFaceSignals.clearPlayer(level, event.getEntity().getUUID());
+            ChairRedstoneChannels.clearPlayer(level, event.getEntity().getUUID());
         }
     }
 
     private static void onServerStopped(ServerStoppedEvent event) {
         ChairFaceSignals.clearAll();
+        ChairRedstoneChannels.clearAll();
+    }
+
+    private static void onServerTick(ServerTickEvent.Post event) {
+        ChairRedstoneChannels.tick();
     }
 }

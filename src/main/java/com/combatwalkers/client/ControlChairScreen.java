@@ -9,15 +9,16 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 104-key ANSI keyboard layout screen. Each key shows its pilot function, redstone channel
- * and face-activation markers. Click a key, then assign a function, adjust its channel,
- * or enter face-marking mode to mark walker block faces.
+ * 104-key ANSI keyboard layout screen. Each key has one assignable function.
+ * REDSTONE_CHANNEL keys configure a pair of Create Redstone Link frequency items;
+ * FACE_ACTIVATION keys configure one or more marked walker block faces.
  */
 public class ControlChairScreen extends Screen implements MenuAccess<ControlChairMenu> {
     private static final int GUI_W = 608;
@@ -32,11 +33,9 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int PANEL_H = 260;
     private static final int FUNC_LIST_Y = PANEL_Y + 20;
     private static final int FUNC_ROW_H = 9;
-    private static final int CHANNEL_Y = PANEL_Y + 204;
-    private static final int CHANNEL_H = 14;
-    private static final int FACES_Y = PANEL_Y + 222;
-    private static final int FACES_H = 14;
-    private static final int PANEL_HINT_Y = PANEL_Y + 241;
+    private static final int CONFIG_Y = PANEL_Y + 222;
+    private static final int CONFIG_H = 18;
+    private static final int PANEL_HINT_Y = PANEL_Y + 249;
     private static final int BUTTON_Y = 136;
     private static final int BUTTON_H = 18;
     private static final int BUTTON_W = 120;
@@ -147,39 +146,42 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             ChairKeymap.KeyBinding binding = ChairKeymap.getBinding(key.glfw());
             PilotFunction function = binding != null ? binding.function() : null;
             boolean hasFaces = binding != null && !binding.faces().isEmpty();
-            boolean hasChannel = binding != null && binding.channel() > 0;
+            boolean hasFrequencies = binding != null && !binding.channelPair().isEmpty();
 
-            int fill = function != null || hasFaces || hasChannel ? 0xFF26384A : 0xFF1D222A;
-            int border = function != null ? 0xFF4F8FC0 : 0xFF3A4350;
-            if (hasFaces) {
-                border = 0xFFE09A4F;
-            }
-            if (hasChannel) {
-                border = 0xFFB07CFF;
-            }
-            if (function != null && selectedFunction == function) {
-                border = 0xFF70CFFF;
+            int fill = function != null ? 0xFF26384A : 0xFF1D222A;
+            int border = 0xFF3A4350;
+            if (function == PilotFunction.REDSTONE_CHANNEL) {
+                border = hasFrequencies ? 0xFFE07A7A : 0xFFB05A5A;
+            } else if (function == PilotFunction.FACE_ACTIVATION) {
+                border = hasFaces ? 0xFFE09A4F : 0xFFB07A3F;
+            } else if (function != null) {
+                border = 0xFF4F8FC0;
+                if (selectedFunction == function) {
+                    border = 0xFF70CFFF;
+                }
             }
             if (hovered) {
                 border = 0xFFA8D8FF;
-                fill = function != null || hasFaces || hasChannel ? 0xFF2E455C : 0xFF252C38;
+                fill = function != null ? 0xFF2E455C : 0xFF252C38;
             }
             if (selected) {
                 border = 0xFFFFD45A;
-                fill = function != null || hasFaces || hasChannel ? 0xFF354F68 : 0xFF2A3140;
+                fill = function != null ? 0xFF354F68 : 0xFF2A3140;
             }
             drawBox(graphics, x, y, w, h, fill, border);
 
             float capScale = Math.min(0.55F, (w - 3) / (float) Math.max(1, this.font.width(key.cap())));
             drawScaled(graphics, this.font, Component.literal(key.cap()), x + 2, y + 2, capScale,
-                    function != null || hasFaces || hasChannel ? 0xFFE6EEF8 : 0xFF9AA6B8);
+                    function != null ? 0xFFE6EEF8 : 0xFF9AA6B8);
 
             Component label = keyLabel(binding);
             if (label != null) {
                 float scale = Math.min(0.55F, (w - 3) / (float) Math.max(1, this.font.width(label)));
                 float sx = x + (w - this.font.width(label) * scale) / 2.0F;
                 float sy = y + h - 1 - 9.0F * scale;
-                drawScaled(graphics, this.font, label, sx, sy, scale, hasFaces ? 0xFFFFC477 : 0xFF7FE0FF);
+                int color = function == PilotFunction.FACE_ACTIVATION ? 0xFFFFC477
+                        : function == PilotFunction.REDSTONE_CHANNEL ? 0xFFFF9C9C : 0xFF7FE0FF;
+                drawScaled(graphics, this.font, label, sx, sy, scale, color);
             }
         }
     }
@@ -190,14 +192,13 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             return null;
         }
         PilotFunction function = binding.function();
+        if (function == PilotFunction.FACE_ACTIVATION) {
+            int count = binding.faces().size();
+            String base = Component.translatable(function.shortKey()).getString();
+            return Component.literal(count > 0 ? base + count : base);
+        }
         if (function != null) {
             return Component.translatable(function.shortKey());
-        }
-        if (!binding.faces().isEmpty()) {
-            return Component.literal("面" + binding.faces().size());
-        }
-        if (binding.channel() > 0) {
-            return Component.literal("红" + binding.channel());
         }
         return null;
     }
@@ -226,33 +227,38 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             }
             int color = activeRow ? 0xFFFFFFFF : hovered ? 0xFFDDEBFF : 0xFFB9C6D8;
             drawScaled(graphics, this.font, Component.translatable(function.fullKey()),
-                    px + 8, rowY + 1, 0.75F, color);
+                    px + 8, rowY + 1, 0.72F, color);
         }
 
-        // Redstone channel selector row
-        int channelY = top + CHANNEL_Y;
-        int channel = selectedKey != null ? ChairKeymap.getChannel(selectedKey.glfw()) : 0;
-        int channelBg = selectedKey != null ? 0xFF1F2A36 : 0xFF181D24;
-        graphics.fill(px + 4, channelY, px + PANEL_W - 4, channelY + CHANNEL_H, channelBg);
-        drawMiniButton(graphics, this.font, px + 6, channelY + 1, 14, CHANNEL_H - 2, "-", selectedKey != null);
-        drawMiniButton(graphics, this.font, px + PANEL_W - 20, channelY + 1, 14, CHANNEL_H - 2, "+", selectedKey != null);
-        Component channelText = selectedKey == null
-                ? Component.translatable("gui.letitwalk_combat_walkers.channel_none")
-                : Component.translatable("gui.letitwalk_combat_walkers.channel",
-                channel == 0 ? Component.translatable("gui.letitwalk_combat_walkers.channel_off") : Component.literal(Integer.toString(channel)));
-        drawScaled(graphics, this.font, channelText, px + 24, channelY + 3, 0.72F, 0xFFD9C5FF);
-
-        // Face activation row
-        int facesY = top + FACES_Y;
-        int faceCount = selectedKey != null ? ChairKeymap.getFaces(selectedKey.glfw()).size() : 0;
-        boolean canEditFaces = selectedKey != null;
-        drawMiniButton(graphics, this.font, px + 6, facesY + 1, 86, FACES_H - 2,
-                Component.translatable("gui.letitwalk_combat_walkers.faces_mark", faceCount), canEditFaces, 0.68F);
-        drawMiniButton(graphics, this.font, px + PANEL_W - 92, facesY + 1, 86, FACES_H - 2,
-                Component.translatable("gui.letitwalk_combat_walkers.faces_clear"), canEditFaces && faceCount > 0, 0.68F);
-
-        drawScaled(graphics, this.font, Component.translatable("gui.letitwalk_combat_walkers.channel_tip"),
-                px + 8, top + PANEL_HINT_Y, 0.62F, 0xFF8FA0B8);
+        int configY = top + CONFIG_Y;
+        if (selectedFunction == PilotFunction.FACE_ACTIVATION) {
+            int faceCount = selectedKey != null ? ChairKeymap.getFaces(selectedKey.glfw()).size() : 0;
+            drawMiniButton(graphics, this.font, px + 6, configY, 86, CONFIG_H,
+                    Component.translatable("gui.letitwalk_combat_walkers.faces_mark", faceCount), true, 0.68F);
+            drawMiniButton(graphics, this.font, px + PANEL_W - 92, configY, 86, CONFIG_H,
+                    Component.translatable("gui.letitwalk_combat_walkers.faces_clear"), faceCount > 0, 0.68F);
+            drawScaled(graphics, this.font, Component.translatable("gui.letitwalk_combat_walkers.face_help"),
+                    px + 8, top + PANEL_HINT_Y, 0.62F, 0xFF8FA0B8);
+        } else if (selectedFunction == PilotFunction.REDSTONE_CHANNEL) {
+            for (int slot = 0; slot < 2; slot++) {
+                int sx = px + 8 + slot * 24;
+                int sy = configY;
+                boolean hovered = mouseX >= sx && mouseX < sx + CONFIG_H && mouseY >= sy && mouseY < sy + CONFIG_H;
+                drawBox(graphics, sx, sy, CONFIG_H, CONFIG_H, hovered ? 0xFF2E455C : 0xFF1F2A36,
+                        hovered ? 0xFFA8D8FF : 0xFF5B92C4);
+                ItemStack stack = selectedKey != null ? ChairKeymap.getFrequency(selectedKey.glfw(), slot) : ItemStack.EMPTY;
+                if (!stack.isEmpty()) {
+                    graphics.renderItem(stack, sx + 1, sy + 1);
+                }
+                drawScaled(graphics, this.font, Component.literal(slot == 0 ? "A" : "B"),
+                        sx + 2, sy + CONFIG_H - 6, 0.5F, 0xFF9FB0C6);
+            }
+            drawScaled(graphics, this.font, Component.translatable("gui.letitwalk_combat_walkers.redstone_help"),
+                    px + 60, configY + 4, 0.62F, 0xFF8FA0B8);
+        } else {
+            drawScaled(graphics, this.font, Component.translatable("gui.letitwalk_combat_walkers.function_tip"),
+                    px + 8, top + CONFIG_Y + 4, 0.62F, 0xFF8FA0B8);
+        }
     }
 
     private void renderHints(GuiGraphics graphics, int left, int top) {
@@ -282,6 +288,26 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     }
 
     private void renderTooltip(GuiGraphics graphics, int left, int top, int mouseX, int mouseY) {
+        int px = left + PANEL_X;
+        int configY = top + CONFIG_Y;
+        ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
+        PilotFunction selectedFunction = selectedBinding != null ? selectedBinding.function() : null;
+        if (selectedKey != null && selectedFunction == PilotFunction.REDSTONE_CHANNEL) {
+            for (int slot = 0; slot < 2; slot++) {
+                int sx = px + 8 + slot * 24;
+                if (mouseX >= sx && mouseX < sx + CONFIG_H && mouseY >= configY && mouseY < configY + CONFIG_H) {
+                    ItemStack stack = ChairKeymap.getFrequency(selectedKey.glfw(), slot);
+                    List<Component> lines = new ArrayList<>();
+                    lines.add(Component.translatable("gui.letitwalk_combat_walkers.frequency_slot", slot == 0 ? "A" : "B"));
+                    lines.add(stack.isEmpty()
+                            ? Component.translatable("gui.letitwalk_combat_walkers.unassigned")
+                            : stack.getHoverName());
+                    lines.add(Component.translatable("gui.letitwalk_combat_walkers.frequency_help"));
+                    graphics.renderComponentTooltip(this.font, lines, mouseX, mouseY);
+                    return;
+                }
+            }
+        }
         KeyboardLayout.KeyDef key = hitKey(mouseX, mouseY, left, top);
         if (key != null) {
             List<Component> lines = new ArrayList<>();
@@ -291,11 +317,13 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             lines.add(function != null
                     ? Component.translatable(function.fullKey())
                     : Component.translatable("gui.letitwalk_combat_walkers.unassigned"));
-            if (binding != null && binding.channel() > 0) {
-                lines.add(Component.translatable("gui.letitwalk_combat_walkers.channel",
-                        Component.literal(Integer.toString(binding.channel()))));
-            }
-            if (binding != null && !binding.faces().isEmpty()) {
+            if (function == PilotFunction.REDSTONE_CHANNEL && binding != null) {
+                ItemStack first = binding.frequency(0);
+                ItemStack second = binding.frequency(1);
+                lines.add(Component.translatable("gui.letitwalk_combat_walkers.frequency_summary",
+                        first.isEmpty() ? "-" : first.getHoverName().getString(),
+                        second.isEmpty() ? "-" : second.getHoverName().getString()));
+            } else if (function == PilotFunction.FACE_ACTIVATION && binding != null) {
                 lines.add(Component.translatable("gui.letitwalk_combat_walkers.face_count", binding.faces().size()));
             }
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.key_help"));
@@ -317,6 +345,39 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         }
         int left = left();
         int top = top();
+        int px = left + PANEL_X;
+        int configY = top + CONFIG_Y;
+
+        if (selectedKey != null) {
+            ChairKeymap.KeyBinding binding = ChairKeymap.getBinding(selectedKey.glfw());
+            PilotFunction function = binding != null ? binding.function() : null;
+            if (function == PilotFunction.REDSTONE_CHANNEL && mouseY >= configY && mouseY < configY + CONFIG_H) {
+                for (int slot = 0; slot < 2; slot++) {
+                    int sx = px + 8 + slot * 24;
+                    if (mouseX >= sx && mouseX < sx + CONFIG_H) {
+                        if (button == 1) {
+                            ChairKeymap.setFrequency(selectedKey.glfw(), slot, ItemStack.EMPTY);
+                        } else if (button == 0 && this.minecraft != null && this.minecraft.player != null) {
+                            ItemStack held = this.minecraft.player.getMainHandItem();
+                            ChairKeymap.setFrequency(selectedKey.glfw(), slot,
+                                    held.isEmpty() ? ItemStack.EMPTY : held.copyWithCount(1));
+                        }
+                        return true;
+                    }
+                }
+            } else if (function == PilotFunction.FACE_ACTIVATION && mouseY >= configY && mouseY < configY + CONFIG_H) {
+                if (button == 0 && mouseX >= px + 6 && mouseX < px + 92) {
+                    FaceMarkingClient.start(menu.chairPos(), selectedKey.glfw(), selectedKey.cap());
+                    this.onClose();
+                    return true;
+                }
+                if (button == 0 && mouseX >= px + PANEL_W - 92 && mouseX < px + PANEL_W - 6) {
+                    ChairKeymap.clearFaces(selectedKey.glfw());
+                    return true;
+                }
+            }
+        }
+
         KeyboardLayout.KeyDef key = hitKey(mouseX, mouseY, left, top);
         if (key != null) {
             if (button == 0) {
@@ -332,33 +393,6 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                 ChairKeymap.setFunction(selectedKey.glfw(), function);
             }
             return true;
-        }
-        if (selectedKey != null && button == 0) {
-            int px = left + PANEL_X;
-            int channelY = top + CHANNEL_Y;
-            if (mouseY >= channelY && mouseY < channelY + CHANNEL_H) {
-                int channel = ChairKeymap.getChannel(selectedKey.glfw());
-                if (mouseX >= px + 6 && mouseX < px + 20) {
-                    ChairKeymap.setChannel(selectedKey.glfw(), channel <= 0 ? 0 : channel - 1);
-                    return true;
-                }
-                if (mouseX >= px + PANEL_W - 20 && mouseX < px + PANEL_W - 6) {
-                    ChairKeymap.setChannel(selectedKey.glfw(), Math.min(ChairKeymap.MAX_CHANNEL, channel + 1));
-                    return true;
-                }
-            }
-            int facesY = top + FACES_Y;
-            if (mouseY >= facesY && mouseY < facesY + FACES_H) {
-                if (mouseX >= px + 6 && mouseX < px + 92) {
-                    FaceMarkingClient.start(menu.chairPos(), selectedKey.glfw(), selectedKey.cap());
-                    this.onClose();
-                    return true;
-                }
-                if (mouseX >= px + PANEL_W - 92 && mouseX < px + PANEL_W - 6) {
-                    ChairKeymap.clearFaces(selectedKey.glfw());
-                    return true;
-                }
-            }
         }
         return false;
     }
@@ -409,14 +443,6 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
 
     private static int keyH(KeyboardLayout.KeyDef key) {
         return Math.round(key.h() * UNIT) - 2;
-    }
-
-    private static void drawMiniButton(GuiGraphics graphics, Font font, int x, int y, int w, int h,
-                                       String label, boolean enabled) {
-        drawBox(graphics, x, y, w, h, enabled ? 0xFF273B4D : 0xFF1A2028,
-                enabled ? 0xFF5B92C4 : 0xFF323A46);
-        drawScaled(graphics, font, Component.literal(label), x + 4, y + 2, 0.6F,
-                enabled ? 0xFFDCEBFA : 0xFF5C6776);
     }
 
     private static void drawMiniButton(GuiGraphics graphics, Font font, int x, int y, int w, int h,

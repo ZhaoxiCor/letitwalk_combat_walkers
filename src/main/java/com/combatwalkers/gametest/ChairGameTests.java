@@ -177,6 +177,15 @@ public final class ChairGameTests {
             return;
         }
 
+        // Redstone channel function: a frequency pair can be pressed/refreshed/released.
+        var channelOwner = new com.combatwalkers.content.ChairRedstoneChannels.Owner(UUID.randomUUID(), pos);
+        var channelPair = new com.combatwalkers.content.RedstoneChannelPair(
+                new ItemStack(net.minecraft.world.item.Items.REDSTONE),
+                new ItemStack(net.minecraft.world.item.Items.GLOWSTONE_DUST));
+        com.combatwalkers.content.ChairRedstoneChannels.setActive(level, channelOwner, java.util.List.of(channelPair));
+        com.combatwalkers.content.ChairRedstoneChannels.tick();
+        com.combatwalkers.content.ChairRedstoneChannels.clear(level, channelOwner);
+
         h.succeed();
     }
 }

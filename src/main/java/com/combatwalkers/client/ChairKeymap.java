@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.RedstoneChannelPair;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -9,8 +10,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
+import com.mojang.serialization.JsonOps;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.fml.loading.FMLPaths;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
@@ -28,13 +36,14 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Client-side 104-key binding table: each key can hold one pilot function, a redstone
- * channel (0 = off, 1..MAX_CHANNEL) and a list of marked walker block faces.
+ * Client-side 104-key binding table. Each key has one assignable pilot function.
+ * REDSTONE_CHANNEL keys additionally store a pair of frequency items (Create Redstone Link);
+ * FACE_ACTIVATION keys additionally store one or more marked walker block faces.
  * Stored in config/letitwalk_combat_walkers_keymap.json.
  */
 public final class ChairKeymap {
-    public static final int MAX_CHANNEL = 16;
     public static final int MAX_FACES_PER_KEY = 64;
+    public static final int MAX_REDSTONE_CHANNELS = 64;
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -49,7 +58,8 @@ public final class ChairKeymap {
     public static final class KeyBinding {
         @Nullable
         private PilotFunction function;
-        private int channel;
+        private ItemStack frequencyA = ItemStack.EMPTY;
+        private ItemStack frequencyB = ItemStack.EMPTY;
         private final List<FaceRef> faces = new ArrayList<>();
 
         @Nullable
@@ -57,8 +67,12 @@ public final class ChairKeymap {
             return function;
         }
 
-        public int channel() {
-            return channel;
+        public ItemStack frequency(int slot) {
+            return slot == 0 ? frequencyA : slot == 1 ? frequencyB : ItemStack.EMPTY;
+        }
+
+        public RedstoneChannelPair channelPair() {
+            return new RedstoneChannelPair(frequencyA, frequencyB);
         }
 
         public List<FaceRef> faces() {
@@ -66,15 +80,7 @@ public final class ChairKeymap {
         }
 
         public boolean isEmpty() {
-            return function == null && channel == 0 && faces.isEmpty();
-        }
-
-        private KeyBinding copy() {
-            KeyBinding copy = new KeyBinding();
-            copy.function = function;
-            copy.channel = channel;
-            copy.faces.addAll(faces);
-            return copy;
+            return function == null && frequencyA.isEmpty() && frequencyB.isEmpty() && faces.isEmpty();
         }
     }
 
@@ -121,8 +127,11 @@ public final class ChairKeymap {
                 if (object.has("function")) {
                     binding.function = PilotFunction.byId(object.get("function").getAsString());
                 }
-                if (object.has("channel")) {
-                    binding.channel = Math.max(0, Math.min(MAX_CHANNEL, object.get("channel").getAsInt()));
+                if (object.has("frequencyA")) {
+                    binding.frequencyA = readStack(object.get("frequencyA"));
+                }
+                if (object.has("frequencyB")) {
+                    binding.frequencyB = readStack(object.get("frequencyB"));
                 }
                 if (object.has("faces") && object.get("faces").isJsonArray()) {
                     for (JsonElement faceElement : object.getAsJsonArray("faces")) {
@@ -131,6 +140,10 @@ public final class ChairKeymap {
                             binding.faces.add(face);
                         }
                     }
+                }
+                // Migrate old v2 configs where faces were a property independent of function.
+                if (binding.function == null && !binding.faces.isEmpty()) {
+                    binding.function = PilotFunction.FACE_ACTIVATION;
                 }
                 if (!binding.isEmpty()) {
                     BINDINGS.put(glfwKey, binding);
@@ -182,6 +195,40 @@ public final class ChairKeymap {
             return null;
         }
         return new FaceRef(new BlockPos(x, y, z), face);
+    }
+
+    private static RegistryAccess registryAccess() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level != null ? mc.level.registryAccess() : RegistryAccess.EMPTY;
+    }
+
+    @Nullable
+    private static JsonElement stackToJson(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return null;
+        }
+        try {
+            Tag tag = stack.saveOptional(registryAccess());
+            return NbtOps.INSTANCE.convertTo(JsonOps.INSTANCE, tag);
+        } catch (Exception e) {
+            LOGGER.warn("[letitwalk_combat_walkers] Failed to encode frequency item {}", stack.getItem(), e);
+            return null;
+        }
+    }
+
+    private static ItemStack readStack(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return ItemStack.EMPTY;
+        }
+        try {
+            Tag tag = JsonOps.INSTANCE.convertTo(NbtOps.INSTANCE, element);
+            if (tag instanceof CompoundTag compound) {
+                return RedstoneChannelPair.normalize(ItemStack.parseOptional(registryAccess(), compound));
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[letitwalk_combat_walkers] Failed to decode frequency item", e);
+        }
+        return ItemStack.EMPTY;
     }
 
     private static Path configPath() {
@@ -276,16 +323,21 @@ public final class ChairKeymap {
         save();
     }
 
-    public static int getChannel(int glfwKey) {
+    public static ItemStack getFrequency(int glfwKey, int slot) {
         ensureLoaded();
         KeyBinding binding = BINDINGS.get(glfwKey);
-        return binding == null ? 0 : binding.channel;
+        return binding == null ? ItemStack.EMPTY : binding.frequency(slot);
     }
 
-    public static void setChannel(int glfwKey, int channel) {
+    public static void setFrequency(int glfwKey, int slot, ItemStack stack) {
         ensureLoaded();
         KeyBinding binding = bindingForWrite(glfwKey);
-        binding.channel = Math.max(0, Math.min(MAX_CHANNEL, channel));
+        ItemStack normalized = RedstoneChannelPair.normalize(stack);
+        if (slot == 0) {
+            binding.frequencyA = normalized;
+        } else if (slot == 1) {
+            binding.frequencyB = normalized;
+        }
         cleanup(glfwKey);
         save();
     }
@@ -354,7 +406,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 2);
+            root.addProperty("version", 3);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();
@@ -365,8 +417,13 @@ public final class ChairKeymap {
                 if (binding.function != null) {
                     object.addProperty("function", binding.function.name());
                 }
-                if (binding.channel > 0) {
-                    object.addProperty("channel", binding.channel);
+                JsonElement frequencyA = stackToJson(binding.frequencyA);
+                if (frequencyA != null) {
+                    object.add("frequencyA", frequencyA);
+                }
+                JsonElement frequencyB = stackToJson(binding.frequencyB);
+                if (frequencyB != null) {
+                    object.add("frequencyB", frequencyB);
                 }
                 if (!binding.faces.isEmpty()) {
                     JsonArray faces = new JsonArray();

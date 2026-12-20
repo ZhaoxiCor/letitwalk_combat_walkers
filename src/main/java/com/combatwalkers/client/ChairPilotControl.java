@@ -1,7 +1,9 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.FaceActivationPayload;
+import com.combatwalkers.network.RedstoneChannelPayload;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.letitwalk.WalkersClientConfig;
 import dev.letitwalk.content.PilotControlsBlockEntity;
@@ -29,7 +31,6 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -87,7 +88,8 @@ public final class ChairPilotControl {
     private static boolean[] downNow = new boolean[0];
     private static final Set<FaceRef> activeFaces = new LinkedHashSet<>();
     private static final Set<FaceRef> lastSentFaces = new LinkedHashSet<>();
-    private static final Set<Integer> activeChannels = new HashSet<>();
+    private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
+    private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
 
     private ChairPilotControl() {
     }
@@ -106,7 +108,8 @@ public final class ChairPilotControl {
         lastMouseX = Double.NaN;
         activeFaces.clear();
         lastSentFaces.clear();
-        activeChannels.clear();
+        activeRedstoneChannels.clear();
+        lastSentRedstoneChannels.clear();
         limb = 0;
         limbUp = 0.0;
         limbFwd = 0.0;
@@ -133,13 +136,17 @@ public final class ChairPilotControl {
             if (!lastSentFaces.isEmpty()) {
                 PacketDistributor.sendToServer(new FaceActivationPayload(active, List.of()));
             }
+            if (!lastSentRedstoneChannels.isEmpty()) {
+                PacketDistributor.sendToServer(new RedstoneChannelPayload(active, List.of()));
+            }
         }
         active = null;
         heldKeys = 0;
         firstTick = false;
         activeFaces.clear();
         lastSentFaces.clear();
-        activeChannels.clear();
+        activeRedstoneChannels.clear();
+        lastSentRedstoneChannels.clear();
     }
 
     public static boolean isActive() {
@@ -272,7 +279,8 @@ public final class ChairPilotControl {
 
         ensureBuffers();
         long window = mc.getWindow().getWindow();
-        updateFaceActivation(mc, window);
+        updateFaceActivation(window);
+        updateRedstoneChannels(window);
         for (int i = 0; i < FUNCTIONS.length; i++) {
             downNow[i] = ChairKeymap.isDown(FUNCTIONS[i], window);
         }
@@ -388,42 +396,58 @@ public final class ChairPilotControl {
     }
 
     /**
-     * Keys with a redstone channel activate together: a held key activates its own
-     * configured faces and all faces configured on keys sharing the same non-zero channel.
+     * FACE_ACTIVATION keys: while held, activate all walker block faces marked on that key.
      */
-    private static void updateFaceActivation(Minecraft mc, long window) {
+    private static void updateFaceActivation(long window) {
         if (active == null) {
             return;
         }
         activeFaces.clear();
-        activeChannels.clear();
-        Map<Integer, ChairKeymap.KeyBinding> bindings = ChairKeymap.bindings();
-        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : bindings.entrySet()) {
+        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : ChairKeymap.bindings().entrySet()) {
             ChairKeymap.KeyBinding binding = entry.getValue();
-            if (binding.channel() > 0 && InputConstants.isKeyDown(window, entry.getKey())) {
-                activeChannels.add(binding.channel());
-            }
-        }
-        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : bindings.entrySet()) {
-            ChairKeymap.KeyBinding binding = entry.getValue();
-            if (binding.faces().isEmpty()) {
+            if (binding.function() != PilotFunction.FACE_ACTIVATION
+                    || binding.faces().isEmpty()
+                    || !InputConstants.isKeyDown(window, entry.getKey())) {
                 continue;
             }
-            boolean held = InputConstants.isKeyDown(window, entry.getKey());
-            boolean channelActive = binding.channel() > 0 && activeChannels.contains(binding.channel());
-            if (held || channelActive) {
-                for (FaceRef face : binding.faces()) {
-                    if (activeFaces.size() >= FaceActivationPayload.MAX_FACES) {
-                        break;
-                    }
-                    activeFaces.add(face);
+            for (FaceRef face : binding.faces()) {
+                if (activeFaces.size() >= FaceActivationPayload.MAX_FACES) {
+                    break;
                 }
+                activeFaces.add(face);
             }
         }
         if (!activeFaces.equals(lastSentFaces)) {
             lastSentFaces.clear();
             lastSentFaces.addAll(activeFaces);
             PacketDistributor.sendToServer(new FaceActivationPayload(active, new ArrayList<>(lastSentFaces)));
+        }
+    }
+
+    /**
+     * REDSTONE_CHANNEL keys: while held, trigger the key's marked Create Redstone Link
+     * frequency pair (wireless redstone). Held entries are refreshed by the server each tick.
+     */
+    private static void updateRedstoneChannels(long window) {
+        if (active == null) {
+            return;
+        }
+        activeRedstoneChannels.clear();
+        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : ChairKeymap.bindings().entrySet()) {
+            ChairKeymap.KeyBinding binding = entry.getValue();
+            if (binding.function() != PilotFunction.REDSTONE_CHANNEL
+                    || !InputConstants.isKeyDown(window, entry.getKey())) {
+                continue;
+            }
+            RedstoneChannelPair pair = binding.channelPair();
+            if (!pair.isEmpty() && activeRedstoneChannels.size() < RedstoneChannelPayload.MAX_CHANNELS) {
+                activeRedstoneChannels.add(pair);
+            }
+        }
+        if (!activeRedstoneChannels.equals(lastSentRedstoneChannels)) {
+            lastSentRedstoneChannels.clear();
+            lastSentRedstoneChannels.addAll(activeRedstoneChannels);
+            PacketDistributor.sendToServer(new RedstoneChannelPayload(active, new ArrayList<>(lastSentRedstoneChannels)));
         }
     }
 
