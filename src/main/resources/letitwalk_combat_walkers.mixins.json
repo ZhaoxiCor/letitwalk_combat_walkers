@@ -5,6 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BlockStateBaseMixin",
+    "WalkerBrainMixin",
+    "WalkerControlPayloadMixin",
+    "WalkerGaitBodyMixin",
     "WalkerCoreBlockEntityMixin"
   ],
   "injectors": {

@@ -3,7 +3,6 @@ package com.combatwalkers.content;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import dev.letitwalk.content.PilotControlsBlock;
-import dev.letitwalk.content.PilotControlsBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -102,8 +101,11 @@ public class ControlChairBlock extends PilotControlsBlock {
     private static InteractionResult interact(Level level, BlockPos pos, Player player) {
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide && player instanceof ServerPlayer serverPlayer
-                    && level.getBlockEntity(pos) instanceof PilotControlsBlockEntity controls) {
-                serverPlayer.openMenu(controls, buf -> buf.writeBlockPos(pos));
+                    && level.getBlockEntity(pos) instanceof ControlChairBlockEntity chair) {
+                serverPlayer.openMenu(chair, buf -> {
+                    buf.writeBlockPos(pos);
+                    buf.writeBoolean(chair.isTorsoHeightStabilization());
+                });
             }
             return InteractionResult.sidedSuccess(level.isClientSide);
         }

@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.network.PoseConfigPayload;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -8,6 +9,7 @@ import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -38,14 +40,38 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int BUTTON_H = 18;
     private static final int BUTTON_W = 120;
     private static final int BUTTON_GAP = 8;
+    private static final int TAB_Y = 4;
+    private static final int TAB_H = 16;
+    private static final int TAB_W = 96;
+    private static final int TAB_GAP = 4;
+    private static final int TAB_POSE_X = PANEL_X + PANEL_W - TAB_W;
+    private static final int TAB_KEYBOARD_X = TAB_POSE_X - TAB_W - TAB_GAP;
+    private static final int POSE_PANEL_X = 104;
+    private static final int POSE_PANEL_Y = 44;
+    private static final int POSE_PANEL_W = 400;
+    private static final int POSE_PANEL_H = 176;
+    private static final int POSE_TOGGLE_W = 104;
+    private static final int POSE_TOGGLE_H = 22;
+    private static final int POSE_TOGGLE_X = POSE_PANEL_X + POSE_PANEL_W - 16 - POSE_TOGGLE_W;
+    private static final int POSE_TOGGLE_Y = POSE_PANEL_Y + 16;
+    private static final int POSE_DONE_X = (GUI_W - BUTTON_W) / 2;
+    private static final int POSE_DONE_Y = POSE_PANEL_Y + POSE_PANEL_H + 18;
+
+    private enum Page {
+        KEYBOARD,
+        POSE
+    }
 
     private final ControlChairMenu menu;
+    private Page page = Page.KEYBOARD;
+    private boolean torsoHeightStabilization;
     @Nullable
     private KeyboardLayout.KeyDef selectedKey;
 
     public ControlChairScreen(ControlChairMenu menu, Inventory inventory, Component title) {
         super(title);
         this.menu = menu;
+        this.torsoHeightStabilization = menu.torsoHeightStabilization();
     }
 
     @Override
@@ -106,15 +132,130 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         graphics.pose().scale(scale, scale, 1.0F);
         graphics.fill(0, 0, GUI_W, GUI_H, 0xE612161C);
         border(graphics, 0, 0, GUI_W, GUI_H, 0xFF3C4758);
-        graphics.drawString(this.font, this.title, 12, 7, 0xFFE8F1FF, false);
+        Component pageTitle = Component.translatable(page == Page.KEYBOARD
+                ? "gui.letitwalk_combat_walkers.title.keyboard"
+                : "gui.letitwalk_combat_walkers.title.pose");
+        graphics.drawString(this.font, pageTitle, 12, 7, 0xFFE8F1FF, false);
+        renderTabs(graphics, uiMouseX, uiMouseY);
 
-        renderKeyboard(graphics, 0, 0, uiMouseX, uiMouseY);
-        renderFunctionPanel(graphics, 0, 0, uiMouseX, uiMouseY);
-        renderButtons(graphics, uiMouseX, uiMouseY);
-        renderHints(graphics, 0, 0);
+        if (page == Page.KEYBOARD) {
+            renderKeyboard(graphics, 0, 0, uiMouseX, uiMouseY);
+            renderFunctionPanel(graphics, 0, 0, uiMouseX, uiMouseY);
+            renderButtons(graphics, uiMouseX, uiMouseY);
+            renderHints(graphics, 0, 0);
+        } else {
+            renderPosePage(graphics, uiMouseX, uiMouseY);
+        }
         graphics.pose().popPose();
 
         renderTooltip(graphics, 0, 0, uiMouseX, uiMouseY, mouseX, mouseY);
+    }
+
+    private void renderTabs(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        for (Page tab : Page.values()) {
+            int x = tab == Page.KEYBOARD ? TAB_KEYBOARD_X : TAB_POSE_X;
+            boolean active = page == tab;
+            boolean hovered = tabHit(tab, uiMouseX, uiMouseY);
+            int fill = active ? 0xFF2B3D52 : hovered ? 0xFF25303E : 0xFF1B222C;
+            int borderColor = active ? 0xFF70CFFF : hovered ? 0xFF9AC7EE : 0xFF3C4758;
+            drawBox(graphics, x, TAB_Y, TAB_W, TAB_H, fill, borderColor);
+            Component label = Component.translatable(tab == Page.KEYBOARD
+                    ? "gui.letitwalk_combat_walkers.page.keyboard"
+                    : "gui.letitwalk_combat_walkers.page.pose");
+            float textScale = Math.min(0.8F, (TAB_W - 8.0F) / Math.max(1, this.font.width(label)));
+            float tw = this.font.width(label) * textScale;
+            drawScaled(graphics, this.font, label, x + (TAB_W - tw) / 2.0F,
+                    TAB_Y + (TAB_H - 9.0F * textScale) / 2.0F, textScale,
+                    active ? 0xFFFFFFFF : hovered ? 0xFFDDEBFF : 0xFF9FB0C6);
+        }
+    }
+
+    private static boolean tabHit(Page tab, double mouseX, double mouseY) {
+        int x = tab == Page.KEYBOARD ? TAB_KEYBOARD_X : TAB_POSE_X;
+        return mouseX >= x && mouseX < x + TAB_W && mouseY >= TAB_Y && mouseY < TAB_Y + TAB_H;
+    }
+
+    @Nullable
+    private static Page hitTab(double mouseX, double mouseY) {
+        for (Page tab : Page.values()) {
+            if (tabHit(tab, mouseX, mouseY)) {
+                return tab;
+            }
+        }
+        return null;
+    }
+
+    private void setTorsoHeightStabilization(boolean value) {
+        if (torsoHeightStabilization == value) {
+            return;
+        }
+        torsoHeightStabilization = value;
+        PacketDistributor.sendToServer(new PoseConfigPayload(menu.chairPos(), value));
+    }
+
+    private static boolean poseToggleHit(double mouseX, double mouseY) {
+        return mouseX >= POSE_TOGGLE_X && mouseX < POSE_TOGGLE_X + POSE_TOGGLE_W
+                && mouseY >= POSE_TOGGLE_Y && mouseY < POSE_TOGGLE_Y + POSE_TOGGLE_H;
+    }
+
+    private static boolean poseDoneHit(double mouseX, double mouseY) {
+        return mouseX >= POSE_DONE_X && mouseX < POSE_DONE_X + BUTTON_W
+                && mouseY >= POSE_DONE_Y && mouseY < POSE_DONE_Y + BUTTON_H;
+    }
+
+    private void renderPosePage(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        graphics.fill(POSE_PANEL_X, POSE_PANEL_Y, POSE_PANEL_X + POSE_PANEL_W, POSE_PANEL_Y + POSE_PANEL_H, 0xF0161B23);
+        border(graphics, POSE_PANEL_X, POSE_PANEL_Y, POSE_PANEL_W, POSE_PANEL_H, 0xFF3C4758);
+        drawScaled(graphics, this.font,
+                Component.translatable("gui.letitwalk_combat_walkers.pose.torso_height_stabilization"),
+                POSE_PANEL_X + 16, POSE_PANEL_Y + 22, 0.92F, 0xFFE4EDF8);
+
+        boolean on = torsoHeightStabilization;
+        boolean hovered = poseToggleHit(uiMouseX, uiMouseY);
+        int fill = on ? (hovered ? 0xFF2E7D5B : 0xFF25634A)
+                : (hovered ? 0xFF6A3B3B : 0xFF553030);
+        int toggleBorder = on ? 0xFF6FE0A0 : 0xFFE07A7A;
+        drawBox(graphics, POSE_TOGGLE_X, POSE_TOGGLE_Y, POSE_TOGGLE_W, POSE_TOGGLE_H, fill, toggleBorder);
+        Component toggleLabel = Component.translatable(on
+                ? "gui.letitwalk_combat_walkers.pose.toggle.on"
+                : "gui.letitwalk_combat_walkers.pose.toggle.off");
+        float toggleScale = Math.min(0.9F, (POSE_TOGGLE_W - 8.0F) / Math.max(1, this.font.width(toggleLabel)));
+        float tw = this.font.width(toggleLabel) * toggleScale;
+        drawScaled(graphics, this.font, toggleLabel,
+                POSE_TOGGLE_X + (POSE_TOGGLE_W - tw) / 2.0F,
+                POSE_TOGGLE_Y + (POSE_TOGGLE_H - 9.0F * toggleScale) / 2.0F,
+                toggleScale, 0xFFFFFFFF);
+
+        graphics.fill(POSE_PANEL_X + 16, POSE_PANEL_Y + 48,
+                POSE_PANEL_X + POSE_PANEL_W - 16, POSE_PANEL_Y + 49, 0xFF2F3A48);
+        drawWrapped(graphics, this.font,
+                Component.translatable(on
+                        ? "gui.letitwalk_combat_walkers.pose.torso_height.desc.on"
+                        : "gui.letitwalk_combat_walkers.pose.torso_height.desc.off"),
+                POSE_PANEL_X + 16, POSE_PANEL_Y + 58, 0.72F, 0xFFB9C6D8,
+                POSE_PANEL_W - 32, 11.0F);
+        drawWrapped(graphics, this.font,
+                Component.translatable(on
+                        ? "gui.letitwalk_combat_walkers.pose.torso_height.hint.on"
+                        : "gui.letitwalk_combat_walkers.pose.torso_height.hint.off"),
+                POSE_PANEL_X + 16, POSE_PANEL_Y + 130, 0.66F, 0xFF8FA0B8,
+                POSE_PANEL_W - 32, 10.0F);
+
+        renderButton(graphics, POSE_DONE_X, POSE_DONE_Y, BUTTON_W, BUTTON_H,
+                Component.translatable("gui.letitwalk_combat_walkers.done"),
+                poseDoneHit(uiMouseX, uiMouseY));
+    }
+
+    private static void drawWrapped(GuiGraphics graphics, Font font, Component text,
+                                    float x, float y, float scale, int color, int maxWidth, float lineHeight) {
+        List<net.minecraft.util.FormattedCharSequence> lines = font.split(text, (int) (maxWidth / scale));
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y, 0.0F);
+        graphics.pose().scale(scale, scale, 1.0F);
+        for (int i = 0; i < lines.size(); i++) {
+            graphics.drawString(font, lines.get(i), 0, Math.round(i * lineHeight), color, false);
+        }
+        graphics.pose().popPose();
     }
 
     private void renderButton(GuiGraphics graphics, int x, int y, int w, int h, Component label, boolean hovered) {
@@ -300,6 +441,18 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
 
     private void renderTooltip(GuiGraphics graphics, int left, int top, int mouseX, int mouseY,
                                int screenMouseX, int screenMouseY) {
+        if (page == Page.POSE) {
+            if (poseToggleHit(mouseX, mouseY)) {
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.torso_height_stabilization"));
+                lines.add(Component.translatable(torsoHeightStabilization
+                        ? "gui.letitwalk_combat_walkers.pose.torso_height.desc.on"
+                        : "gui.letitwalk_combat_walkers.pose.torso_height.desc.off"));
+                lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
+                graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
+            }
+            return;
+        }
         int px = left + PANEL_X;
         int configY = top + CONFIG_Y;
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
@@ -355,6 +508,24 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         float scale = uiScale();
         double uiMouseX = (mouseX - originX(scale)) / scale;
         double uiMouseY = (mouseY - originY(scale)) / scale;
+        if (button == 0) {
+            Page hit = hitTab(uiMouseX, uiMouseY);
+            if (hit != null) {
+                page = hit;
+                return true;
+            }
+        }
+        if (page == Page.POSE) {
+            if (button == 0 && poseToggleHit(uiMouseX, uiMouseY)) {
+                setTorsoHeightStabilization(!torsoHeightStabilization);
+                return true;
+            }
+            if (button == 0 && poseDoneHit(uiMouseX, uiMouseY)) {
+                this.onClose();
+                return true;
+            }
+            return super.mouseClicked(uiMouseX, uiMouseY, button);
+        }
         if (button == 0 && uiMouseY >= BUTTON_Y && uiMouseY < BUTTON_Y + BUTTON_H) {
             int bx = KB_X;
             if (uiMouseX >= bx && uiMouseX < bx + BUTTON_W) {
