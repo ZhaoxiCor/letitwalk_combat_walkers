@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
-import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.network.FaceActivationPayload;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.letitwalk.WalkersClientConfig;
 import dev.letitwalk.content.PilotControlsBlockEntity;
@@ -26,8 +27,13 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Custom pilot input controller for the Control Chair. Mirrors let_it_walk's PilotInput,
@@ -65,7 +71,6 @@ public final class ChairPilotControl {
     private static int dashTicks;
     private static int gear = 1;
     private static int heldKeys;
-    private static int redstoneArmed;
     private static int limb;
     private static double limbUp;
     private static double limbFwd;
@@ -80,6 +85,9 @@ public final class ChairPilotControl {
     private static boolean firstTick;
     private static boolean[] prevDown = new boolean[0];
     private static boolean[] downNow = new boolean[0];
+    private static final Set<FaceRef> activeFaces = new LinkedHashSet<>();
+    private static final Set<FaceRef> lastSentFaces = new LinkedHashSet<>();
+    private static final Set<Integer> activeChannels = new HashSet<>();
 
     private ChairPilotControl() {
     }
@@ -96,7 +104,9 @@ public final class ChairPilotControl {
         leanRoll = 0.0;
         lastMouseY = Double.NaN;
         lastMouseX = Double.NaN;
-        redstoneArmed = 0;
+        activeFaces.clear();
+        lastSentFaces.clear();
+        activeChannels.clear();
         limb = 0;
         limbUp = 0.0;
         limbFwd = 0.0;
@@ -120,10 +130,16 @@ public final class ChairPilotControl {
             int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
                     WalkerControlPayload.BLOCK, ""));
+            if (!lastSentFaces.isEmpty()) {
+                PacketDistributor.sendToServer(new FaceActivationPayload(active, List.of()));
+            }
         }
         active = null;
         heldKeys = 0;
         firstTick = false;
+        activeFaces.clear();
+        lastSentFaces.clear();
+        activeChannels.clear();
     }
 
     public static boolean isActive() {
@@ -201,17 +217,6 @@ public final class ChairPilotControl {
                 ? WalkerBrain.maxGear((float) status.rpm()) : WalkerBrain.GEAR_SPEED.length - 1;
     }
 
-    private static boolean physicallyDown(KeyMapping key) {
-        InputConstants.Key bound = key.getKey();
-        if (bound.equals(InputConstants.UNKNOWN)) {
-            return false;
-        }
-        long window = Minecraft.getInstance().getWindow().getWindow();
-        return bound.getType() == InputConstants.Type.MOUSE
-                ? GLFW.glfwGetMouseButton(window, bound.getValue()) == 1
-                : InputConstants.isKeyDown(window, bound.getValue());
-    }
-
     private static void shiftGear(int delta) {
         Minecraft mc = Minecraft.getInstance();
         int wanted = Math.max(0, Math.min(WalkerBrain.GEAR_SPEED.length - 1, gear + delta));
@@ -240,22 +245,12 @@ public final class ChairPilotControl {
             while (key.consumeClick()) {
             }
         }
-        for (int i = 0; i < PilotControlsBlockEntity.REDSTONE_KEYS.length; i++) {
-            KeyMapping key = redstoneKey(i);
+        KeyMapping[] suppressed = {o.keyUse, o.keyAttack, o.keyDrop, o.keyInventory};
+        for (KeyMapping key : suppressed) {
             while (key.consumeClick()) {
             }
             key.setDown(false);
         }
-    }
-
-    private static KeyMapping redstoneKey(int index) {
-        Options o = Minecraft.getInstance().options;
-        return switch (index) {
-            case 0 -> o.keyUse;
-            case 1 -> o.keyAttack;
-            case 2 -> o.keyDrop;
-            default -> o.keyInventory;
-        };
     }
 
     public static void onClientTick(ClientTickEvent.Post event) {
@@ -277,15 +272,9 @@ public final class ChairPilotControl {
 
         ensureBuffers();
         long window = mc.getWindow().getWindow();
+        updateFaceActivation(mc, window);
         for (int i = 0; i < FUNCTIONS.length; i++) {
-            PilotFunction function = FUNCTIONS[i];
-            boolean down = ChairKeymap.isDown(function, window);
-            if (function == PilotFunction.REDSTONE_1 && physicallyDown(mc.options.keyUse)) {
-                down = true;
-            } else if (function == PilotFunction.REDSTONE_2 && physicallyDown(mc.options.keyAttack)) {
-                down = true;
-            }
-            downNow[i] = down;
+            downNow[i] = ChairKeymap.isDown(FUNCTIONS[i], window);
         }
 
         boolean suppressEdges = firstTick;
@@ -316,17 +305,6 @@ public final class ChairPilotControl {
         for (PilotFunction function : HOLD_BIT_FUNCTIONS) {
             if (downNow[function.ordinal()]) {
                 keys |= function.keyBit();
-            }
-        }
-
-        for (int i = 0; i < PilotControlsBlockEntity.REDSTONE_KEYS.length; i++) {
-            int bit = PilotControlsBlockEntity.REDSTONE_KEYS[i];
-            PilotFunction function = FUNCTIONS[PilotFunction.REDSTONE_1.ordinal() + i];
-            boolean down = downNow[function.ordinal()];
-            if (!down) {
-                redstoneArmed |= bit;
-            } else if ((redstoneArmed & bit) != 0) {
-                keys |= bit;
             }
         }
 
@@ -407,6 +385,46 @@ public final class ChairPilotControl {
     private static boolean isEdge(PilotFunction function) {
         int index = function.ordinal();
         return downNow[index] && !prevDown[index];
+    }
+
+    /**
+     * Keys with a redstone channel activate together: a held key activates its own
+     * configured faces and all faces configured on keys sharing the same non-zero channel.
+     */
+    private static void updateFaceActivation(Minecraft mc, long window) {
+        if (active == null) {
+            return;
+        }
+        activeFaces.clear();
+        activeChannels.clear();
+        Map<Integer, ChairKeymap.KeyBinding> bindings = ChairKeymap.bindings();
+        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : bindings.entrySet()) {
+            ChairKeymap.KeyBinding binding = entry.getValue();
+            if (binding.channel() > 0 && InputConstants.isKeyDown(window, entry.getKey())) {
+                activeChannels.add(binding.channel());
+            }
+        }
+        for (Map.Entry<Integer, ChairKeymap.KeyBinding> entry : bindings.entrySet()) {
+            ChairKeymap.KeyBinding binding = entry.getValue();
+            if (binding.faces().isEmpty()) {
+                continue;
+            }
+            boolean held = InputConstants.isKeyDown(window, entry.getKey());
+            boolean channelActive = binding.channel() > 0 && activeChannels.contains(binding.channel());
+            if (held || channelActive) {
+                for (FaceRef face : binding.faces()) {
+                    if (activeFaces.size() >= FaceActivationPayload.MAX_FACES) {
+                        break;
+                    }
+                    activeFaces.add(face);
+                }
+            }
+        }
+        if (!activeFaces.equals(lastSentFaces)) {
+            lastSentFaces.clear();
+            lastSentFaces.addAll(activeFaces);
+            PacketDistributor.sendToServer(new FaceActivationPayload(active, new ArrayList<>(lastSentFaces)));
+        }
     }
 
     public static void onPlayerTurn(CalculatePlayerTurnEvent event) {

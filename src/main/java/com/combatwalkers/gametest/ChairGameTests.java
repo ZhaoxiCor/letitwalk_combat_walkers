@@ -153,6 +153,30 @@ public final class ChairGameTests {
             return;
         }
 
+        // Marked face activation: clicking the north face of emitterBlock powers emitterBlock
+        // from its north side (same weak-signal semantics as SableLife output faces).
+        BlockPos emitterBlock = h.absolutePos(new BlockPos(5, 1, 5));
+        level.setBlockAndUpdate(emitterBlock, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        BlockPos sourcePos = emitterBlock.north();
+        var faceOwner = new com.combatwalkers.content.ChairFaceSignals.Owner(UUID.randomUUID(), pos);
+        var signals = new java.util.HashMap<com.combatwalkers.content.ChairFaceSignals.SignalFace, Integer>();
+        signals.put(new com.combatwalkers.content.ChairFaceSignals.SignalFace(sourcePos, Direction.SOUTH), 15);
+        com.combatwalkers.content.ChairFaceSignals.setActive(level, faceOwner, signals);
+        if (level.getSignal(sourcePos, Direction.NORTH) != 15) {
+            h.fail("marked face weak signal not returned by getSignal: "
+                    + level.getSignal(sourcePos, Direction.NORTH));
+            return;
+        }
+        if (!level.hasNeighborSignal(emitterBlock)) {
+            h.fail("marked face did not power the marked block");
+            return;
+        }
+        com.combatwalkers.content.ChairFaceSignals.clear(level, faceOwner);
+        if (level.getSignal(sourcePos, Direction.NORTH) != 0 || level.hasNeighborSignal(emitterBlock)) {
+            h.fail("marked face signal was not cleared");
+            return;
+        }
+
         h.succeed();
     }
 }

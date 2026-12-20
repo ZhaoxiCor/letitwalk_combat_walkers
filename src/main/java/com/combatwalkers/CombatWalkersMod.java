@@ -1,14 +1,20 @@
 package com.combatwalkers;
 
 import com.combatwalkers.client.ClientSetup;
+import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.network.ExitChairPayload;
-import com.combatwalkers.network.OpenRedstoneMenuPayload;
+import com.combatwalkers.network.FaceActivationPayload;
+import com.combatwalkers.network.OpenChairMenuPayload;
 import dev.letitwalk.ModContent;
+import net.minecraft.server.level.ServerLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 
 @Mod(ModRegistry.MOD_ID)
@@ -17,7 +23,10 @@ public final class CombatWalkersMod {
         ModRegistry.register(modBus);
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
-        modBus.addListener(OpenRedstoneMenuPayload::register);
+        modBus.addListener(FaceActivationPayload::register);
+        modBus.addListener(OpenChairMenuPayload::register);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
         }
@@ -27,5 +36,15 @@ public final class CombatWalkersMod {
         if (event.getTabKey().equals(ModContent.TAB.getKey())) {
             event.accept(ModRegistry.CONTROL_CHAIR_ITEM.get());
         }
+    }
+
+    private static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity().level() instanceof ServerLevel level) {
+            ChairFaceSignals.clearPlayer(level, event.getEntity().getUUID());
+        }
+    }
+
+    private static void onServerStopped(ServerStoppedEvent event) {
+        ChairFaceSignals.clearAll();
     }
 }
