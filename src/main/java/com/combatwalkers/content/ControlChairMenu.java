@@ -20,10 +20,12 @@ public class ControlChairMenu extends AbstractContainerMenu {
     private final BlockPos pos;
     @Nullable
     private final ControlChairBlockEntity blockEntity;
+    private final boolean torsoHeightStabilization;
 
     public ControlChairMenu(int id, Inventory inv, RegistryFriendlyByteBuf buf) {
         super(ModRegistry.CONTROL_CHAIR_MENU.get(), id);
         this.pos = buf.readBlockPos();
+        this.torsoHeightStabilization = buf.readBoolean();
         BlockEntity be = inv.player.level().getBlockEntity(pos);
         this.blockEntity = be instanceof ControlChairBlockEntity chair ? chair : null;
     }
@@ -32,10 +34,15 @@ public class ControlChairMenu extends AbstractContainerMenu {
         super(ModRegistry.CONTROL_CHAIR_MENU.get(), id);
         this.pos = blockEntity.getBlockPos();
         this.blockEntity = blockEntity;
+        this.torsoHeightStabilization = blockEntity.isTorsoHeightStabilization();
     }
 
     public BlockPos chairPos() {
         return pos;
+    }
+
+    public boolean torsoHeightStabilization() {
+        return torsoHeightStabilization;
     }
 
     @Override

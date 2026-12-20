@@ -1,6 +1,9 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -15,7 +18,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * effective keys/drive/turn are merged instead of last-writer-wins.
  */
 @Mixin(WalkerCoreBlockEntity.class)
-public abstract class WalkerCoreBlockEntityMixin {
+public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess {
+    @Unique
+    private static final String CBW_TORSO_HEIGHT_STABILIZED_TAG = "cbwTorsoHeightStabilized";
+    @Unique
+    private boolean cbw$torsoHeightStabilized = true;
+    @Unique
+    private long cbw$armLegSwingPos = Long.MIN_VALUE;
+    @Unique
+    private long cbw$armLegSwingNeg = Long.MIN_VALUE;
+    @Unique
+    private double cbw$armLegCyclePos = 0.0;
+    @Unique
+    private double cbw$armLegCycleNeg = 0.0;
+    @Unique
+    private double cbw$armWaveBlendPos = 0.0;
+    @Unique
+    private double cbw$armWaveBlendNeg = 0.0;
     @Unique
     private static final int CBW_GEAR_BITS = 7 << 8;
     @Unique
@@ -117,5 +136,76 @@ public abstract class WalkerCoreBlockEntityMixin {
         analogDrive = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogDrive : 0.0);
         analogTurn = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogTurn : 0.0);
         lastInputTime = now;
+    }
+
+    @Override
+    @Unique
+    public boolean isTorsoHeightStabilized() {
+        return cbw$torsoHeightStabilized;
+    }
+
+    @Override
+    @Unique
+    public void setTorsoHeightStabilized(boolean value) {
+        cbw$torsoHeightStabilized = value;
+    }
+
+    @Override
+    @Unique
+    public long getArmLegSwingStart(int side) {
+        return side > 0 ? cbw$armLegSwingPos : cbw$armLegSwingNeg;
+    }
+
+    @Override
+    @Unique
+    public void setArmLegSwingStart(int side, long time) {
+        if (side > 0) {
+            cbw$armLegSwingPos = time;
+        } else {
+            cbw$armLegSwingNeg = time;
+        }
+    }
+
+    @Override
+    @Unique
+    public double getArmLegCycleTicks(int side) {
+        return side > 0 ? cbw$armLegCyclePos : cbw$armLegCycleNeg;
+    }
+
+    @Override
+    @Unique
+    public void setArmLegCycleTicks(int side, double ticks) {
+        if (side > 0) {
+            cbw$armLegCyclePos = ticks;
+        } else {
+            cbw$armLegCycleNeg = ticks;
+        }
+    }
+
+    @Override
+    @Unique
+    public double getArmWaveBlend(int side) {
+        return side > 0 ? cbw$armWaveBlendPos : cbw$armWaveBlendNeg;
+    }
+
+    @Override
+    @Unique
+    public void setArmWaveBlend(int side, double blend) {
+        if (side > 0) {
+            cbw$armWaveBlendPos = blend;
+        } else {
+            cbw$armWaveBlendNeg = blend;
+        }
+    }
+
+    @Inject(method = "write", at = @At("TAIL"))
+    private void cbw$writePoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
+        tag.putBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG, cbw$torsoHeightStabilized);
+    }
+
+    @Inject(method = "read", at = @At("TAIL"))
+    private void cbw$readPoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
+        cbw$torsoHeightStabilized = !tag.contains(CBW_TORSO_HEIGHT_STABILIZED_TAG)
+                || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
     }
 }

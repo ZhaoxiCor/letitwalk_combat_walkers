@@ -1,6 +1,7 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.ChairPoseConfig;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairMenu;
@@ -351,6 +352,65 @@ public final class ChairGameTests {
         core.receiveAnalog(0, 0.0, 0.0, 122L);
         if (core.input != 0) {
             h.fail("release of both sources did not clear input: " + core.input);
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test")
+    public static void chairPoseSettingPersistsAndReachesWalker(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = ModRegistry.CONTROL_CHAIR.get().defaultBlockState()
+                .setValue(ControlChairBlock.FACING, Direction.NORTH);
+        level.setBlockAndUpdate(pos, state);
+        if (!(level.getBlockEntity(pos) instanceof ControlChairBlockEntity chair)) {
+            h.fail("control chair block entity missing");
+            return;
+        }
+        if (!chair.isTorsoHeightStabilization()) {
+            h.fail("torso height stabilization must default to on");
+            return;
+        }
+        chair.setTorsoHeightStabilization(false);
+        if (chair.isTorsoHeightStabilization()) {
+            h.fail("chair toggle did not update");
+            return;
+        }
+        CompoundTag saved = chair.saveWithFullMetadata(level.registryAccess());
+        BlockEntity loaded = BlockEntity.loadStatic(pos, state, saved, level.registryAccess());
+        if (!(loaded instanceof ControlChairBlockEntity loadedChair)
+                || loadedChair.isTorsoHeightStabilization()) {
+            h.fail("chair pose setting was not persisted");
+            return;
+        }
+        ControlChairMenu menu = new ControlChairMenu(1, h.makeMockPlayer(GameType.SURVIVAL).getInventory(), loadedChair);
+        if (menu.torsoHeightStabilization()) {
+            h.fail("menu did not expose the persisted pose setting");
+            return;
+        }
+
+        TestWalkerCore core = new TestWalkerCore(pos);
+        if (!ChairPoseConfig.isTorsoHeightStabilized(core)) {
+            h.fail("walker torso height stabilization must default to on");
+            return;
+        }
+        ChairPoseConfig.applyTorsoHeightStabilization(core, false);
+        if (ChairPoseConfig.isTorsoHeightStabilized(core)) {
+            h.fail("walker pose flag was not updated");
+            return;
+        }
+        CompoundTag walkerTag = new CompoundTag();
+        core.write(walkerTag, level.registryAccess(), true);
+        TestWalkerCore restored = new TestWalkerCore(pos);
+        restored.read(walkerTag, level.registryAccess(), true);
+        if (ChairPoseConfig.isTorsoHeightStabilized(restored)) {
+            h.fail("walker pose flag was not persisted in block entity data");
+            return;
+        }
+        ChairPoseConfig.applyTorsoHeightStabilization(restored, true);
+        if (!ChairPoseConfig.isTorsoHeightStabilized(restored)) {
+            h.fail("walker pose flag could not be restored to on");
             return;
         }
         h.succeed();
