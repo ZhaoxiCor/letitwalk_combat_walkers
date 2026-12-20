@@ -1,0 +1,82 @@
+package com.combatwalkers;
+
+import com.combatwalkers.content.ControlChairBlock;
+import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.ControlChairItem;
+import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.entity.ControlChairSeatEntity;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredItem;
+import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class ModRegistry {
+    public static final String MOD_ID = "letitwalk_combat_walkers";
+
+    public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MOD_ID);
+    public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MOD_ID);
+    public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
+            DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, MOD_ID);
+    public static final DeferredRegister<EntityType<?>> ENTITY_TYPES =
+            DeferredRegister.create(Registries.ENTITY_TYPE, MOD_ID);
+    public static final DeferredRegister<MenuType<?>> MENUS =
+            DeferredRegister.create(Registries.MENU, MOD_ID);
+
+    public static final DeferredBlock<ControlChairBlock> CONTROL_CHAIR = BLOCKS.register(
+            "combat_walker_control_chair",
+            () -> new ControlChairBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.WOOD)
+                    .noOcclusion()));
+
+    public static final DeferredItem<ControlChairItem> CONTROL_CHAIR_ITEM = ITEMS.register(
+            "combat_walker_control_chair",
+            () -> new ControlChairItem(CONTROL_CHAIR.get(), new Item.Properties()));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ControlChairBlockEntity>> CONTROL_CHAIR_BE =
+            BLOCK_ENTITIES.register(
+                    "combat_walker_control_chair",
+                    () -> BlockEntityType.Builder.of(ControlChairBlockEntity::new, CONTROL_CHAIR.get()).build(null));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<ControlChairSeatEntity>> CONTROL_CHAIR_SEAT =
+            ENTITY_TYPES.register(
+                    "control_chair_seat",
+                    () -> EntityType.Builder.of(ControlChairSeatEntity::new, MobCategory.MISC)
+                            .sized(0.25F, 0.35F)
+                            .clientTrackingRange(10)
+                            .updateInterval(10)
+                            .build(id("control_chair_seat").toString()));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<ControlChairMenu>> CONTROL_CHAIR_MENU =
+            MENUS.register(
+                    "combat_walker_control_chair",
+                    () -> IMenuTypeExtension.create(ControlChairMenu::new));
+
+    private ModRegistry() {
+    }
+
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    public static void register(IEventBus modBus) {
+        BLOCKS.register(modBus);
+        ITEMS.register(modBus);
+        BLOCK_ENTITIES.register(modBus);
+        ENTITY_TYPES.register(modBus);
+        MENUS.register(modBus);
+    }
+}

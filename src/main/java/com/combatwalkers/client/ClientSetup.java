@@ -1,0 +1,34 @@
+package com.combatwalkers.client;
+
+import com.combatwalkers.ModRegistry;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+public final class ClientSetup {
+    private ClientSetup() {
+    }
+
+    public static void init(IEventBus modBus) {
+        modBus.addListener(ClientSetup::registerRenderers);
+        modBus.addListener(ClientSetup::registerScreens);
+        NeoForge.EVENT_BUS.addListener(ChairPilotClient::onScreenOpening);
+        NeoForge.EVENT_BUS.addListener(ChairPilotClient::onClientTick);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onClientTickPre);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onClientTick);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onMovementInput);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onScroll);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onPlayerTurn);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onInteraction);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onRenderGuiLayer);
+    }
+
+    private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(ModRegistry.CONTROL_CHAIR_SEAT.get(), ControlChairSeatRenderer::new);
+    }
+
+    private static void registerScreens(RegisterMenuScreensEvent event) {
+        event.register(ModRegistry.CONTROL_CHAIR_MENU.get(), ControlChairScreen::new);
+    }
+}

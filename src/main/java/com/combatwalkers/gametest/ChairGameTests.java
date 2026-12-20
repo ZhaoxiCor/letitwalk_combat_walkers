@@ -1,0 +1,158 @@
+package com.combatwalkers.gametest;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.ControlChairBlock;
+import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.entity.ControlChairSeatEntity;
+import dev.letitwalk.network.WalkerControlPayload;
+import dev.ryanhcode.sable.index.SableTags;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.UUID;
+
+@GameTestHolder(ModRegistry.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class ChairGameTests {
+    private ChairGameTests() {
+    }
+
+    @GameTest(template = "chair_test")
+    public static void chairRegistrationPersistenceAndPilotStation(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockState state = ModRegistry.CONTROL_CHAIR.get().defaultBlockState()
+                .setValue(ControlChairBlock.FACING, Direction.NORTH);
+        level.setBlockAndUpdate(pos, state);
+
+        if (!(level.getBlockEntity(pos) instanceof ControlChairBlockEntity chair)) {
+            h.fail("control chair block entity missing or wrong type");
+            return;
+        }
+        if (chair.getType() != ModRegistry.CONTROL_CHAIR_BE.get()) {
+            h.fail("control chair block entity returned wrong type: " + chair.getType());
+            return;
+        }
+
+        UUID walker = UUID.randomUUID();
+        chair.linkedWalker = walker;
+        CompoundTag saved = chair.saveWithFullMetadata(level.registryAccess());
+        BlockEntity loaded = BlockEntity.loadStatic(pos, state, saved, level.registryAccess());
+        if (!(loaded instanceof ControlChairBlockEntity loadedChair)) {
+            h.fail("control chair block entity did not reload: " + loaded);
+            return;
+        }
+        if (loadedChair.getType() != ModRegistry.CONTROL_CHAIR_BE.get()) {
+            h.fail("reloaded block entity has wrong type: " + loadedChair.getType());
+            return;
+        }
+        if (!walker.equals(loadedChair.linkedWalker)) {
+            h.fail("linkedWalker was not preserved: " + loadedChair.linkedWalker);
+            return;
+        }
+
+        ItemStack stack = new ItemStack(ModRegistry.CONTROL_CHAIR_ITEM.get());
+        ModRegistry.CONTROL_CHAIR_ITEM.get().link(stack, walker);
+        if (!walker.equals(ModRegistry.CONTROL_CHAIR_ITEM.get().linked(stack))) {
+            h.fail("item link was not stored");
+            return;
+        }
+        BlockPos placed = h.absolutePos(new BlockPos(3, 1, 1));
+        level.setBlockAndUpdate(placed, state);
+        BlockItem.updateCustomBlockEntityTag(level, null, placed, stack);
+        if (!(level.getBlockEntity(placed) instanceof ControlChairBlockEntity placedChair)
+                || !walker.equals(placedChair.linkedWalker)) {
+            h.fail("item linkedWalker was not applied to placed chair");
+            return;
+        }
+
+        Player menuPlayer = h.makeMockPlayer(GameType.SURVIVAL);
+        var menu = placedChair.createMenu(1, menuPlayer.getInventory(), menuPlayer);
+        if (!(menu instanceof ControlChairMenu chairMenu)) {
+            h.fail("control chair did not create ControlChairMenu: " + menu);
+            return;
+        }
+        if (chairMenu.getType() != ModRegistry.CONTROL_CHAIR_MENU.get()) {
+            h.fail("ControlChairMenu has wrong menu type: " + chairMenu.getType());
+            return;
+        }
+        if (!placed.equals(chairMenu.chairPos())) {
+            h.fail("ControlChairMenu chairPos mismatch: " + chairMenu.chairPos());
+            return;
+        }
+
+        var seatType = BuiltInRegistries.ENTITY_TYPE.wrapAsHolder(ModRegistry.CONTROL_CHAIR_SEAT.get());
+        if (!seatType.is(SableTags.RETAIN_IN_SUB_LEVEL)) {
+            h.fail("control_chair_seat is missing from sable:retain_in_sub_level");
+            return;
+        }
+        if (!seatType.is(SableTags.DESTROY_WITH_SUB_LEVEL)) {
+            h.fail("control_chair_seat is missing from sable:destroy_with_sub_level");
+            return;
+        }
+
+        BlockPos seatPos = h.absolutePos(new BlockPos(1, 1, 3));
+        BlockState seatState = state;
+        level.setBlockAndUpdate(seatPos, seatState);
+        Player player = h.makeMockPlayer(GameType.SURVIVAL);
+        player.setPos(seatPos.getX() + 0.5, seatPos.getY() + 0.5, seatPos.getZ() + 0.5);
+        InteractionResult result = seatState.useWithoutItem(level, player,
+                new BlockHitResult(Vec3.atCenterOf(seatPos), Direction.UP, seatPos, false));
+        if (!result.consumesAction()) {
+            h.fail("sitting interaction did not consume: " + result);
+            return;
+        }
+        if (!(player.getVehicle() instanceof ControlChairSeatEntity seat)) {
+            h.fail("player was not mounted on chair seat, vehicle=" + player.getVehicle());
+            return;
+        }
+        if (!seatPos.equals(seat.chairPos())) {
+            h.fail("seat chairPos mismatch: " + seat.chairPos());
+            return;
+        }
+
+        FakePlayer fakePilot = FakePlayerFactory.getMinecraft(level);
+        fakePilot.setPos(seatPos.getX() + 0.5, seatPos.getY() + 0.5, seatPos.getZ() + 0.5);
+        WalkerControlPayload.apply(new WalkerControlPayload(seatPos, 1, (byte) 0, (byte) 0), fakePilot);
+        if (!(level.getBlockEntity(seatPos) instanceof ControlChairBlockEntity piloted)) {
+            h.fail("chair block entity missing during pilot payload");
+            return;
+        }
+        if (piloted.keys != 1) {
+            h.fail("stock WalkerControlPayload did not reach ControlChairBlockEntity.receive, keys=" + piloted.keys);
+            return;
+        }
+
+        player.stopRiding();
+        if (player.isPassenger()) {
+            h.fail("player still riding after stopRiding");
+            return;
+        }
+        seat.tick();
+        if (!seat.isRemoved()) {
+            h.fail("empty chair seat was not discarded");
+            return;
+        }
+
+        h.succeed();
+    }
+}

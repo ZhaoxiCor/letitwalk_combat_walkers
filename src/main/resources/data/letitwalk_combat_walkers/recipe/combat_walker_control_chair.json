@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    " K ",
+    " P ",
+    " C "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    },
+    "C": {
+      "tag": "minecraft:planks"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:combat_walker_control_chair",
+    "count": 1
+  }
+}

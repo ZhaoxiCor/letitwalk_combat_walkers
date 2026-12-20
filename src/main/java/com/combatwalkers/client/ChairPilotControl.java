@@ -1,0 +1,566 @@
+package com.combatwalkers.client;
+
+import com.combatwalkers.ModRegistry;
+import com.mojang.blaze3d.platform.InputConstants;
+import dev.letitwalk.WalkersClientConfig;
+import dev.letitwalk.content.PilotControlsBlockEntity;
+import dev.letitwalk.network.PilotStatusPayload;
+import dev.letitwalk.network.WalkerControlPayload;
+import dev.letitwalk.walker.WalkerBrain;
+import dev.ryanhcode.sable.Sable;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.client.player.Input;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.CalculatePlayerTurnEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.EnumMap;
+import java.util.Map;
+
+/**
+ * Custom pilot input controller for the Control Chair. Mirrors let_it_walk's PilotInput,
+ * but reads the chair's customizable 104-key keymap (see ChairKeymap) instead of fixed keys.
+ * Sends the same WalkerControlPayload that let_it_walk's stock pilot controls use.
+ */
+public final class ChairPilotControl {
+    private static final int HINT_TICKS = 100;
+    private static final double LEAN_PER_PIXEL = 0.09;
+    private static final double TURN_PER_PIXEL = 0.1;
+    private static final PilotFunction[] FUNCTIONS = PilotFunction.values();
+    private static final Map<PilotFunction, Integer> FUNCTION_ORDINALS = new EnumMap<>(PilotFunction.class);
+
+    static {
+        for (int i = 0; i < FUNCTIONS.length; i++) {
+            FUNCTION_ORDINALS.put(FUNCTIONS[i], i);
+        }
+    }
+
+    private static final PilotFunction[] HOLD_BIT_FUNCTIONS = {
+            PilotFunction.FORWARD, PilotFunction.BACK, PilotFunction.LEFT, PilotFunction.RIGHT,
+            PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.GALLOP,
+            PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
+    };
+
+    @Nullable
+    private static BlockPos active;
+    private static int lastSent = -1;
+    private static int lastRoll;
+    private static int lastPitch;
+    private static int sinceSend;
+    private static int messageTimer;
+    private static int pilotTicks;
+    private static int jumpTicks;
+    private static int dashTicks;
+    private static int gear = 1;
+    private static int heldKeys;
+    private static int redstoneArmed;
+    private static int limb;
+    private static double limbUp;
+    private static double limbFwd;
+    private static int lastLimbSent;
+    private static double leanRoll;
+    private static double leanPitch;
+    private static double lastMouseX = Double.NaN;
+    private static double lastMouseY = Double.NaN;
+    private static boolean turnMode;
+    private static double turnPending;
+    private static boolean crab;
+    private static boolean firstTick;
+    private static boolean[] prevDown = new boolean[0];
+    private static boolean[] downNow = new boolean[0];
+
+    private ChairPilotControl() {
+    }
+
+    public static void start(BlockPos chair) {
+        ensureBuffers();
+        active = chair.immutable();
+        lastSent = -1;
+        messageTimer = 0;
+        pilotTicks = 0;
+        jumpTicks = 0;
+        dashTicks = 0;
+        leanPitch = 0.0;
+        leanRoll = 0.0;
+        lastMouseY = Double.NaN;
+        lastMouseX = Double.NaN;
+        redstoneArmed = 0;
+        limb = 0;
+        limbUp = 0.0;
+        limbFwd = 0.0;
+        lastLimbSent = 0;
+        turnPending = 0.0;
+        firstTick = true;
+        heldKeys = 0;
+        sinceSend = 0;
+        lastRoll = 0;
+        lastPitch = 0;
+        for (int i = 0; i < prevDown.length; i++) {
+            prevDown[i] = false;
+            downNow[i] = false;
+        }
+        ChairKeymap.ensureLoaded();
+    }
+
+    public static void stop() {
+        if (active != null) {
+            int walk = heldKeys & 15;
+            int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
+            PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
+                    WalkerControlPayload.BLOCK, ""));
+        }
+        active = null;
+        heldKeys = 0;
+        firstTick = false;
+    }
+
+    public static boolean isActive() {
+        return active != null;
+    }
+
+    /**
+     * Shift leaves the seat when the pressed Shift key itself has no pilot function assigned.
+     * If the player assigns a function to Shift in the keymap GUI, that Shift key pilots that
+     * function instead (and vanilla's shift-dismount is suppressed in onMovementInput).
+     */
+    public static boolean isShiftExitDown(Minecraft mc) {
+        ChairKeymap.ensureLoaded();
+        long window = mc.getWindow().getWindow();
+        boolean left = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_SHIFT);
+        if (left && ChairKeymap.getFunction(GLFW.GLFW_KEY_LEFT_SHIFT) == null) {
+            return true;
+        }
+        boolean right = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_SHIFT);
+        return right && ChairKeymap.getFunction(GLFW.GLFW_KEY_RIGHT_SHIFT) == null;
+    }
+
+    @Nullable
+    public static BlockPos activeChair() {
+        return active;
+    }
+
+    private static void ensureBuffers() {
+        if (prevDown.length != FUNCTIONS.length) {
+            prevDown = new boolean[FUNCTIONS.length];
+            downNow = new boolean[FUNCTIONS.length];
+        }
+    }
+
+    @Nullable
+    private static PilotControlsBlockEntity activeChairEntity() {
+        Minecraft mc = Minecraft.getInstance();
+        return active != null && mc.level != null
+                && mc.level.getBlockEntity(active) instanceof PilotControlsBlockEntity controls
+                ? controls : null;
+    }
+
+    private static PilotStatusPayload status() {
+        PilotControlsBlockEntity chair = activeChairEntity();
+        return chair != null
+                ? new PilotStatusPayload(chair.walkerFound, chair.walkerPowered, chair.walkerRpm, chair.walkerJetJump)
+                : PilotStatusPayload.NONE;
+    }
+
+    public static float jumpCharge(float partialTick) {
+        if (active != null && jumpTicks != 0) {
+            PilotStatusPayload status = status();
+            return status.found() && status.powered()
+                    ? Math.min(1.0F, ((float) (jumpTicks - 1) + partialTick) / 30.0F) : -1.0F;
+        }
+        return -1.0F;
+    }
+
+    public static boolean jetJump() {
+        return active != null && status().jetJump();
+    }
+
+    public static float dashCharge(float partialTick) {
+        return active != null && dashTicks != 0
+                ? Math.min(1.0F, ((float) (dashTicks - 1) + partialTick) / 20.0F) : -1.0F;
+    }
+
+    public static int gear() {
+        return gear;
+    }
+
+    public static int topGear() {
+        PilotStatusPayload status = status();
+        return active != null && status.found()
+                ? WalkerBrain.maxGear((float) status.rpm()) : WalkerBrain.GEAR_SPEED.length - 1;
+    }
+
+    private static boolean physicallyDown(KeyMapping key) {
+        InputConstants.Key bound = key.getKey();
+        if (bound.equals(InputConstants.UNKNOWN)) {
+            return false;
+        }
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        return bound.getType() == InputConstants.Type.MOUSE
+                ? GLFW.glfwGetMouseButton(window, bound.getValue()) == 1
+                : InputConstants.isKeyDown(window, bound.getValue());
+    }
+
+    private static void shiftGear(int delta) {
+        Minecraft mc = Minecraft.getInstance();
+        int wanted = Math.max(0, Math.min(WalkerBrain.GEAR_SPEED.length - 1, gear + delta));
+        int top = topGear();
+        if (wanted > top) {
+            if (mc.player != null) {
+                mc.player.displayClientMessage(
+                        Component.translatable("let_it_walk.gear.needs_rpm", wanted + 1, WalkerBrain.GEAR_RPM[wanted]), true);
+                messageTimer = 60;
+            }
+        } else {
+            gear = wanted;
+        }
+    }
+
+    public static void onClientTickPre(ClientTickEvent.Pre event) {
+        if (active == null) {
+            return;
+        }
+        Options o = Minecraft.getInstance().options;
+        o.keyPlayerList.setDown(false);
+        while (o.keySwapOffhand.consumeClick()) {
+        }
+        for (int i = 0; i < 4; i++) {
+            KeyMapping key = o.keyHotbarSlots[i];
+            while (key.consumeClick()) {
+            }
+        }
+        for (int i = 0; i < PilotControlsBlockEntity.REDSTONE_KEYS.length; i++) {
+            KeyMapping key = redstoneKey(i);
+            while (key.consumeClick()) {
+            }
+            key.setDown(false);
+        }
+    }
+
+    private static KeyMapping redstoneKey(int index) {
+        Options o = Minecraft.getInstance().options;
+        return switch (index) {
+            case 0 -> o.keyUse;
+            case 1 -> o.keyAttack;
+            case 2 -> o.keyDrop;
+            default -> o.keyInventory;
+        };
+    }
+
+    public static void onClientTick(ClientTickEvent.Post event) {
+        if (active == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) {
+            active = null;
+            heldKeys = 0;
+            return;
+        }
+
+        boolean gone = Sable.HELPER.distanceSquaredWithSubLevels(mc.level, mc.player.position(), Vec3.atCenterOf(active)) > 100.0;
+        if (mc.screen != null || isShiftExitDown(mc) || gone) {
+            stop();
+            return;
+        }
+
+        ensureBuffers();
+        long window = mc.getWindow().getWindow();
+        for (int i = 0; i < FUNCTIONS.length; i++) {
+            PilotFunction function = FUNCTIONS[i];
+            boolean down = ChairKeymap.isDown(function, window);
+            if (function == PilotFunction.REDSTONE_1 && physicallyDown(mc.options.keyUse)) {
+                down = true;
+            } else if (function == PilotFunction.REDSTONE_2 && physicallyDown(mc.options.keyAttack)) {
+                down = true;
+            }
+            downNow[i] = down;
+        }
+
+        boolean suppressEdges = firstTick;
+        firstTick = false;
+        if (!suppressEdges) {
+            if (isEdge(PilotFunction.CRAB)) {
+                crab = !crab;
+                mc.player.displayClientMessage(
+                        Component.translatable(crab ? "let_it_walk.controls.crab_on" : "let_it_walk.controls.crab_off"), true);
+                messageTimer = 60;
+            }
+            if (isEdge(PilotFunction.LEAN_MODE)) {
+                turnMode = !turnMode;
+                turnPending = 0.0;
+                mc.player.displayClientMessage(
+                        Component.translatable(turnMode ? "let_it_walk.controls.mouse_turns" : "let_it_walk.controls.mouse_leans"), true);
+                messageTimer = 60;
+            }
+            if (isEdge(PilotFunction.GEAR_UP)) {
+                shiftGear(1);
+            }
+            if (isEdge(PilotFunction.GEAR_DOWN)) {
+                shiftGear(-1);
+            }
+        }
+
+        int keys = 0;
+        for (PilotFunction function : HOLD_BIT_FUNCTIONS) {
+            if (downNow[function.ordinal()]) {
+                keys |= function.keyBit();
+            }
+        }
+
+        for (int i = 0; i < PilotControlsBlockEntity.REDSTONE_KEYS.length; i++) {
+            int bit = PilotControlsBlockEntity.REDSTONE_KEYS[i];
+            PilotFunction function = FUNCTIONS[PilotFunction.REDSTONE_1.ordinal() + i];
+            boolean down = downNow[function.ordinal()];
+            if (!down) {
+                redstoneArmed |= bit;
+            } else if ((redstoneArmed & bit) != 0) {
+                keys |= bit;
+            }
+        }
+
+        jumpTicks = downNow[PilotFunction.JUMP.ordinal()] ? jumpTicks + 1 : 0;
+        dashTicks = downNow[PilotFunction.DASH.ordinal()] ? dashTicks + 1 : 0;
+
+        if (crab) {
+            keys |= 262144;
+        }
+
+        boolean leanDown = downNow[PilotFunction.LEAN.ordinal()];
+        if (!leanDown || turnMode) {
+            leanRoll *= 0.8;
+            if (Math.abs(leanRoll) < 0.5) {
+                leanRoll = 0.0;
+            }
+        }
+        if (!leanDown) {
+            leanPitch *= 0.8;
+            if (Math.abs(leanPitch) < 0.5) {
+                leanPitch = 0.0;
+            }
+        }
+
+        int heldLimb = 0;
+        for (int i = 0; i < 4; i++) {
+            if (downNow[PilotFunction.LIMB_1.ordinal() + i]) {
+                heldLimb = i + 1;
+            }
+        }
+        if (heldLimb != limb) {
+            limb = heldLimb;
+            limbFwd = 0.0;
+            limbUp = 0.0;
+            if (heldLimb > 0) {
+                mc.player.displayClientMessage(Component.translatable("let_it_walk.controls.limb", heldLimb), true);
+                messageTimer = 60;
+            }
+        }
+
+        gear = Math.min(gear, topGear());
+        keys |= gear << 8;
+        heldKeys = keys;
+
+        int roll = (int) Math.round(leanRoll);
+        int pitch = (int) Math.round(leanPitch);
+        int limbState = WalkerControlPayload.limbs(limb, (int) Math.round(limbUp), (int) Math.round(limbFwd));
+        int turn = (int) Math.max(-127.0, Math.min(127.0, turnPending * 10.0));
+        if (keys != lastSent || roll != lastRoll || pitch != lastPitch
+                || limbState != lastLimbSent || turn != 0 || ++sinceSend >= 5) {
+            PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) roll, (byte) pitch,
+                    limbState, (byte) turn, WalkerControlPayload.BLOCK, ""));
+            if (turn != 0) {
+                turnPending = 0.0;
+            }
+            lastLimbSent = limbState;
+            lastSent = keys;
+            lastRoll = roll;
+            lastPitch = pitch;
+            sinceSend = 0;
+        }
+
+        pilotTicks++;
+        if (messageTimer-- <= 0) {
+            PilotStatusPayload status = status();
+            boolean noRotation = status.found() && !status.powered();
+            if (noRotation) {
+                mc.player.displayClientMessage(Component.translatable("let_it_walk.controls.no_rotation"), true);
+            } else if (pilotTicks + 60 <= HINT_TICKS + 1) {
+                mc.player.displayClientMessage(Component.translatable("let_it_walk.controls.active"), true);
+            }
+            messageTimer = 40;
+        }
+
+        System.arraycopy(downNow, 0, prevDown, 0, downNow.length);
+    }
+
+    private static boolean isEdge(PilotFunction function) {
+        int index = function.ordinal();
+        return downNow[index] && !prevDown[index];
+    }
+
+    public static void onPlayerTurn(CalculatePlayerTurnEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        double x = mc.mouseHandler.xpos();
+        double y = mc.mouseHandler.ypos();
+        double dx = Double.isNaN(lastMouseX) ? 0.0 : x - lastMouseX;
+        double dy = Double.isNaN(lastMouseY) ? 0.0 : y - lastMouseY;
+        lastMouseX = x;
+        lastMouseY = y;
+        if (active != null && mc.screen == null) {
+            if (limb > 0) {
+                double s = 0.6 * mc.options.sensitivity().get() + 0.2;
+                double perPixel = 0.4 * s * s * s * 8.0;
+                limbUp = (limbUp - dy * perPixel) % 16384.0;
+                limbFwd = (limbFwd + dx * perPixel) % 16384.0;
+                event.setMouseSensitivity(-0.3333333333333333);
+                event.setCinematicCameraEnabled(false);
+            } else if (ChairKeymap.isDown(PilotFunction.LEAN, mc.getWindow().getWindow())) {
+                if (turnMode) {
+                    double s = 0.6 * mc.options.sensitivity().get() + 0.2;
+                    turnPending -= dx * TURN_PER_PIXEL * s * s * s * 8.0;
+                    leanPitch = Math.max(-Math.toDegrees(WalkerBrain.MAX_LEAN),
+                            Math.min(Math.toDegrees(WalkerBrain.MAX_LEAN), leanPitch - dy * LEAN_PER_PIXEL));
+                    event.setMouseSensitivity(-0.3333333333333333);
+                    event.setCinematicCameraEnabled(false);
+                } else {
+                    leanRoll += dx * LEAN_PER_PIXEL;
+                    leanPitch -= dy * LEAN_PER_PIXEL;
+                    double max = Math.toDegrees(WalkerBrain.MAX_LEAN);
+                    double size = Math.hypot(leanRoll, leanPitch);
+                    if (size > max) {
+                        leanRoll *= max / size;
+                        leanPitch *= max / size;
+                    }
+                    event.setMouseSensitivity(-0.3333333333333333);
+                    event.setCinematicCameraEnabled(false);
+                }
+            }
+        }
+    }
+
+    public static void onScroll(InputEvent.MouseScrollingEvent event) {
+        if (active != null && event.getScrollDeltaY() != 0.0) {
+            event.setCanceled(true);
+            shiftGear(event.getScrollDeltaY() > 0.0 ? 1 : -1);
+        }
+    }
+
+    public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
+        if (active != null) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+        }
+    }
+
+    public static void onMovementInput(MovementInputUpdateEvent event) {
+        if (active != null) {
+            Input in = event.getInput();
+            in.forwardImpulse = 0.0F;
+            in.leftImpulse = 0.0F;
+            in.up = in.down = in.left = in.right = false;
+            in.jumping = false;
+            if (ChairKeymap.getFunction(GLFW.GLFW_KEY_LEFT_SHIFT) != null
+                    || ChairKeymap.getFunction(GLFW.GLFW_KEY_RIGHT_SHIFT) != null) {
+                in.shiftKeyDown = false;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // HUD (replaces let_it_walk's GearHud while the chair controller is active)
+    // ---------------------------------------------------------------------
+    private static final ResourceLocation HUD_BASE =
+            ResourceLocation.fromNamespaceAndPath("let_it_walk", "hud/updated_hud_base");
+    private static final ResourceLocation HUD_EMPTY =
+            ResourceLocation.fromNamespaceAndPath("let_it_walk", "hud/updated_hud_empty");
+    private static final ResourceLocation HUD_LAVA =
+            ResourceLocation.fromNamespaceAndPath("let_it_walk", "hud/updated_hud_lava");
+    private static final ResourceLocation HUD_FULL =
+            ResourceLocation.fromNamespaceAndPath("let_it_walk", "hud/updated_hud_full");
+    private static final int CHARGE_TEXT = 12802340;
+    private static final int GEAR_TEXT = 9409952;
+    private static final int HUD_OUTLINE = 2172722;
+    private static final int[] GEAR_END = {34, 69, 109, 144, 182};
+    private static float hudShown = -1.0F;
+    private static long hudLastNanos;
+
+    public static void onRenderGuiLayer(RenderGuiLayerEvent.Pre event) {
+        if (!isActive()) {
+            hudShown = -1.0F;
+            return;
+        }
+        if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)) {
+            event.setCanceled(true);
+        } else if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
+            event.setCanceled(true);
+            renderHud(event.getGuiGraphics(),
+                    event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        }
+    }
+
+    private static void renderHud(net.minecraft.client.gui.GuiGraphics graphics, float partialTick) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui) {
+            return;
+        }
+        float charge = jumpCharge(partialTick);
+        if (charge >= 0.0F) {
+            boolean jets = jetJump();
+            hudBar(graphics, 182, jets ? HUD_LAVA : HUD_FULL, Math.round(charge * 182.0F),
+                    Math.round(charge * 100.0F) + "%", jets ? CHARGE_TEXT : GEAR_TEXT);
+        } else {
+            float dash = dashCharge(partialTick);
+            if (dash >= 0.0F) {
+                float strength = (float) (0.3 + 0.7 * dash);
+                hudBar(graphics, 182, HUD_LAVA, Math.round(strength * 182.0F),
+                        Math.round(strength * 100.0F) + "%", CHARGE_TEXT);
+            } else {
+                int currentGear = Math.max(0, Math.min(GEAR_END.length - 1, gear()));
+                float target = GEAR_END[currentGear];
+                long now = System.nanoTime();
+                float dt = hudShown < 0.0F ? 1.0F
+                        : Math.min(0.25F, (float) (now - hudLastNanos) / 1.0E9F);
+                hudLastNanos = now;
+                hudShown = hudShown < 0.0F ? target
+                        : hudShown + (target - hudShown) * (1.0F - (float) Math.exp(-12.0F * dt));
+                int top = Math.max(0, Math.min(GEAR_END.length - 1, topGear()));
+                hudBar(graphics, GEAR_END[top], HUD_FULL, Math.round(hudShown),
+                        String.valueOf(currentGear + 1), GEAR_TEXT);
+            }
+        }
+    }
+
+    private static void hudBar(net.minecraft.client.gui.GuiGraphics graphics, int open,
+                               ResourceLocation fill, int filled, String label, int color) {
+        int x = graphics.guiWidth() / 2 - 91;
+        int y = graphics.guiHeight() - 22 - 16;
+        graphics.blitSprite(HUD_BASE, x, y, 182, 16);
+        int end = Math.max(0, Math.min(182, open));
+        if (end > 0) {
+            graphics.blitSprite(HUD_EMPTY, 182, 16, 0, 0, x, y, end, 16);
+        }
+        int width = Math.max(0, Math.min(182, filled));
+        if (width > 0) {
+            graphics.blitSprite(fill, 182, 16, 0, 0, x, y, width, 16);
+        }
+        var font = Minecraft.getInstance().font;
+        int lx = (graphics.guiWidth() - font.width(label)) / 2;
+        int ly = y - 9;
+        graphics.drawString(font, label, lx + 1, ly, HUD_OUTLINE, false);
+        graphics.drawString(font, label, lx - 1, ly, HUD_OUTLINE, false);
+        graphics.drawString(font, label, lx, ly + 1, HUD_OUTLINE, false);
+        graphics.drawString(font, label, lx, ly - 1, HUD_OUTLINE, false);
+        graphics.drawString(font, label, lx, ly, color, false);
+    }
+}
