@@ -1,5 +1,6 @@
 package com.combatwalkers.content;
 
+import net.minecraft.world.damagesource.DamageSource;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -19,11 +20,19 @@ public interface CombatWalkerAccess {
      */
     boolean convertToCombatWalker();
 
+    void setConstructionMode(boolean value);
+
     /**
-     * Applies damage to this combat walker. When armor is depleted the walker
+     * Applies damage to this combat walker. Damage is ignored while construction
+     * mode is ON and when the source is an environmental type the walker is
+     * immune to (suffocation, fall, lava/fire). When armor is depleted the walker
      * is marked destroyed and its structure is removed.
      *
      * @return true if damage was applied
      */
-    boolean damageCombatWalker(float amount);
+    boolean damageCombatWalker(float amount, @Nullable DamageSource source);
+
+    default boolean damageCombatWalker(float amount) {
+        return damageCombatWalker(amount, null);
+    }
 }

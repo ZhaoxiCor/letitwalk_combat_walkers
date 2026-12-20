@@ -2,6 +2,7 @@ package com.combatwalkers;
 
 import com.combatwalkers.content.CombatWalkerControllerBlock;
 import com.combatwalkers.content.CombatWalkerControllerItem;
+import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
@@ -78,6 +79,11 @@ public final class ModRegistry {
             MENUS.register(
                     "combat_walker_control_chair",
                     () -> IMenuTypeExtension.create(ControlChairMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<CombatWalkerControllerMenu>> COMBAT_WALKER_CONTROLLER_MENU =
+            MENUS.register(
+                    "combat_walker_controller",
+                    () -> IMenuTypeExtension.create(CombatWalkerControllerMenu::new));
 
     private ModRegistry() {
     }

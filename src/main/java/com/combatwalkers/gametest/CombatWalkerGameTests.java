@@ -2,6 +2,9 @@ package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerControllerBlock;
+import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
@@ -11,6 +14,7 @@ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -45,7 +49,7 @@ public final class CombatWalkerGameTests {
         }
     }
 
-    @GameTest(template = "chair_test")
+    @GameTest(template = "chair_test", batch = "combat_walker")
     public static void combatWalkerStateRules(GameTestHelper h) {
         BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
         TestWalkerCore core = new TestWalkerCore(pos);
@@ -81,6 +85,42 @@ public final class CombatWalkerGameTests {
             h.fail("fresh combat walker must not be destroyed");
             return;
         }
+        if (!state.isConstructionMode()) {
+            h.fail("construction mode must default to ON");
+            return;
+        }
+        if (access.damageCombatWalker(5.0F)) {
+            h.fail("construction mode ON must block all damage");
+            return;
+        }
+        checkStat(h, "shield after blocked damage", state.shield(), 20.0);
+        checkStat(h, "armor after blocked damage", state.armor(), 20.0);
+
+        access.setConstructionMode(false);
+        if (state.isConstructionMode()) {
+            h.fail("construction mode toggle did not turn off");
+            return;
+        }
+        // Environmental immunity: suffocation, fall and lava/fire do not hurt the walker.
+        var sources = h.getLevel().damageSources();
+        for (net.minecraft.world.damagesource.DamageSource immune : new net.minecraft.world.damagesource.DamageSource[]{
+                sources.fall(), sources.flyIntoWall(), sources.inWall(), sources.cramming(),
+                sources.drown(), sources.lava(), sources.hotFloor(), sources.inFire(), sources.onFire()}) {
+            if (!CombatWalkerProtection.isImmuneDamage(immune)) {
+                h.fail("damage source should be immune: " + immune.typeHolder().unwrapKey());
+                return;
+            }
+            if (access.damageCombatWalker(5.0F, immune)) {
+                h.fail("immune damage was applied: " + immune.typeHolder().unwrapKey());
+                return;
+            }
+        }
+        if (CombatWalkerProtection.isImmuneDamage(sources.generic())) {
+            h.fail("generic damage must not be immune");
+            return;
+        }
+        checkStat(h, "shield after immune damage", state.shield(), 20.0);
+        checkStat(h, "armor after immune damage", state.armor(), 20.0);
 
         if (!access.damageCombatWalker(5.0F)) {
             h.fail("damage was not applied");
@@ -137,10 +177,11 @@ public final class CombatWalkerGameTests {
             return;
         }
 
-        // NBT round-trip preserves conversion, all stats and destruction.
+        // NBT round-trip preserves conversion, all stats, construction mode and destruction.
         TestWalkerCore saved = new TestWalkerCore(pos);
         CombatWalkerAccess savedAccess = (CombatWalkerAccess) saved;
         savedAccess.convertToCombatWalker();
+        savedAccess.setConstructionMode(false);
         savedAccess.damageCombatWalker(7.0F);
         CompoundTag tag = new CompoundTag();
         saved.write(tag, h.getLevel().registryAccess(), false);
@@ -157,10 +198,28 @@ public final class CombatWalkerGameTests {
         checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 20.0);
         checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 20.0);
         checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 20.0);
+        if (loadedState.isConstructionMode()) {
+            h.fail("construction mode OFF did not persist");
+            return;
+        }
+        if (!CombatWalkerState.load(new CompoundTag()).isConstructionMode()) {
+            h.fail("construction mode must default to ON when tag is missing");
+            return;
+        }
+
+        // Controller menu carries the walker's state and toggles.
+        Player menuPlayer = h.makeMockPlayer(GameType.SURVIVAL);
+        CombatWalkerControllerMenu menu = new CombatWalkerControllerMenu(1, menuPlayer.getInventory(),
+                pos, state, false);
+        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.torsoHeightStabilization()) {
+            h.fail("controller menu flags mismatch");
+            return;
+        }
 
         TestWalkerCore destroyed = new TestWalkerCore(pos);
         CombatWalkerAccess destroyedAccess = (CombatWalkerAccess) destroyed;
         destroyedAccess.convertToCombatWalker();
+        destroyedAccess.setConstructionMode(false);
         destroyedAccess.damageCombatWalker(100.0F);
         CompoundTag destroyedTag = new CompoundTag();
         destroyed.write(destroyedTag, h.getLevel().registryAccess(), false);
@@ -181,7 +240,7 @@ public final class CombatWalkerGameTests {
         h.succeed();
     }
 
-    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    @GameTest(template = "walker_arena", timeoutTicks = 600, batch = "combat_walker")
     public static void combatWalkerControllerPlacementAndDeath(GameTestHelper h) {
         ServerLevel level = h.getLevel();
         BlockPos pad = flatPad(level, 63);
@@ -243,6 +302,51 @@ public final class CombatWalkerGameTests {
             checkStat(h, "converted capacitance", state.capacitance(), 20.0);
             checkStat(h, "converted cpu", state.cpu(), 20.0);
             checkStat(h, "converted powerGrid", state.powerGrid(), 20.0);
+
+            // Construction mode defaults ON: no protection, no armor/shield loss.
+            if (!state.isConstructionMode() || CombatWalkerProtection.isProtected(level, core.getBlockPos())) {
+                h.fail("construction mode must default ON with blocks unprotected");
+                return;
+            }
+            if (access.damageCombatWalker(10.0F)) {
+                h.fail("construction mode ON must not reduce armor/shield");
+                return;
+            }
+            checkStat(h, "shield in construction mode", state.shield(), 20.0);
+            checkStat(h, "armor in construction mode", state.armor(), 20.0);
+
+            access.setConstructionMode(false);
+            if (state.isConstructionMode() || !CombatWalkerProtection.isProtected(level, core.getBlockPos())) {
+                h.fail("construction mode OFF must protect walker blocks");
+                return;
+            }
+            BlockPos protectedPos = core.getBlockPos();
+            if (level.destroyBlock(protectedPos, false)) {
+                h.fail("protected walker block was destroyed");
+                return;
+            }
+            if (level.getBlockState(protectedPos).isAir()) {
+                h.fail("protected walker block disappeared");
+                return;
+            }
+            // Legs are separate Sable sub-levels; the owning walker core must still be found.
+            if (!core.legs.isEmpty() && !core.legs.get(0).built.segments.isEmpty()) {
+                ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+                SubLevel legSub = container == null ? null
+                        : container.getSubLevel(core.legs.get(0).built.segments.get(0));
+                BlockPos legPos = legSub == null ? null : findAnyBlockEntityPos(level, legSub);
+                if (legPos != null) {
+                    if (CombatWalkerControllerBlock.findWalkerCore(level, legPos) != core) {
+                        h.fail("walker core not found from leg sub-level " + legSub.getUniqueId());
+                        return;
+                    }
+                    if (!CombatWalkerProtection.isProtected(level, legPos)
+                            || level.destroyBlock(legPos, false)) {
+                        h.fail("leg block was not protected by construction mode OFF");
+                        return;
+                    }
+                }
+            }
 
             // Shield takes damage first; armor stays intact.
             access.damageCombatWalker(10.0F);
@@ -333,5 +437,18 @@ public final class CombatWalkerGameTests {
     private static WalkerCoreBlockEntity coreAt(ServerLevel level, SubLevel sub) {
         BlockPos pos = WalkerTracker.coreOf(sub);
         return pos != null ? WalkerCoreBlockEntity.at(level, pos) : null;
+    }
+
+    @Nullable
+    private static BlockPos findAnyBlockEntityPos(ServerLevel level, SubLevel sub) {
+        for (PlotChunkHolder holder : sub.getPlot().getLoadedChunks()) {
+            for (net.minecraft.world.level.block.entity.BlockEntity be
+                    : holder.getChunk().getBlockEntities().values()) {
+                if (!level.getBlockState(be.getBlockPos()).isAir()) {
+                    return be.getBlockPos();
+                }
+            }
+        }
+        return null;
     }
 }

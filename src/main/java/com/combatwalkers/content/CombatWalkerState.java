@@ -27,6 +27,7 @@ public final class CombatWalkerState {
     private double maxCpu = DEFAULT_MAX_STAT;
     private double powerGrid = DEFAULT_MAX_STAT;
     private double maxPowerGrid = DEFAULT_MAX_STAT;
+    private boolean constructionMode = true;
     private boolean destroyed;
 
     public double armor() {
@@ -71,6 +72,23 @@ public final class CombatWalkerState {
 
     public boolean isDestroyed() {
         return destroyed;
+    }
+
+    /**
+     * Construction mode defaults to ON: walker blocks can be broken normally and
+     * armor/shield take no damage. When OFF the walker is "alive": its blocks are
+     * protected and explosion/projectile/attack damage applies to armor/shield.
+     */
+    public boolean isConstructionMode() {
+        return constructionMode;
+    }
+
+    public boolean setConstructionMode(boolean value) {
+        if (constructionMode == value) {
+            return false;
+        }
+        constructionMode = value;
+        return true;
     }
 
     /**
@@ -127,6 +145,7 @@ public final class CombatWalkerState {
         tag.putDouble("MaxCpu", maxCpu);
         tag.putDouble("PowerGrid", powerGrid);
         tag.putDouble("MaxPowerGrid", maxPowerGrid);
+        tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
         return tag;
     }
@@ -143,6 +162,7 @@ public final class CombatWalkerState {
         state.capacitance = readClamped(tag, "Capacitance", state.maxCapacitance, state.maxCapacitance);
         state.cpu = readClamped(tag, "Cpu", state.maxCpu, state.maxCpu);
         state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, state.maxPowerGrid);
+        state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;
         if (state.destroyed) {
             state.armor = 0.0D;

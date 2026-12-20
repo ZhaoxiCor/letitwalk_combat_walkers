@@ -5,10 +5,14 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BlockStateBaseMixin",
+    "LevelDestroyBlockMixin",
     "WalkerBrainMixin",
     "WalkerControlPayloadMixin",
     "WalkerGaitBodyMixin",
     "WalkerCoreBlockEntityMixin"
+  ],
+  "client": [
+    "client.MinecraftMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -1,18 +1,23 @@
 package com.combatwalkers.content;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.walker.LegRuntime;
 import dev.letitwalk.walker.WalkerTracker;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -29,15 +34,16 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Combat Walker Controller.
  *
  * Placing this block onto a Let it Walk walker (i.e. into its Sable sub-level
- * structure) converts that walker into a combat walker. The combat stats live
- * on the walker core so they persist and sync with the walker itself.
+ * structure) converts that walker into a combat walker. Right-click opens the
+ * controller GUI (construction mode toggle + pose config). All combat stats
+ * live on the walker core so they persist and sync with the walker itself.
  */
 public class CombatWalkerControllerBlock extends Block {
     public static final DirectionProperty FACING = HorizontalDirectionalBlock.FACING;
@@ -82,36 +88,22 @@ public class CombatWalkerControllerBlock extends Block {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
-        if (!level.isClientSide) {
-            WalkerCoreBlockEntity core = findWalkerCore(level, pos);
-            CombatWalkerState combat = core instanceof CombatWalkerAccess access
-                    ? access.getCombatWalkerState() : null;
-            if (combat == null) {
-                player.displayClientMessage(
-                        Component.translatable("message.letitwalk_combat_walkers.controller_not_bound"), true);
-            } else {
-                player.displayClientMessage(statusMessage(combat), false);
-            }
+        return openController(level, pos, player);
+    }
+
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                              Player player, InteractionHand hand, BlockHitResult hit) {
+        return openController(level, pos, player) == InteractionResult.PASS
+                ? ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION
+                : ItemInteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    private static InteractionResult openController(Level level, BlockPos pos, Player player) {
+        if (!level.isClientSide && level instanceof ServerLevel server && player instanceof ServerPlayer serverPlayer) {
+            CombatWalkerControllerMenu.open(server, serverPlayer, pos);
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
-    }
-
-    public static Component statusMessage(CombatWalkerState state) {
-        Component message = Component.translatable("message.letitwalk_combat_walkers.combat_status",
-                format(state.armor()), format(state.maxArmor()),
-                format(state.shield()), format(state.maxShield()),
-                format(state.capacitance()), format(state.maxCapacitance()),
-                format(state.cpu()), format(state.maxCpu()),
-                format(state.powerGrid()), format(state.maxPowerGrid()));
-        if (state.isDestroyed()) {
-            return message.copy().append(Component.translatable(
-                    "message.letitwalk_combat_walkers.combat_status.destroyed"));
-        }
-        return message;
-    }
-
-    private static String format(double value) {
-        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /**
@@ -129,7 +121,16 @@ public class CombatWalkerControllerBlock extends Block {
                 }
             }
         }
-        if (root == null) {
+        return root == null ? null : findWalkerCoreInSubLevel(level, root);
+    }
+
+    /**
+     * Finds the walker core owning the given sub-level. Handles both the main
+     * hull sub-level (containing the core) and leg/carried sub-levels.
+     */
+    @Nullable
+    public static WalkerCoreBlockEntity findWalkerCoreInSubLevel(Level level, SubLevel root) {
+        if (root == null || root.isRemoved()) {
             return null;
         }
         Set<SubLevel> candidates = new LinkedHashSet<>();
@@ -155,25 +156,63 @@ public class CombatWalkerControllerBlock extends Block {
             }
         }
         for (SubLevel sub : candidates) {
+            WalkerCoreBlockEntity direct = coreInSubLevel(level, sub);
+            if (direct != null) {
+                return direct;
+            }
+        }
+
+        // Placed on a leg/carried sub-level: locate the walker core that owns this sub-level.
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return null;
+        }
+        UUID rootId = root.getUniqueId();
+        for (SubLevel sub : container.getAllSubLevels()) {
             if (sub.isRemoved()) {
                 continue;
             }
-            BlockPos tracked = WalkerTracker.coreOf(sub);
-            if (tracked != null) {
-                WalkerCoreBlockEntity core = WalkerCoreBlockEntity.at(level, tracked);
+            WalkerCoreBlockEntity core = coreInSubLevel(level, sub);
+            if (core != null && ownsSubLevel(level, core, rootId)) {
+                return core;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static WalkerCoreBlockEntity coreInSubLevel(Level level, SubLevel sub) {
+        if (sub.isRemoved()) {
+            return null;
+        }
+        BlockPos tracked = WalkerTracker.coreOf(sub);
+        if (tracked != null) {
+            WalkerCoreBlockEntity core = WalkerCoreBlockEntity.at(level, tracked);
+            if (core != null && !core.isRemoved()) {
+                return core;
+            }
+        }
+        for (PlotChunkHolder holder : sub.getPlot().getLoadedChunks()) {
+            for (BlockEntity blockEntity : List.copyOf(holder.getChunk().getBlockEntities().values())) {
+                WalkerCoreBlockEntity core = WalkerCoreBlockEntity.of(blockEntity);
                 if (core != null && !core.isRemoved()) {
                     return core;
                 }
             }
-            for (PlotChunkHolder holder : sub.getPlot().getLoadedChunks()) {
-                for (BlockEntity blockEntity : List.copyOf(holder.getChunk().getBlockEntities().values())) {
-                    WalkerCoreBlockEntity core = WalkerCoreBlockEntity.of(blockEntity);
-                    if (core != null && !core.isRemoved()) {
-                        return core;
-                    }
-                }
-            }
         }
         return null;
+    }
+
+    private static boolean ownsSubLevel(Level level, WalkerCoreBlockEntity core, UUID subLevelId) {
+        SubLevel hull = Sable.HELPER.getContaining(level, core.getBlockPos());
+        if (hull != null && hull.getUniqueId().equals(subLevelId)) {
+            return true;
+        }
+        for (LegRuntime leg : core.legs) {
+            if (leg.built != null && leg.built.segments.contains(subLevelId)) {
+                return true;
+            }
+        }
+        return core.carried.containsKey(subLevelId);
     }
 }

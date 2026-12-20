@@ -3,6 +3,8 @@ package com.combatwalkers;
 import com.combatwalkers.client.ClientSetup;
 import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ChairRedstoneChannels;
+import com.combatwalkers.content.CombatWalkerCombatEvents;
+import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
@@ -27,6 +29,7 @@ public final class CombatWalkersMod {
         ModRegistry.register(modBus);
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
+        modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
@@ -34,6 +37,10 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onBreak);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onProjectileImpact);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onExplosionDetonate);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
         }
