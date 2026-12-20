@@ -28,6 +28,7 @@ import net.neoforged.neoforge.common.util.FakePlayerFactory;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.List;
 import java.util.UUID;
 
 @GameTestHolder(ModRegistry.MOD_ID)
@@ -187,5 +188,90 @@ public final class ChairGameTests {
         com.combatwalkers.content.ChairRedstoneChannels.clear(level, channelOwner);
 
         h.succeed();
+    }
+
+    private static final class TestLinkReceiver implements com.simibubi.create.content.redstone.link.IRedstoneLinkable {
+        private final BlockPos pos;
+        private final net.createmod.catnip.data.Couple<com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency> key;
+        private int strength;
+        private int minStrength = 15;
+        private int zeroTicks;
+
+        private TestLinkReceiver(BlockPos pos,
+                net.createmod.catnip.data.Couple<com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency> key) {
+            this.pos = pos;
+            this.key = key;
+        }
+
+        @Override
+        public int getTransmittedStrength() {
+            return 0;
+        }
+
+        @Override
+        public void setReceivedStrength(int power) {
+            this.strength = power;
+            if (power < minStrength) {
+                minStrength = power;
+            }
+            if (power <= 0) {
+                zeroTicks++;
+            }
+        }
+
+        @Override
+        public boolean isListening() {
+            return true;
+        }
+
+        @Override
+        public boolean isAlive() {
+            return true;
+        }
+
+        @Override
+        public BlockPos getLocation() {
+            return pos;
+        }
+
+        @Override
+        public net.createmod.catnip.data.Couple<com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency> getNetworkKey() {
+            return key;
+        }
+    }
+
+    @GameTest(template = "chair_test")
+    public static void redstoneChannelHeldContinuously(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        ItemStack first = new ItemStack(net.minecraft.world.item.Items.REDSTONE);
+        ItemStack second = new ItemStack(net.minecraft.world.item.Items.GLOWSTONE_DUST);
+        var key = net.createmod.catnip.data.Couple.create(
+                com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency.of(first),
+                com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency.of(second));
+        TestLinkReceiver receiver = new TestLinkReceiver(pos.offset(2, 0, 0), key);
+        com.simibubi.create.Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, receiver);
+        var owner = new com.combatwalkers.content.ChairRedstoneChannels.Owner(UUID.randomUUID(), pos);
+        var firstCopy = new com.combatwalkers.content.RedstoneChannelPair(
+                new ItemStack(net.minecraft.world.item.Items.REDSTONE),
+                new ItemStack(net.minecraft.world.item.Items.GLOWSTONE_DUST));
+        var secondCopy = new com.combatwalkers.content.RedstoneChannelPair(
+                new ItemStack(net.minecraft.world.item.Items.REDSTONE),
+                new ItemStack(net.minecraft.world.item.Items.GLOWSTONE_DUST));
+        if (!firstCopy.equals(secondCopy) || firstCopy.hashCode() != secondCopy.hashCode()) {
+            h.fail("frequency item pairs with identical items must compare equal");
+            return;
+        }
+        // Hold the key once; the server manager must refresh Create's 30-tick entries each tick.
+        com.combatwalkers.content.ChairRedstoneChannels.setActive(level, owner, List.of(firstCopy));
+        h.runAfterDelay(45, () -> {
+            com.combatwalkers.content.ChairRedstoneChannels.clear(level, owner);
+            if (receiver.zeroTicks > 0 || receiver.minStrength < 15) {
+                h.fail("redstone link signal dropped while held: zeroTicks=" + receiver.zeroTicks
+                        + " min=" + receiver.minStrength);
+                return;
+            }
+            h.succeed();
+        });
     }
 }

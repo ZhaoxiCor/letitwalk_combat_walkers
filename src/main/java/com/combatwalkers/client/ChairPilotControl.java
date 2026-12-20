@@ -90,6 +90,11 @@ public final class ChairPilotControl {
     private static final Set<FaceRef> lastSentFaces = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
+    // Hold bits that expire in let_it_walk unless WalkerControlPayload is refreshed within 10 ticks.
+    // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
+    // another input source (e.g. a redstone proxy) while no pilot key is held.
+    private static final int PILOT_HOLD_MASK = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
+            | 32768 | 65536 | 131072 | 262144;
 
     private ChairPilotControl() {
     }
@@ -361,8 +366,11 @@ public final class ChairPilotControl {
         int pitch = (int) Math.round(leanPitch);
         int limbState = WalkerControlPayload.limbs(limb, (int) Math.round(limbUp), (int) Math.round(limbFwd));
         int turn = (int) Math.max(-127.0, Math.min(127.0, turnPending * 10.0));
-        if (keys != lastSent || roll != lastRoll || pitch != lastPitch
-                || limbState != lastLimbSent || turn != 0 || ++sinceSend >= 5) {
+        sinceSend++;
+        boolean changed = keys != lastSent || roll != lastRoll || pitch != lastPitch
+                || limbState != lastLimbSent || turn != 0;
+        boolean holding = (keys & PILOT_HOLD_MASK) != 0;
+        if (changed || (holding && sinceSend >= 5)) {
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) roll, (byte) pitch,
                     limbState, (byte) turn, WalkerControlPayload.BLOCK, ""));
             if (turn != 0) {
