@@ -305,4 +305,54 @@ public final class ChairGameTests {
             });
         });
     }
+
+    private static final class TestWalkerCore extends dev.letitwalk.content.WalkerCoreBlockEntity {
+        private TestWalkerCore(BlockPos pos) {
+            super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos, dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
+        }
+    }
+
+    @GameTest(template = "chair_test")
+    public static void walkerDirectAndAnalogInputMerge(GameTestHelper h) {
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(pos);
+        int direct = 1 | (4 << 8);
+        int analogDash = 65536 | (2 << 8);
+        core.receiveInput(direct, 100L);
+        core.receiveAnalog(analogDash, 0.0, 0.0, 100L);
+        if ((core.input & 1) == 0 || (core.input & 65536) == 0) {
+            h.fail("direct movement and proxy DASH were not merged, input=" + core.input);
+            return;
+        }
+        if (core.analogDrive < 0.99D) {
+            h.fail("direct movement lost analogDrive=1 when proxy analog drive=0, got " + core.analogDrive);
+            return;
+        }
+        if (((core.input >> 8) & 7) != 4) {
+            h.fail("direct movement gear was overwritten by proxy gear, input=" + core.input);
+            return;
+        }
+        core.receiveInput(direct, 105L);
+        core.receiveAnalog(analogDash, 0.0, 0.0, 105L);
+        core.receiveInput(4 << 8, 110L);
+        if ((core.input & 1) != 0 || (core.input & 65536) == 0) {
+            h.fail("releasing movement did not clear W while keeping proxy DASH, input=" + core.input);
+            return;
+        }
+        core.receiveAnalog(analogDash, 0.0, 0.0, 121L);
+        if (core.input != analogDash) {
+            h.fail("expired direct overlay was not dropped, input=" + core.input + " expected=" + analogDash);
+            return;
+        }
+        if (Math.abs(core.analogDrive) > 0.001D) {
+            h.fail("analogDrive did not fall back to proxy drive after direct expiry: " + core.analogDrive);
+            return;
+        }
+        core.receiveAnalog(0, 0.0, 0.0, 122L);
+        if (core.input != 0) {
+            h.fail("release of both sources did not clear input: " + core.input);
+            return;
+        }
+        h.succeed();
+    }
 }

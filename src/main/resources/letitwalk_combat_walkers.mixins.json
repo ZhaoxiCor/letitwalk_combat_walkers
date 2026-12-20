@@ -4,7 +4,8 @@
   "package": "com.combatwalkers.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "BlockStateBaseMixin"
+    "BlockStateBaseMixin",
+    "WalkerCoreBlockEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1
