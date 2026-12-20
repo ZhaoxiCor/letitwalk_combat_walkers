@@ -137,6 +137,8 @@ public class ControlChairBlock extends PilotControlsBlock {
     @Override
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         if (!state.is(newState.getBlock()) && level instanceof ServerLevel serverLevel) {
+            ChairFaceSignals.clearChair(serverLevel, pos);
+            ChairRedstoneChannels.clearChair(serverLevel, pos);
             AABB search = new AABB(pos).inflate(1.0);
             List<ControlChairSeatEntity> seats = serverLevel.getEntitiesOfClass(
                     ControlChairSeatEntity.class, search, seat -> pos.equals(seat.chairPos()));

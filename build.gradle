@@ -21,7 +21,8 @@ dependencies {
             "libs/let_it_walk-1.0.0.jar",
             "libs/sable-neoforge-1.21.1-2.0.6.jar",
             "libs/sable-companion-common-1.21.1-1.6.0.jar",
-            "libs/create-1.21.1-6.0.10.jar"
+            "libs/create-1.21.1-6.0.10.jar",
+            "libs/ponder-neoforge-1.0.82+mc1.21.1.jar"
     )
     localRuntime fileTree(dir: "testlibs", include: ["*.jar"])
 }

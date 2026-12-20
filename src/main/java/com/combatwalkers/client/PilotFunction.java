@@ -5,6 +5,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * All piloting functions that can be assigned to a key on the control chair keyboard GUI.
  * keyBit is the WalkerControlPayload bit for hold functions (0 for local/gesture functions).
+ * REDSTONE_CHANNEL and FACE_ACTIVATION are independent assignable functions whose extra
+ * configuration (frequency items / marked faces) is edited in the right-hand panel.
  */
 public enum PilotFunction {
     FORWARD("forward", 1),
@@ -25,12 +27,10 @@ public enum PilotFunction {
     LIMB_2("limb_2", 0),
     LIMB_3("limb_3", 0),
     LIMB_4("limb_4", 0),
-    REDSTONE_1("redstone_1", 2048),
-    REDSTONE_2("redstone_2", 4096),
-    REDSTONE_3("redstone_3", 8192),
-    REDSTONE_4("redstone_4", 16384),
     GEAR_UP("gear_up", 0),
-    GEAR_DOWN("gear_down", 0);
+    GEAR_DOWN("gear_down", 0),
+    REDSTONE_CHANNEL("redstone_channel", 0),
+    FACE_ACTIVATION("face_activation", 0);
 
     private final String id;
     private final int keyBit;

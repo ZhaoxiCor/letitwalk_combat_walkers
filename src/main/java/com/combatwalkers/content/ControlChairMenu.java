@@ -45,7 +45,7 @@ public class ControlChairMenu extends AbstractContainerMenu {
         }
         return player.level().getBlockEntity(pos) == blockEntity
                 && Sable.HELPER.distanceSquaredWithSubLevels(player.level(), player.position(),
-                Vec3.atCenterOf(pos)) <= 64.0;
+                Vec3.atCenterOf(pos)) <= 4096.0;
     }
 
     @Override
