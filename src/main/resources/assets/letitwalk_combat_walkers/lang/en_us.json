@@ -119,5 +119,12 @@
   "message.letitwalk_combat_walkers.jet_assist_steer.on": "Jet Assist Steering: ON",
   "message.letitwalk_combat_walkers.jet_assist_steer.off": "Jet Assist Steering: OFF",
   "hud.letitwalk_combat_walkers.armor": "Armor",
-  "hud.letitwalk_combat_walkers.shield": "Shield"
+  "hud.letitwalk_combat_walkers.shield": "Shield",
+  "hud.letitwalk_combat_walkers.jet_boost": "Jet Assist Boost",
+  "hud.letitwalk_combat_walkers.jet_steer": "Jet Assist Steer",
+  "hud.letitwalk_combat_walkers.on": "ON",
+  "hud.letitwalk_combat_walkers.off": "OFF",
+  "hud.letitwalk_combat_walkers.altitude": "ALT Y",
+  "hud.letitwalk_combat_walkers.foot_clearance": "FOOT AGL",
+  "hud.letitwalk_combat_walkers.tilt": "TILT"
 }

@@ -166,6 +166,14 @@ public final class ChairPilotControl {
         return active != null;
     }
 
+    public static boolean isJetAssistBoostEnabled() {
+        return jetAssistBoost;
+    }
+
+    public static boolean isJetAssistSteerEnabled() {
+        return jetAssistSteer;
+    }
+
     /**
      * Shift leaves the seat when the pressed Shift key itself has no pilot function assigned.
      * If the player assigns a function to Shift in the keymap GUI, that Shift key pilots that

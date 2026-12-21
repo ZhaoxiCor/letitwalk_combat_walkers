@@ -5,6 +5,7 @@ import com.combatwalkers.client.CombatWalkerPilotHud;
 import com.combatwalkers.client.WalkerPilotHeading;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.CombatWalkerTelemetry;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -42,13 +43,15 @@ public record CombatWalkerPilotHudPayload(boolean active,
                                           double shield, double maxShield,
                                           double capacitance, double maxCapacitance,
                                           double heat, double maxHeat,
-                                          boolean headingActive, float headingYaw) implements CustomPacketPayload {
+                                          boolean headingActive, float headingYaw,
+                                          float altitudeY, float footClearance,
+                                          float tiltDeg, float pitchDeg, float rollDeg) implements CustomPacketPayload {
     public static final Type<CombatWalkerPilotHudPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_pilot_hud"));
 
     public static final CombatWalkerPilotHudPayload INACTIVE =
             new CombatWalkerPilotHudPayload(false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
-                    false, 0.0F);
+                    false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F);
 
     public static final StreamCodec<ByteBuf, CombatWalkerPilotHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerPilotHudPayload::encode, CombatWalkerPilotHudPayload::decode);
@@ -67,13 +70,19 @@ public record CombatWalkerPilotHudPayload(boolean active,
         buf.writeDouble(payload.maxHeat());
         buf.writeBoolean(payload.headingActive());
         buf.writeFloat(payload.headingYaw());
+        buf.writeFloat(payload.altitudeY());
+        buf.writeFloat(payload.footClearance());
+        buf.writeFloat(payload.tiltDeg());
+        buf.writeFloat(payload.pitchDeg());
+        buf.writeFloat(payload.rollDeg());
     }
 
     private static CombatWalkerPilotHudPayload decode(ByteBuf buf) {
         return new CombatWalkerPilotHudPayload(buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readBoolean(), buf.readFloat());
+                buf.readBoolean(), buf.readFloat(),
+                buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -89,6 +98,8 @@ public record CombatWalkerPilotHudPayload(boolean active,
             CombatWalkerPilotHud.apply(payload.active(),
                     payload.armor(), payload.maxArmor(), payload.shield(), payload.maxShield(),
                     payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat());
+            CombatWalkerPilotHud.applyTelemetry(payload.altitudeY(), payload.footClearance(),
+                    payload.tiltDeg(), payload.pitchDeg(), payload.rollDeg());
             WalkerPilotHeading.apply(payload.headingActive(), payload.headingYaw());
         });
     }
@@ -129,7 +140,11 @@ public record CombatWalkerPilotHudPayload(boolean active,
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
-                state.heat(), state.maxHeat(), false, 0.0F);
+                state.heat(), state.maxHeat(),
+                false, 0.0F,
+                CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
+                CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
+                CombatWalkerTelemetry.IDLE.rollDeg());
     }
 
     public static CombatWalkerPilotHudPayload forChair(ServerLevel level, BlockPos chairPos) {
@@ -143,14 +158,20 @@ public record CombatWalkerPilotHudPayload(boolean active,
                 ? access.getCombatWalkerState() : null;
         if (state == null || state.isDestroyed()) {
             return new CombatWalkerPilotHudPayload(false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
-                    0.0D, 1.0D, headingActive, headingYaw);
+                    0.0D, 1.0D, headingActive, headingYaw,
+                    CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
+                    CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
+                    CombatWalkerTelemetry.IDLE.rollDeg());
         }
+        CombatWalkerTelemetry.Telemetry telemetry = CombatWalkerTelemetry.sample(level, core);
         return new CombatWalkerPilotHudPayload(true,
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
                 state.heat(), state.maxHeat(),
-                headingActive, headingYaw);
+                headingActive, headingYaw,
+                telemetry.altitudeY(), telemetry.footClearance(),
+                telemetry.tiltDeg(), telemetry.pitchDeg(), telemetry.rollDeg());
     }
 
     /**
