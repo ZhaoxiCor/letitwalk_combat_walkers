@@ -126,5 +126,6 @@
   "hud.letitwalk_combat_walkers.off": "关",
   "hud.letitwalk_combat_walkers.altitude": "Y轴高度",
   "hud.letitwalk_combat_walkers.foot_clearance": "足部距地",
-  "hud.letitwalk_combat_walkers.tilt": "机身倾角"
+  "hud.letitwalk_combat_walkers.tilt": "机身倾角",
+  "hud.letitwalk_combat_walkers.horizontal_speed": "水平速度"
 }

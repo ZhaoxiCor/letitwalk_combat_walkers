@@ -34,12 +34,13 @@ public final class CombatWalkerPilotHud {
     private static float tiltDeg;
     private static float pitchDeg;
     private static float rollDeg;
+    private static float horizontalSpeed;
 
     private static final int VERTICAL_BAR_LENGTH_SCALE = 18; // 1.8x in tenths
     private static final int TOGGLE_PANEL_W = 96;
     private static final int TOGGLE_PANEL_H = 14;
-    private static final int TELEMETRY_PANEL_W = 174;
-    private static final int TELEMETRY_PANEL_H = 60;
+    private static final int HORIZON_LINE_W = 168; // hotbar is 182px
+    private static final double HORIZON_MAX_PITCH_OFFSET = 12.0D;
 
     private CombatWalkerPilotHud() {
     }
@@ -63,7 +64,8 @@ public final class CombatWalkerPilotHud {
     }
 
     public static void applyTelemetry(float altitudeY, float footClearance,
-                                      float tiltDeg, float pitchDeg, float rollDeg) {
+                                      float tiltDeg, float pitchDeg, float rollDeg,
+                                      float horizontalSpeed) {
         if (!active) {
             return;
         }
@@ -72,6 +74,7 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.tiltDeg = tiltDeg;
         CombatWalkerPilotHud.pitchDeg = pitchDeg;
         CombatWalkerPilotHud.rollDeg = rollDeg;
+        CombatWalkerPilotHud.horizontalSpeed = horizontalSpeed;
     }
 
     public static void clear() {
@@ -132,84 +135,64 @@ public final class CombatWalkerPilotHud {
 
     private static void renderToggleIndicator(GuiGraphics graphics, Font font, int x, int y,
                                               String labelKey, boolean on, int onColor) {
-        int textColor = on ? onColor : 0xFF7E8A97;
-        graphics.fill(x, y, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, 0x9910161F);
-        graphics.fill(x, y, x + 2, y + TOGGLE_PANEL_H, on ? onColor : 0xFF4B5563);
+        graphics.fill(x, y, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, 0x407AD9A0);
+        int border = 0xCC9BE8B5;
+        graphics.fill(x, y, x + TOGGLE_PANEL_W, y + 1, border);
+        graphics.fill(x, y + TOGGLE_PANEL_H - 1, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, border);
+        graphics.fill(x, y, x + 1, y + TOGGLE_PANEL_H, border);
+        graphics.fill(x + TOGGLE_PANEL_W - 1, y, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, border);
+
         String label = Component.translatable(labelKey).getString();
         String state = Component.translatable(on
                 ? "hud.letitwalk_combat_walkers.on"
                 : "hud.letitwalk_combat_walkers.off").getString();
-        graphics.drawString(font, label, x + 7, y + 3, on ? 0xFFE8F4FF : 0xFF9AA5B1, true);
-        graphics.drawString(font, state, x + TOGGLE_PANEL_W - 4 - font.width(state), y + 3, textColor, true);
+        graphics.drawString(font, label, x + 7, y + 3, on ? 0xFFE8FFF0 : 0xFFB4C7BA, true);
+        graphics.drawString(font, state, x + TOGGLE_PANEL_W - 4 - font.width(state), y + 3,
+                on ? onColor : 0xFF9AA5B1, true);
     }
 
     private static void renderCenterInstrumentHud(GuiGraphics graphics, Font font, int width, int height) {
         int cx = width / 2;
         int cy = height / 2;
-        int left = cx - TELEMETRY_PANEL_W / 2;
-        int top = cy - TELEMETRY_PANEL_H / 2;
-        graphics.fill(left, top, left + TELEMETRY_PANEL_W, top + TELEMETRY_PANEL_H, 0x9910161F);
-        int border = 0xCC5A8FB8;
-        graphics.fill(left, top, left + TELEMETRY_PANEL_W, top + 1, border);
-        graphics.fill(left, top + TELEMETRY_PANEL_H - 1, left + TELEMETRY_PANEL_W, top + TELEMETRY_PANEL_H, border);
-        graphics.fill(left, top, left + 1, top + TELEMETRY_PANEL_H, border);
-        graphics.fill(left + TELEMETRY_PANEL_W - 1, top, left + TELEMETRY_PANEL_W, top + TELEMETRY_PANEL_H, border);
 
-        int textX = left + 8;
-        drawTelemetryLine(graphics, font, textX, top + 11,
-                "hud.letitwalk_combat_walkers.altitude", fmt(altitudeY) + "m", 0xFF7FE7FF);
-        drawTelemetryLine(graphics, font, textX, top + 25,
-                "hud.letitwalk_combat_walkers.foot_clearance",
-                footClearance >= 0.0F ? fmt(footClearance) + "m" : "--", 0xFF8CFF9E);
-        int tiltColor = tiltDeg > 20.0F ? 0xFFFF8A65 : 0xFFFFD54F;
-        drawTelemetryLine(graphics, font, textX, top + 39,
-                "hud.letitwalk_combat_walkers.tilt", fmt(tiltDeg) + "°", tiltColor);
-
-        int indicatorCx = left + TELEMETRY_PANEL_W - 36;
-        int indicatorCy = cy;
-        drawAttitudeIndicator(graphics, indicatorCx, indicatorCy, 22, pitchDeg, rollDeg);
-    }
-
-    private static void drawTelemetryLine(GuiGraphics graphics, Font font, int x, int y,
-                                          String labelKey, String value, int valueColor) {
-        String label = Component.translatable(labelKey).getString();
-        graphics.drawString(font, label, x, y, 0xFFB8C4D0, true);
-        graphics.drawString(font, value, x + 44, y, valueColor, true);
-    }
-
-    private static void drawAttitudeIndicator(GuiGraphics graphics, int cx, int cy, int radius,
-                                              float pitchDeg, float rollDeg) {
-        int ringColor = 0xCC88D8FF;
-        for (int dy = -radius; dy <= radius; dy++) {
-            int dx = (int) Math.round(Math.sqrt(Math.max(0.0D, (double) radius * radius - (double) dy * dy)));
-            int py = cy + dy;
-            graphics.fill(cx - dx, py, cx - dx + 2, py + 1, ringColor);
-            graphics.fill(cx + dx - 1, py, cx + dx + 1, py + 1, ringColor);
-        }
-
+        // Horizon line at the screen center, slightly narrower than the hotbar.
+        double half = HORIZON_LINE_W / 2.0D;
         double rollRad = Math.toRadians(rollDeg);
-        double pitchOffset = clamp(pitchDeg * 0.4D, -radius * 0.7D, radius * 0.7D);
         double dirX = Math.cos(rollRad);
         double dirY = Math.sin(rollRad);
-        double lineRadius = radius - 2.0D;
-        double b = pitchOffset * dirY;
-        double c = pitchOffset * pitchOffset - lineRadius * lineRadius;
-        double discriminant = b * b - c;
-        if (discriminant >= 0.0D) {
-            double root = Math.sqrt(discriminant);
-            double t0 = -b - root;
-            double t1 = -b + root;
-            drawLine(graphics,
-                    cx + t0 * dirX, cy + pitchOffset + t0 * dirY,
-                    cx + t1 * dirX, cy + pitchOffset + t1 * dirY,
-                    0xFF7FE7FF);
-        }
+        double pitchOffset = clamp(pitchDeg * 0.4D, -HORIZON_MAX_PITCH_OFFSET, HORIZON_MAX_PITCH_OFFSET);
+        double lineCy = cy + pitchOffset;
+        drawLine(graphics,
+                cx - half * dirX, lineCy - half * dirY,
+                cx + half * dirX, lineCy + half * dirY,
+                0xCC8FE7FF);
 
-        // Fixed aircraft reference symbol.
-        graphics.fill(cx - radius + 4, cy, cx - 5, cy + 1, 0xFFE8F4FF);
-        graphics.fill(cx + 5, cy, cx + radius - 4, cy + 1, 0xFFE8F4FF);
-        graphics.fill(cx - 1, cy - 1, cx + 2, cy + 2, 0xFFFFD54F);
-        graphics.fill(cx, cy + 4, cx + 1, cy + 8, 0xFFFFD54F);
+        // Vanilla crosshair is the fixed aircraft reference / center mark.
+        int upperY = cy - 16;
+        int lowerY = cy + 8;
+        int sideGap = 20;
+
+        drawTelemetryText(graphics, font, cx - sideGap, upperY, true,
+                "hud.letitwalk_combat_walkers.altitude", fmt(altitudeY) + "m", 0xFF7FE7FF);
+        drawTelemetryText(graphics, font, cx - sideGap, lowerY, true,
+                "hud.letitwalk_combat_walkers.foot_clearance",
+                footClearance >= 0.0F ? fmt(footClearance) + "m" : "--", 0xFF8CFF9E);
+
+        int tiltColor = tiltDeg > 20.0F ? 0xFFFF8A65 : 0xFFFFD54F;
+        drawTelemetryText(graphics, font, cx + sideGap, upperY, false,
+                "hud.letitwalk_combat_walkers.tilt", fmt(tiltDeg) + "°", tiltColor);
+        drawTelemetryText(graphics, font, cx + sideGap, lowerY, false,
+                "hud.letitwalk_combat_walkers.horizontal_speed", fmt(horizontalSpeed) + "m/s",
+                0xFFB8F4FF);
+    }
+
+    private static void drawTelemetryText(GuiGraphics graphics, Font font, int x, int y, boolean rightAligned,
+                                          String labelKey, String value, int valueColor) {
+        String label = Component.translatable(labelKey).getString();
+        String text = label + " " + value;
+        int drawX = rightAligned ? x - font.width(text) : x;
+        graphics.drawString(font, label, drawX, y, 0xFFD8E4EC, true);
+        graphics.drawString(font, value, drawX + font.width(label) + 4, y, valueColor, true);
     }
 
     private static void drawLine(GuiGraphics graphics,

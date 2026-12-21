@@ -5,6 +5,8 @@ import dev.letitwalk.walker.LegRuntime;
 import dev.letitwalk.walker.TerrainProbe;
 import dev.letitwalk.walker.WalkerFrame;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -20,7 +22,7 @@ import java.util.UUID;
  * Server-side flight telemetry sampled for the Control Chair combat walker HUD.
  */
 public final class CombatWalkerTelemetry {
-    public static final Telemetry IDLE = new Telemetry(0.0F, -1.0F, 0.0F, 0.0F, 0.0F);
+    public static final Telemetry IDLE = new Telemetry(0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F);
 
     private static final double GROUND_PROBE_DEPTH = 128.0D;
 
@@ -28,7 +30,8 @@ public final class CombatWalkerTelemetry {
     }
 
     public record Telemetry(float altitudeY, float footClearance,
-                            float tiltDeg, float pitchDeg, float rollDeg) {
+                            float tiltDeg, float pitchDeg, float rollDeg,
+                            float horizontalSpeed) {
     }
 
     public static Telemetry sample(ServerLevel level, WalkerCoreBlockEntity core) {
@@ -56,7 +59,26 @@ public final class CombatWalkerTelemetry {
         }
 
         float clearance = sampleFootClearance(level, core, hull);
-        return new Telemetry(altitudeY, clearance, tiltDeg, pitchDeg, rollDeg);
+        float horizontalSpeed = sampleHorizontalSpeed(core, hull);
+        return new Telemetry(altitudeY, clearance, tiltDeg, pitchDeg, rollDeg, horizontalSpeed);
+    }
+
+    private static float sampleHorizontalSpeed(WalkerCoreBlockEntity core, SubLevel hull) {
+        double vx = 0.0D;
+        double vz = 0.0D;
+        if (hull instanceof ServerSubLevel serverHull) {
+            RigidBodyHandle handle = RigidBodyHandle.of(serverHull);
+            if (handle != null && handle.isValid()) {
+                Vector3d velocity = handle.getLinearVelocity(new Vector3d());
+                vx = velocity.x;
+                vz = velocity.z;
+            }
+        }
+        if (vx == 0.0D && vz == 0.0D && core.hullVelocity != null) {
+            vx = core.hullVelocity.x;
+            vz = core.hullVelocity.z;
+        }
+        return (float) Math.hypot(vx, vz);
     }
 
     private static float sampleFootClearance(ServerLevel level, WalkerCoreBlockEntity core, SubLevel hull) {

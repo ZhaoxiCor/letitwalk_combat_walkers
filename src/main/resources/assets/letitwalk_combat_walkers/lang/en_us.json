@@ -126,5 +126,6 @@
   "hud.letitwalk_combat_walkers.off": "OFF",
   "hud.letitwalk_combat_walkers.altitude": "ALT Y",
   "hud.letitwalk_combat_walkers.foot_clearance": "FOOT AGL",
-  "hud.letitwalk_combat_walkers.tilt": "TILT"
+  "hud.letitwalk_combat_walkers.tilt": "TILT",
+  "hud.letitwalk_combat_walkers.horizontal_speed": "H SPEED"
 }
