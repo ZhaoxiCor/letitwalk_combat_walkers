@@ -30,7 +30,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int PANEL_W = 196;
     private static final int PANEL_H = 260;
     private static final int FUNC_LIST_Y = PANEL_Y + 20;
-    private static final int FUNC_ROW_H = 9;
+    private static final int FUNC_ROW_H = 8;
     private static final int CONFIG_Y = PANEL_Y + 222;
     private static final int CONFIG_H = 18;
     private static final int PANEL_HINT_Y = PANEL_Y + 249;

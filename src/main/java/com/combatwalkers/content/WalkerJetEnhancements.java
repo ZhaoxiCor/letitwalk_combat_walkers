@@ -31,10 +31,13 @@ import java.util.WeakHashMap;
  *       stock 1.7x gallop speed.</li>
  *   <li>A successful walking dash briefly lifts the walker off the ground with
  *       its leg jets and lands it again when the dash ends.</li>
- *   <li>JetMount blocks with JET attachments are pulsed during gallop flight and
- *       normal flight. Their bonus is the actual thrust component along the
- *       desired travel direction, so engines aimed forward or obliquely add a
- *       partial bonus while backwards/perpendicular engines add none.</li>
+ *   <li>With the Jet Assist Boost toggle enabled, JetMount JET attachments add
+ *       up to 5% speed each (max 25%) according to their thrust component along
+ *       the desired travel direction.</li>
+ *   <li>With the Jet Assist Steering toggle enabled, while flying and turning
+ *       the two diagonal engines (left-rear + right-front on a left turn,
+ *       mirrored on a right turn) are shut off and the remaining jets provide a
+ *       turn-agility bonus.</li>
  * </ul>
  */
 public final class WalkerJetEnhancements {
@@ -52,9 +55,12 @@ public final class WalkerJetEnhancements {
     private static final int ENGINE_PULSE_INTERVAL = 5;
     private static final long ENGINE_PULSE_DURATION = 7L;
     private static final double ENGINE_FUEL_PER_TICK = 0.08D;
-    private static final double ENGINE_BONUS_PER_COMPONENT = 0.10D;
-    private static final double ENGINE_BONUS_MAX = 0.60D;
+    private static final double ENGINE_BONUS_PER_COMPONENT = 0.05D;
+    private static final double ENGINE_BONUS_MAX = 0.25D;
     private static final double ENGINE_MIN_COMPONENT = 0.05D;
+    private static final double TURN_ASSIST_BOOST = 0.30D;
+    private static final double TURN_ASSIST_MIN_YAW_RATE = 0.04D;
+    private static final double QUADRANT_EPSILON = 0.05D;
 
     private static final int MODE_NONE = 0;
     private static final int MODE_GALLOP = 1;
@@ -205,13 +211,13 @@ public final class WalkerJetEnhancements {
             if (be.parked || !be.upright() || be.jetPower <= 0.0D || WalkerFlight.flooded(be, legs)) {
                 return;
             }
-            double multiplier;
+            double bonus = 0.0D;
             if (state.mode == MODE_GALLOP) {
-                double bonus = applyEngineAssist(be, sub, time);
-                multiplier = GALLOP_FLIGHT_SPEED_MULTIPLIER * (1.0D + bonus);
-            } else {
-                multiplier = DASH_LIFT_SPEED_MULTIPLIER;
+                bonus = processEngineAssist(be, sub, time);
             }
+            double multiplier = state.mode == MODE_GALLOP
+                    ? GALLOP_FLIGHT_SPEED_MULTIPLIER * (1.0D + bonus)
+                    : DASH_LIFT_SPEED_MULTIPLIER;
             double scale = multiplier / FLIGHT_TICK_BASE_MULTIPLIER;
             be.targetVelocity.x *= scale;
             be.targetVelocity.z *= scale;
@@ -219,7 +225,7 @@ public final class WalkerJetEnhancements {
         }
 
         if (be.flying && !be.jetsStopping && !be.parked && be.isPowered() && be.jetPower > 0.0D) {
-            double bonus = applyEngineAssist(be, sub, time);
+            double bonus = processEngineAssist(be, sub, time);
             if (bonus > 0.0D) {
                 be.targetVelocity.x *= 1.0D + bonus;
                 be.targetVelocity.z *= 1.0D + bonus;
@@ -227,15 +233,23 @@ public final class WalkerJetEnhancements {
         }
     }
 
-    private static double applyEngineAssist(WalkerCoreBlockEntity be, ServerSubLevel sub, long time) {
+    /**
+     * Handles both toggles: speed/boost assistance and turn-assist engine
+     * selection. Returns the speed bonus multiplier component (0..0.25).
+     */
+    private static double processEngineAssist(WalkerCoreBlockEntity be, ServerSubLevel sub, long time) {
+        boolean boostEnabled = (be.input & JetAssistFlags.BOOST) != 0;
+        boolean steerEnabled = (be.input & JetAssistFlags.STEER) != 0;
+        int turnDir = 0;
+        if (steerEnabled && Math.abs(be.yawRate) >= TURN_ASSIST_MIN_YAW_RATE) {
+            turnDir = be.yawRate > 0.0D ? 1 : -1; // positive yawRate = left in WalkerBrain input terms
+        }
+        if (!boostEnabled && turnDir == 0) {
+            return 0.0D;
+        }
         if (!(be.getLevel() instanceof ServerLevel level) || sub == null) {
             return 0.0D;
         }
-        Vec3 desired = new Vec3(be.targetVelocity.x, 0.0D, be.targetVelocity.z);
-        if (desired.lengthSqr() < 1.0E-6D) {
-            return 0.0D;
-        }
-        Vec3 direction = desired.normalize();
 
         State state = STATES.get(be);
         if (state == null) {
@@ -247,24 +261,41 @@ public final class WalkerJetEnhancements {
             return 0.0D;
         }
 
+        Vec3 fwd = sub.logicalPose().transformNormal(Vec3.atLowerCornerOf(be.facing().getNormal()));
+        fwd = new Vec3(fwd.x, 0.0D, fwd.z);
+        fwd = fwd.lengthSqr() < 1.0E-6D ? new Vec3(0.0D, 0.0D, 1.0D) : fwd.normalize();
+        Vec3 right = new Vec3(-fwd.z, 0.0D, fwd.x);
+        Vec3 desired = new Vec3(be.targetVelocity.x, 0.0D, be.targetVelocity.z);
+        Vec3 direction = desired.lengthSqr() < 1.0E-6D ? fwd : desired.normalize();
+        Vec3 coreWorld = sub.logicalPose().transformPosition(Vec3.atCenterOf(be.getBlockPos()));
+
         double componentSum = 0.0D;
-        int contributors = 0;
+        int useCount = 0;
         for (EngineRef ref : engines) {
             if (!isUsable(ref, level) || !ref.mount().hasEngine()) {
                 continue;
             }
+            if (disabledForTurn(ref, turnDir, coreWorld, fwd, right)) {
+                if (ref.mount().firing()) {
+                    ref.mount().fire(time);
+                }
+                continue;
+            }
             double component = thrustComponent(ref, direction);
-            if (component > ENGINE_MIN_COMPONENT) {
+            if (boostEnabled && component > ENGINE_MIN_COMPONENT) {
                 componentSum += component;
-                contributors++;
+            }
+            if ((boostEnabled && component > ENGINE_MIN_COMPONENT) || turnDir != 0) {
+                useCount++;
             }
         }
-        if (contributors == 0) {
+        if (useCount == 0) {
             return 0.0D;
         }
-        if (!WalkerFuel.burn(be, contributors * ENGINE_FUEL_PER_TICK)) {
+        if (!WalkerFuel.burn(be, useCount * ENGINE_FUEL_PER_TICK)) {
             return 0.0D;
         }
+
         if (time >= state.nextEnginePulse) {
             state.nextEnginePulse = time + ENGINE_PULSE_INTERVAL;
             long until = time + ENGINE_PULSE_DURATION;
@@ -272,12 +303,43 @@ public final class WalkerJetEnhancements {
                 if (!isUsable(ref, level) || !ref.mount().hasEngine()) {
                     continue;
                 }
-                if (thrustComponent(ref, direction) > ENGINE_MIN_COMPONENT) {
+                if (disabledForTurn(ref, turnDir, coreWorld, fwd, right)) {
+                    continue;
+                }
+                double component = thrustComponent(ref, direction);
+                if ((boostEnabled && component > ENGINE_MIN_COMPONENT) || turnDir != 0) {
                     ref.mount().fire(until);
                 }
             }
         }
-        return Math.min(ENGINE_BONUS_MAX, componentSum * ENGINE_BONUS_PER_COMPONENT);
+
+        if (turnDir != 0) {
+            double extraYaw = be.yawRate * TURN_ASSIST_BOOST;
+            be.yawRate += extraYaw;
+            be.desiredYaw += extraYaw * 0.05D;
+        }
+        return boostEnabled ? Math.min(ENGINE_BONUS_MAX, componentSum * ENGINE_BONUS_PER_COMPONENT) : 0.0D;
+    }
+
+    private static boolean disabledForTurn(EngineRef ref, int turnDir, Vec3 coreWorld, Vec3 fwd, Vec3 right) {
+        if (turnDir == 0) {
+            return false;
+        }
+        Vec3 pos = ref.body().logicalPose().transformPosition(ref.mount().nozzlePlot());
+        double dx = pos.x - coreWorld.x;
+        double dz = pos.z - coreWorld.z;
+        double longitudinal = dx * fwd.x + dz * fwd.z;
+        double lateral = dx * right.x + dz * right.z;
+        boolean left = lateral < -QUADRANT_EPSILON;
+        boolean rightSide = lateral > QUADRANT_EPSILON;
+        boolean front = longitudinal > QUADRANT_EPSILON;
+        boolean back = longitudinal < -QUADRANT_EPSILON;
+        if (turnDir > 0) {
+            // Left turn: shut off left-rear and right-front engines.
+            return (left && back) || (rightSide && front);
+        }
+        // Right turn: shut off right-rear and left-front engines.
+        return (rightSide && back) || (left && front);
     }
 
     private static double thrustComponent(EngineRef ref, Vec3 direction) {

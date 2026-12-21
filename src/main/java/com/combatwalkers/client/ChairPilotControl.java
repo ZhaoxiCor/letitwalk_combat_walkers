@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
@@ -83,6 +84,8 @@ public final class ChairPilotControl {
     private static boolean turnMode;
     private static double turnPending;
     private static boolean crab;
+    private static boolean jetAssistBoost;
+    private static boolean jetAssistSteer;
     private static boolean firstTick;
     private static boolean[] prevDown = new boolean[0];
     private static boolean[] downNow = new boolean[0];
@@ -95,7 +98,7 @@ public final class ChairPilotControl {
     // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
     // another input source (e.g. a redstone proxy) while no pilot key is held.
     private static final int PILOT_HOLD_MASK = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
-            | 32768 | 65536 | 131072 | 262144;
+            | 32768 | 65536 | 131072 | 262144 | JetAssistFlags.BOOST | JetAssistFlags.STEER;
 
     private ChairPilotControl() {
     }
@@ -304,6 +307,22 @@ public final class ChairPilotControl {
                         Component.translatable(crab ? "let_it_walk.controls.crab_on" : "let_it_walk.controls.crab_off"), true);
                 messageTimer = 60;
             }
+            if (isEdge(PilotFunction.JET_ASSIST_BOOST)) {
+                jetAssistBoost = !jetAssistBoost;
+                mc.player.displayClientMessage(
+                        Component.translatable(jetAssistBoost
+                                ? "message.letitwalk_combat_walkers.jet_assist_boost.on"
+                                : "message.letitwalk_combat_walkers.jet_assist_boost.off"), true);
+                messageTimer = 60;
+            }
+            if (isEdge(PilotFunction.JET_ASSIST_STEER)) {
+                jetAssistSteer = !jetAssistSteer;
+                mc.player.displayClientMessage(
+                        Component.translatable(jetAssistSteer
+                                ? "message.letitwalk_combat_walkers.jet_assist_steer.on"
+                                : "message.letitwalk_combat_walkers.jet_assist_steer.off"), true);
+                messageTimer = 60;
+            }
             if (isEdge(PilotFunction.LEAN_MODE)) {
                 turnMode = !turnMode;
                 turnPending = 0.0;
@@ -331,6 +350,12 @@ public final class ChairPilotControl {
 
         if (crab) {
             keys |= 262144;
+        }
+        if (jetAssistBoost) {
+            keys |= JetAssistFlags.BOOST;
+        }
+        if (jetAssistSteer) {
+            keys |= JetAssistFlags.STEER;
         }
 
         boolean leanDown = downNow[PilotFunction.LEAN.ordinal()];

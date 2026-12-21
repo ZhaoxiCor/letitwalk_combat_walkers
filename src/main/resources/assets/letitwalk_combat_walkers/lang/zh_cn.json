@@ -55,6 +55,8 @@
   "gui.letitwalk_combat_walkers.function.dash": "喷射爆发",
   "gui.letitwalk_combat_walkers.function.grab": "爪足抓取切换",
   "gui.letitwalk_combat_walkers.function.crab": "蟹行模式切换",
+  "gui.letitwalk_combat_walkers.function.jet_assist_boost": "喷气辅助加力切换",
+  "gui.letitwalk_combat_walkers.function.jet_assist_steer": "喷气辅助转向切换",
   "gui.letitwalk_combat_walkers.function.lean": "按住 + 鼠标倾斜",
   "gui.letitwalk_combat_walkers.function.lean_mode": "倾斜 / 转向模式切换",
   "gui.letitwalk_combat_walkers.function.limb_1": "手动控制肢体 1",
@@ -75,6 +77,8 @@
   "gui.letitwalk_combat_walkers.short.dash": "冲",
   "gui.letitwalk_combat_walkers.short.grab": "抓",
   "gui.letitwalk_combat_walkers.short.crab": "蟹",
+  "gui.letitwalk_combat_walkers.short.jet_assist_boost": "加力",
+  "gui.letitwalk_combat_walkers.short.jet_assist_steer": "辅转",
   "gui.letitwalk_combat_walkers.short.lean": "倾",
   "gui.letitwalk_combat_walkers.short.lean_mode": "倾模",
   "gui.letitwalk_combat_walkers.short.limb_1": "肢1",
@@ -110,6 +114,10 @@
   "gui.letitwalk_combat_walkers.direction.east": "东",
   "gui.letitwalk_combat_walkers.direction.up": "上",
   "gui.letitwalk_combat_walkers.direction.down": "下",
+  "message.letitwalk_combat_walkers.jet_assist_boost.on": "喷气辅助加力：开启",
+  "message.letitwalk_combat_walkers.jet_assist_boost.off": "喷气辅助加力：关闭",
+  "message.letitwalk_combat_walkers.jet_assist_steer.on": "喷气辅助转向：开启",
+  "message.letitwalk_combat_walkers.jet_assist_steer.off": "喷气辅助转向：关闭",
   "hud.letitwalk_combat_walkers.armor": "装甲",
   "hud.letitwalk_combat_walkers.shield": "护盾"
 }

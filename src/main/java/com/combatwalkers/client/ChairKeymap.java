@@ -106,8 +106,34 @@ public final class ChairKeymap {
         if (!readFile) {
             applyDefaults();
             save();
+        } else {
+            boolean migrated = false;
+            if (!hasFunction(PilotFunction.JET_ASSIST_BOOST) && !BINDINGS.containsKey(GLFW.GLFW_KEY_H)) {
+                KeyBinding boost = new KeyBinding();
+                boost.function = PilotFunction.JET_ASSIST_BOOST;
+                BINDINGS.put(GLFW.GLFW_KEY_H, boost);
+                migrated = true;
+            }
+            if (!hasFunction(PilotFunction.JET_ASSIST_STEER) && !BINDINGS.containsKey(GLFW.GLFW_KEY_J)) {
+                KeyBinding steer = new KeyBinding();
+                steer.function = PilotFunction.JET_ASSIST_STEER;
+                BINDINGS.put(GLFW.GLFW_KEY_J, steer);
+                migrated = true;
+            }
+            if (migrated) {
+                save();
+            }
         }
         rebuildIndex();
+    }
+
+    private static boolean hasFunction(PilotFunction function) {
+        for (KeyBinding binding : BINDINGS.values()) {
+            if (binding.function == function) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void readMappings(JsonObject root) {
@@ -264,6 +290,8 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_F, PilotFunction.DASH);
         putFunction(GLFW.GLFW_KEY_R, PilotFunction.GRAB);
         putFunction(GLFW.GLFW_KEY_V, PilotFunction.CRAB);
+        putFunction(GLFW.GLFW_KEY_H, PilotFunction.JET_ASSIST_BOOST);
+        putFunction(GLFW.GLFW_KEY_J, PilotFunction.JET_ASSIST_STEER);
         putFunction(GLFW.GLFW_KEY_LEFT_ALT, PilotFunction.LEAN);
         putFunction(GLFW.GLFW_KEY_TAB, PilotFunction.LEAN_MODE);
         putFunction(GLFW.GLFW_KEY_1, PilotFunction.LIMB_1);

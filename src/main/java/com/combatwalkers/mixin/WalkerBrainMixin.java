@@ -255,7 +255,7 @@ public abstract class WalkerBrainMixin {
     @ModifyVariable(method = "swingArms", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private static double cbw$highGearArmSwingRun(double run) {
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
-        if (be != null && be.gear >= 2) {
+        if (be != null && !WalkerJetEnhancements.isFlying(be) && be.gear >= 2) {
             double totalRun = run;
             if (be.gear >= 4) {
                 totalRun *= CBW_GEAR5_ARM_SWING_RUN_SCALE;
@@ -353,7 +353,7 @@ public abstract class WalkerBrainMixin {
                                                       Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                       long time, double run, CallbackInfo ci) {
         if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
-                || be.parked || be.flying || !be.upright()) {
+                || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()) {
             return;
         }
         WalkerPoseAccess access = be instanceof WalkerPoseAccess a ? a : null;

@@ -55,6 +55,8 @@
   "gui.letitwalk_combat_walkers.function.dash": "Jet burst",
   "gui.letitwalk_combat_walkers.function.grab": "Grab toggle",
   "gui.letitwalk_combat_walkers.function.crab": "Crab walk toggle",
+  "gui.letitwalk_combat_walkers.function.jet_assist_boost": "Jet assist boost toggle",
+  "gui.letitwalk_combat_walkers.function.jet_assist_steer": "Jet assist steering toggle",
   "gui.letitwalk_combat_walkers.function.lean": "Hold + mouse to lean",
   "gui.letitwalk_combat_walkers.function.lean_mode": "Lean / turn mode toggle",
   "gui.letitwalk_combat_walkers.function.limb_1": "Manual limb 1",
@@ -75,6 +77,8 @@
   "gui.letitwalk_combat_walkers.short.dash": "Dash",
   "gui.letitwalk_combat_walkers.short.grab": "Grab",
   "gui.letitwalk_combat_walkers.short.crab": "Crab",
+  "gui.letitwalk_combat_walkers.short.jet_assist_boost": "JBoost",
+  "gui.letitwalk_combat_walkers.short.jet_assist_steer": "JSteer",
   "gui.letitwalk_combat_walkers.short.lean": "Lean",
   "gui.letitwalk_combat_walkers.short.lean_mode": "LeanM",
   "gui.letitwalk_combat_walkers.short.limb_1": "L1",
@@ -110,6 +114,10 @@
   "gui.letitwalk_combat_walkers.direction.east": "East",
   "gui.letitwalk_combat_walkers.direction.up": "Up",
   "gui.letitwalk_combat_walkers.direction.down": "Down",
+  "message.letitwalk_combat_walkers.jet_assist_boost.on": "Jet Assist Boost: ON",
+  "message.letitwalk_combat_walkers.jet_assist_boost.off": "Jet Assist Boost: OFF",
+  "message.letitwalk_combat_walkers.jet_assist_steer.on": "Jet Assist Steering: ON",
+  "message.letitwalk_combat_walkers.jet_assist_steer.off": "Jet Assist Steering: OFF",
   "hud.letitwalk_combat_walkers.armor": "Armor",
   "hud.letitwalk_combat_walkers.shield": "Shield"
 }
