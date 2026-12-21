@@ -19,6 +19,19 @@ import java.util.List;
 
 @Mixin(WalkerFlight.class)
 public abstract class WalkerFlightMixin {
+    /**
+     * Stock toggle only resets hoverHeight if it is below 2.0, so a previously
+     * left high target (persisted in NBT "hover") causes the walker to climb
+     * back to that height on every new flight. Force the entry check to see a
+     * low value so every flight starts at WalkerFlight.DEFAULT_HOVER (3.5).
+     */
+    @Redirect(method = "toggle", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;hoverHeight:D",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 0))
+    private static double cbw$resetHoverOnFlightEntry(WalkerCoreBlockEntity be) {
+        return 0.0D;
+    }
+
     @Inject(method = "tick", at = @At("HEAD"))
     private static void cbw$beforeFlightTick(WalkerCoreBlockEntity be, ServerSubLevel sub, List<LegRuntime> legs,
                                              Vec3 commandVel, Vector3d velocity, int keys, long time, CallbackInfo ci) {
