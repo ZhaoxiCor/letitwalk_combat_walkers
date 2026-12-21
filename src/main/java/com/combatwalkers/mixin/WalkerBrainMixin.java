@@ -118,7 +118,7 @@ public abstract class WalkerBrainMixin {
      * While in jet-foot flight mode, remap Space (JUMP) to flight ascent and the
      * Alt flight-descend bit to suspension descent before jump logic, drive and
      * WalkerFlight.tick consume the keys. This keeps jump suppressed in flight
-     * and lets WalkerFlight's own 2.0-8.0 hoverHeight clamp handle the altitude.
+     * and lets WalkerFlight's own 2.0 minimum / raised maximum hoverHeight clamp handle the altitude.
      */
     @Redirect(method = "plan", at = @At(value = "FIELD",
             target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;input:I",

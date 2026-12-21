@@ -24,7 +24,7 @@ import java.util.UUID;
 public final class CombatWalkerTelemetry {
     public static final Telemetry IDLE = new Telemetry(0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F);
 
-    private static final double GROUND_PROBE_DEPTH = 128.0D;
+    private static final double GROUND_PROBE_DEPTH = 192.0D;
 
     private CombatWalkerTelemetry() {
     }

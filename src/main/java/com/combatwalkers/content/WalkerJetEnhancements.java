@@ -43,6 +43,10 @@ import java.util.WeakHashMap;
  * </ul>
  */
 public final class WalkerJetEnhancements {
+    /** Maximum jet-foot flight hoverHeight. */
+    public static final double MAX_FLIGHT_HOVER = 128.0D;
+    /** Ground probe distance while flying, enough to see the ground at max hover height. */
+    public static final double FLIGHT_GROUND_PROBE = 192.0D;
     public static final double LOW_FLIGHT_HOVER = 1.0D;
     /**
      * Dash lift is a little higher than gallop low-flight so extended dash hover

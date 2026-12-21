@@ -9,7 +9,9 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -28,6 +30,21 @@ public abstract class WalkerFlightMixin {
             opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 2))
     private static double cbw$lowFlightHover(WalkerCoreBlockEntity be) {
         return WalkerJetEnhancements.hoverHeight(be, be.hoverHeight);
+    }
+
+    /**
+     * Stock WalkerFlight hard-caps ascent at 8.0 and probes only reach + 96.0
+     * blocks for ground. Raise both so the combat walker can use the full 128
+     * block hover range while still targeting terrain height control.
+     */
+    @ModifyConstant(method = "tick", constant = @Constant(doubleValue = 8.0D))
+    private static double cbw$maxFlightHover(double original) {
+        return WalkerJetEnhancements.MAX_FLIGHT_HOVER;
+    }
+
+    @ModifyConstant(method = "tick", constant = @Constant(doubleValue = 96.0D))
+    private static double cbw$flightGroundProbe(double original) {
+        return WalkerJetEnhancements.FLIGHT_GROUND_PROBE;
     }
 
     @Inject(method = "tick", at = @At("RETURN"))

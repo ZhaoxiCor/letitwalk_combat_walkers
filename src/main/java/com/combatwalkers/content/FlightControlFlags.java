@@ -19,7 +19,7 @@ public final class FlightControlFlags {
      * In jet-foot flight mode Space (stock jump bit) becomes altitude up and the
      * descend function (default Alt) becomes altitude down. The returned keys use
      * stock suspension bits so WalkerFlight keeps its vanilla 2.0 minimum hover
-     * height and 8.0 maximum.
+     * height and the combat walker's configured maximum.
      */
     public static int transformForFlight(int keys, boolean flying) {
         if (!flying) {
