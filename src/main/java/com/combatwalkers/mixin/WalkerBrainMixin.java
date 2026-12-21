@@ -1,5 +1,7 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.LegGait;
@@ -9,6 +11,7 @@ import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -92,6 +95,17 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static double cbw$clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    @Inject(method = "launchJump", at = @At("HEAD"))
+    private static void cbw$jumpHeat(WalkerCoreBlockEntity be, Level level, int keys, Vec3 fwd,
+                                     double minStand, boolean jets, CallbackInfo ci) {
+        if (be instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (state != null) {
+                state.addBurstHeat(be.jumpCharge);
+            }
+        }
     }
 
     @Inject(method = "plan", at = @At("HEAD"))

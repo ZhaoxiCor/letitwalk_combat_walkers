@@ -5,6 +5,9 @@ license="${mod_license}"
 [[mixins]]
 config="letitwalk_combat_walkers.mixins.json"
 
+[[mixins]]
+config="letitwalk_combat_walkers.xaero.mixins.json"
+
 [[mods]]
 modId="${mod_id}"
 version="${mod_version}"

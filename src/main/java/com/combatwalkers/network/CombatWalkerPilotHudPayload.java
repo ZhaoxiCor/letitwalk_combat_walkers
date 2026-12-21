@@ -2,6 +2,7 @@ package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.client.CombatWalkerPilotHud;
+import com.combatwalkers.client.WalkerPilotHeading;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ControlChairBlockEntity;
@@ -12,11 +13,13 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -30,19 +33,22 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Server -> client: live combat walker HUD data for a player seated on a
- * Control Chair. Sent only while seated and only when the payload changes.
+ * Server -> client: live combat walker HUD data and walker front heading for a
+ * player seated on a Control Chair. Sent only while seated and only when the
+ * payload changes.
  */
 public record CombatWalkerPilotHudPayload(boolean active,
                                           double armor, double maxArmor,
                                           double shield, double maxShield,
                                           double capacitance, double maxCapacitance,
-                                          double heat, double maxHeat) implements CustomPacketPayload {
+                                          double heat, double maxHeat,
+                                          boolean headingActive, float headingYaw) implements CustomPacketPayload {
     public static final Type<CombatWalkerPilotHudPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_pilot_hud"));
 
     public static final CombatWalkerPilotHudPayload INACTIVE =
-            new CombatWalkerPilotHudPayload(false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D);
+            new CombatWalkerPilotHudPayload(false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
+                    false, 0.0F);
 
     public static final StreamCodec<ByteBuf, CombatWalkerPilotHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerPilotHudPayload::encode, CombatWalkerPilotHudPayload::decode);
@@ -59,12 +65,15 @@ public record CombatWalkerPilotHudPayload(boolean active,
         buf.writeDouble(payload.maxCapacitance());
         buf.writeDouble(payload.heat());
         buf.writeDouble(payload.maxHeat());
+        buf.writeBoolean(payload.headingActive());
+        buf.writeFloat(payload.headingYaw());
     }
 
     private static CombatWalkerPilotHudPayload decode(ByteBuf buf) {
         return new CombatWalkerPilotHudPayload(buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
+                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                buf.readBoolean(), buf.readFloat());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -76,9 +85,12 @@ public record CombatWalkerPilotHudPayload(boolean active,
         if (!FMLEnvironment.dist.isClient()) {
             return;
         }
-        context.enqueueWork(() -> CombatWalkerPilotHud.apply(payload.active(),
-                payload.armor(), payload.maxArmor(), payload.shield(), payload.maxShield(),
-                payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat()));
+        context.enqueueWork(() -> {
+            CombatWalkerPilotHud.apply(payload.active(),
+                    payload.armor(), payload.maxArmor(), payload.shield(), payload.maxShield(),
+                    payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat());
+            WalkerPilotHeading.apply(payload.headingActive(), payload.headingYaw());
+        });
     }
 
     public static void tick(ServerTickEvent.Post event) {
@@ -117,7 +129,7 @@ public record CombatWalkerPilotHudPayload(boolean active,
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
-                state.heat(), state.maxHeat());
+                state.heat(), state.maxHeat(), false, 0.0F);
     }
 
     public static CombatWalkerPilotHudPayload forChair(ServerLevel level, BlockPos chairPos) {
@@ -125,10 +137,35 @@ public record CombatWalkerPilotHudPayload(boolean active,
             return INACTIVE;
         }
         WalkerCoreBlockEntity core = resolveChairWalker(level, chair);
-        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
-            return INACTIVE;
+        boolean headingActive = core != null;
+        float headingYaw = headingActive ? walkerHeadingYaw(level, core) : 0.0F;
+        CombatWalkerState state = core instanceof CombatWalkerAccess access && access.isCombatWalker()
+                ? access.getCombatWalkerState() : null;
+        if (state == null || state.isDestroyed()) {
+            return new CombatWalkerPilotHudPayload(false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
+                    0.0D, 1.0D, headingActive, headingYaw);
         }
-        return forState(access.getCombatWalkerState());
+        return new CombatWalkerPilotHudPayload(true,
+                state.armor(), state.maxArmor(),
+                state.shield(), state.maxShield(),
+                state.capacitance(), state.maxCapacitance(),
+                state.heat(), state.maxHeat(),
+                headingActive, headingYaw);
+    }
+
+    /**
+     * Converts the walker's local core facing through its Sable sub-level pose
+     * into a world-space Minecraft yaw (0 = south, 90 = west, 180 = north).
+     */
+    private static float walkerHeadingYaw(ServerLevel level, WalkerCoreBlockEntity core) {
+        Direction facing = core.facing();
+        Vec3 local = Vec3.atLowerCornerOf(facing.getNormal());
+        SubLevel hull = Sable.HELPER.getContaining(level, core.getBlockPos());
+        Vec3 world = hull != null ? hull.logicalPose().transformNormal(local) : local;
+        if (world.x * world.x + world.z * world.z < 1.0E-9D) {
+            return 0.0F;
+        }
+        return (float) Math.toDegrees(Math.atan2(-world.x, world.z));
     }
 
     @Nullable

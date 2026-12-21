@@ -106,11 +106,11 @@ public final class CombatWalkerGameTests {
         }
         checkStat(h, "heat after 1s gallop", state.heat(), 9.75);
         state.setHeat(10.0D);
-        state.addDashHeat(0.5D);
-        checkStat(h, "heat after half-charge dash", state.heat(), 12.0);
+        state.addBurstHeat(0.5D);
+        checkStat(h, "heat after half-charge burst", state.heat(), 12.0);
         state.setHeat(19.0D);
-        state.addDashHeat(1.0D);
-        checkStat(h, "heat after full dash clamped", state.heat(), 20.0);
+        state.addBurstHeat(1.0D);
+        checkStat(h, "heat after full burst clamped", state.heat(), 20.0);
         state.setHeat(0.0D);
         if (state.isDestroyed()) {
             h.fail("fresh combat walker must not be destroyed");

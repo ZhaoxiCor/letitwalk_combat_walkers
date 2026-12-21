@@ -136,6 +136,7 @@ public final class ChairPilotControl {
 
     public static void stop() {
         CombatWalkerPilotHud.clear();
+        WalkerPilotHeading.clear();
         if (active != null) {
             int walk = heldKeys & 15;
             int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;

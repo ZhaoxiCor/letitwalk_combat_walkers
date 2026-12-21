@@ -314,7 +314,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         // A successful jet burst updates dashReadyAt during this tick; release uses the
         // charge accumulated before WalkerBrain resets it to zero.
         if (cbw$prevDashKeyHeld && !self.dashKeyHeld && self.dashReadyAt != cbw$prevDashReadyAt) {
-            cbw$combatState.addDashHeat(cbw$prevDashCharge);
+            cbw$combatState.addBurstHeat(cbw$prevDashCharge);
         }
 
         if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat) {

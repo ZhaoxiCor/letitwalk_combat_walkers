@@ -176,10 +176,10 @@ public final class CombatWalkerState {
     }
 
     /**
-     * Adds heat for a released dash / jet burst:
+     * Adds heat for a released jump or dash / jet burst:
      * charge fraction * max heat * 0.2.
      */
-    public void addDashHeat(double chargeFraction) {
+    public void addBurstHeat(double chargeFraction) {
         if (destroyed || !Double.isFinite(chargeFraction) || chargeFraction <= 0.0D) {
             return;
         }

@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.combatwalkers.mixin",
+  "plugin": "com.combatwalkers.mixin.XaeroCompatMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "client.xaero.XaeroMinimapRendererMixin",
+    "client.xaero.XaeroWorldMapMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
