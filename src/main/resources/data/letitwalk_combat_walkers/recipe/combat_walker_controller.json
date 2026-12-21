@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " K ",
+    " R ",
+    " P "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "R": {
+      "item": "minecraft:redstone_block"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:combat_walker_controller",
+    "count": 1
+  }
+}

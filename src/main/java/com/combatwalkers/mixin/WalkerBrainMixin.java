@@ -1,6 +1,9 @@
 package com.combatwalkers.mixin;
 
-import com.combatwalkers.content.ChairPoseConfig;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.FlightControlFlags;
+import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.LegGait;
@@ -10,6 +13,7 @@ import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -67,6 +71,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final ThreadLocal<WalkerCoreBlockEntity> CBW_PLAN_WALKER = new ThreadLocal<>();
     @Unique
+    private static final ThreadLocal<double[]> CBW_FLIGHT_HEIGHT_OFFSET =
+            ThreadLocal.withInitial(() -> new double[]{Double.NaN});
+    @Unique
     private static final double CBW_BIPED_SPEED_SCALE = 1.12;
     @Unique
     private static final double CBW_BIPED_STRIDE_SCALE = 1.2;
@@ -95,9 +102,60 @@ public abstract class WalkerBrainMixin {
         return Math.max(min, Math.min(max, value));
     }
 
+    @Inject(method = "plan",
+            at = @At(value = "FIELD", target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;grabKeyHeld:Z",
+                    opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
+    private static void cbw$updateJetEnhancements(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        WalkerJetEnhancements.updatePrePlan(be, sub);
+    }
+
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;flying:Z",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 6))
+    private static boolean cbw$useJetFlightBranch(WalkerCoreBlockEntity be) {
+        return WalkerJetEnhancements.isFlying(be);
+    }
+
+    /**
+     * Stock plan builds its local keys from be.input in two ternary branches.
+     * While in jet-foot flight mode, remap Space (JUMP) to flight ascent and the
+     * Alt flight-descend bit to suspension descent before jump logic, drive and
+     * WalkerFlight.tick consume the keys. This keeps jump suppressed in flight
+     * and lets WalkerFlight's own 2.0 minimum / raised maximum hoverHeight clamp handle the altitude.
+     */
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;input:I",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 0))
+    private static int cbw$flightKeysPowered(WalkerCoreBlockEntity be) {
+        return FlightControlFlags.transformForFlight(be.input, be.flying);
+    }
+
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;input:I",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 1))
+    private static int cbw$flightKeysUnpowered(WalkerCoreBlockEntity be) {
+        return FlightControlFlags.transformForFlight(be.input, be.flying);
+    }
+
+    @Inject(method = "launchJump", at = @At("HEAD"))
+    private static void cbw$jumpHeat(WalkerCoreBlockEntity be, Level level, int keys, Vec3 fwd,
+                                     double minStand, boolean jets, CallbackInfo ci) {
+        if (be instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (state != null) {
+                state.addBurstHeat(be.jumpCharge);
+            }
+        }
+    }
+
     @Inject(method = "plan", at = @At("HEAD"))
     private static void cbw$enterPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
-        if (!ChairPoseConfig.isTorsoHeightStabilized(be)) {
+        // Flight altitude controls (Space/Alt and stock suspension keys) must not
+        // change the walking torso suspension heightOffset. Stock plan modifies it
+        // from the same keys before flight logic, so snapshot and restore it.
+        double[] savedHeightOffset = CBW_FLIGHT_HEIGHT_OFFSET.get();
+        savedHeightOffset[0] = be.flying ? be.heightOffset : Double.NaN;
+        if (!WalkerPoseAccess.torsoHeightStabilized(be)) {
             CBW_PLAN_WALKER.set(be);
         } else {
             CBW_PLAN_WALKER.remove();
@@ -106,6 +164,11 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("RETURN"))
     private static void cbw$exitPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        double[] savedHeightOffset = CBW_FLIGHT_HEIGHT_OFFSET.get();
+        if (!Double.isNaN(savedHeightOffset[0])) {
+            be.heightOffset = savedHeightOffset[0];
+            savedHeightOffset[0] = Double.NaN;
+        }
         CBW_PLAN_WALKER.remove();
     }
 
@@ -120,7 +183,7 @@ public abstract class WalkerBrainMixin {
                     ordinal = 0,
                     shift = At.Shift.AFTER))
     private static void cbw$unstableTorsoHeight(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be)) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be)) {
             return;
         }
         cbw$modifyHeightError(be, pose);
@@ -227,7 +290,7 @@ public abstract class WalkerBrainMixin {
     @ModifyVariable(method = "swingArms", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private static double cbw$highGearArmSwingRun(double run) {
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
-        if (be != null && be.gear >= 2) {
+        if (be != null && !WalkerJetEnhancements.isFlying(be) && be.gear >= 2) {
             double totalRun = run;
             if (be.gear >= 4) {
                 totalRun *= CBW_GEAR5_ARM_SWING_RUN_SCALE;
@@ -324,8 +387,8 @@ public abstract class WalkerBrainMixin {
     private static void cbw$phaseLockHighGearArmSwing(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                       Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                       long time, double run, CallbackInfo ci) {
-        if (ChairPoseConfig.isTorsoHeightStabilized(be) || be.gear < 2
-                || be.parked || be.flying || !be.upright()) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
+                || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()) {
             return;
         }
         WalkerPoseAccess access = be instanceof WalkerPoseAccess a ? a : null;

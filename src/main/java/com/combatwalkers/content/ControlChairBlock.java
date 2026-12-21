@@ -102,10 +102,7 @@ public class ControlChairBlock extends PilotControlsBlock {
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide && player instanceof ServerPlayer serverPlayer
                     && level.getBlockEntity(pos) instanceof ControlChairBlockEntity chair) {
-                serverPlayer.openMenu(chair, buf -> {
-                    buf.writeBlockPos(pos);
-                    buf.writeBoolean(chair.isTorsoHeightStabilization());
-                });
+                serverPlayer.openMenu(chair, buf -> buf.writeBlockPos(pos));
             }
             return InteractionResult.sidedSuccess(level.isClientSide);
         }

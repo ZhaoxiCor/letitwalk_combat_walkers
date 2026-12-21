@@ -1,6 +1,8 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.FlightControlFlags;
+import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
@@ -56,8 +58,8 @@ public final class ChairPilotControl {
 
     private static final PilotFunction[] HOLD_BIT_FUNCTIONS = {
             PilotFunction.FORWARD, PilotFunction.BACK, PilotFunction.LEFT, PilotFunction.RIGHT,
-            PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.GALLOP,
-            PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
+            PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.FLIGHT_DESCEND,
+            PilotFunction.GALLOP, PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
     };
 
     @Nullable
@@ -83,6 +85,8 @@ public final class ChairPilotControl {
     private static boolean turnMode;
     private static double turnPending;
     private static boolean crab;
+    private static boolean jetAssistBoost;
+    private static boolean jetAssistSteer;
     private static boolean firstTick;
     private static boolean[] prevDown = new boolean[0];
     private static boolean[] downNow = new boolean[0];
@@ -95,7 +99,8 @@ public final class ChairPilotControl {
     // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
     // another input source (e.g. a redstone proxy) while no pilot key is held.
     private static final int PILOT_HOLD_MASK = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
-            | 32768 | 65536 | 131072 | 262144;
+            | 32768 | 65536 | 131072 | 262144 | JetAssistFlags.BOOST | JetAssistFlags.STEER
+            | FlightControlFlags.DESCEND;
 
     private ChairPilotControl() {
     }
@@ -135,6 +140,8 @@ public final class ChairPilotControl {
     }
 
     public static void stop() {
+        CombatWalkerPilotHud.clear();
+        WalkerPilotHeading.clear();
         if (active != null) {
             int walk = heldKeys & 15;
             int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
@@ -159,6 +166,14 @@ public final class ChairPilotControl {
 
     public static boolean isActive() {
         return active != null;
+    }
+
+    public static boolean isJetAssistBoostEnabled() {
+        return jetAssistBoost;
+    }
+
+    public static boolean isJetAssistSteerEnabled() {
+        return jetAssistSteer;
     }
 
     /**
@@ -302,6 +317,22 @@ public final class ChairPilotControl {
                         Component.translatable(crab ? "let_it_walk.controls.crab_on" : "let_it_walk.controls.crab_off"), true);
                 messageTimer = 60;
             }
+            if (isEdge(PilotFunction.JET_ASSIST_BOOST)) {
+                jetAssistBoost = !jetAssistBoost;
+                mc.player.displayClientMessage(
+                        Component.translatable(jetAssistBoost
+                                ? "message.letitwalk_combat_walkers.jet_assist_boost.on"
+                                : "message.letitwalk_combat_walkers.jet_assist_boost.off"), true);
+                messageTimer = 60;
+            }
+            if (isEdge(PilotFunction.JET_ASSIST_STEER)) {
+                jetAssistSteer = !jetAssistSteer;
+                mc.player.displayClientMessage(
+                        Component.translatable(jetAssistSteer
+                                ? "message.letitwalk_combat_walkers.jet_assist_steer.on"
+                                : "message.letitwalk_combat_walkers.jet_assist_steer.off"), true);
+                messageTimer = 60;
+            }
             if (isEdge(PilotFunction.LEAN_MODE)) {
                 turnMode = !turnMode;
                 turnPending = 0.0;
@@ -329,6 +360,12 @@ public final class ChairPilotControl {
 
         if (crab) {
             keys |= 262144;
+        }
+        if (jetAssistBoost) {
+            keys |= JetAssistFlags.BOOST;
+        }
+        if (jetAssistSteer) {
+            keys |= JetAssistFlags.STEER;
         }
 
         boolean leanDown = downNow[PilotFunction.LEAN.ordinal()];
@@ -559,31 +596,52 @@ public final class ChairPilotControl {
             hudShown = -1.0F;
             return;
         }
+        if (CombatWalkerPilotHud.isActive()) {
+            if (event.getName().equals(VanillaGuiLayers.HOTBAR)
+                    || event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)
+                    || event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
+                event.setCanceled(true);
+                if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
+                    net.minecraft.client.gui.GuiGraphics graphics = event.getGuiGraphics();
+                    CombatWalkerPilotHud.render(graphics);
+                    // Keep let_it_walk's gear / charge bar, placed above the vanilla
+                    // armor row so health, hunger and armor stay legible.
+                    renderHud(graphics,
+                            event.getPartialTick().getGameTimeDeltaPartialTick(false),
+                            graphics.guiHeight() - 67);
+                }
+            }
+            return;
+        }
         if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)) {
             event.setCanceled(true);
         } else if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
             event.setCanceled(true);
-            renderHud(event.getGuiGraphics(),
-                    event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            net.minecraft.client.gui.GuiGraphics graphics = event.getGuiGraphics();
+            renderHud(graphics,
+                    event.getPartialTick().getGameTimeDeltaPartialTick(false),
+                    graphics.guiHeight() - 38);
         }
     }
 
-    private static void renderHud(net.minecraft.client.gui.GuiGraphics graphics, float partialTick) {
+    private static void renderHud(net.minecraft.client.gui.GuiGraphics graphics, float partialTick, int y) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options.hideGui) {
             return;
         }
-        float charge = jumpCharge(partialTick);
+        // While flying, Space is altitude-up rather than jump charge; keep the
+        // normal gear indicator instead of switching to the jump charge bar.
+        float charge = CombatWalkerPilotHud.isFlying() ? -1.0F : jumpCharge(partialTick);
         if (charge >= 0.0F) {
             boolean jets = jetJump();
             hudBar(graphics, 182, jets ? HUD_LAVA : HUD_FULL, Math.round(charge * 182.0F),
-                    Math.round(charge * 100.0F) + "%", jets ? CHARGE_TEXT : GEAR_TEXT);
+                    Math.round(charge * 100.0F) + "%", jets ? CHARGE_TEXT : GEAR_TEXT, y);
         } else {
             float dash = dashCharge(partialTick);
             if (dash >= 0.0F) {
                 float strength = (float) (0.3 + 0.7 * dash);
                 hudBar(graphics, 182, HUD_LAVA, Math.round(strength * 182.0F),
-                        Math.round(strength * 100.0F) + "%", CHARGE_TEXT);
+                        Math.round(strength * 100.0F) + "%", CHARGE_TEXT, y);
             } else {
                 int currentGear = Math.max(0, Math.min(GEAR_END.length - 1, gear()));
                 float target = GEAR_END[currentGear];
@@ -595,15 +653,14 @@ public final class ChairPilotControl {
                         : hudShown + (target - hudShown) * (1.0F - (float) Math.exp(-12.0F * dt));
                 int top = Math.max(0, Math.min(GEAR_END.length - 1, topGear()));
                 hudBar(graphics, GEAR_END[top], HUD_FULL, Math.round(hudShown),
-                        String.valueOf(currentGear + 1), GEAR_TEXT);
+                        String.valueOf(currentGear + 1), GEAR_TEXT, y);
             }
         }
     }
 
     private static void hudBar(net.minecraft.client.gui.GuiGraphics graphics, int open,
-                               ResourceLocation fill, int filled, String label, int color) {
+                               ResourceLocation fill, int filled, String label, int color, int y) {
         int x = graphics.guiWidth() / 2 - 91;
-        int y = graphics.guiHeight() - 22 - 16;
         graphics.blitSprite(HUD_BASE, x, y, 182, 16);
         int end = Math.max(0, Math.min(182, open));
         if (end > 0) {

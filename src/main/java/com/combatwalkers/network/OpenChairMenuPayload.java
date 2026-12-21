@@ -39,10 +39,7 @@ public record OpenChairMenuPayload(BlockPos pos) implements CustomPacketPayload 
             if (level.getBlockEntity(payload.pos()) instanceof ControlChairBlockEntity chair
                     && Sable.HELPER.distanceSquaredWithSubLevels(level, player.position(),
                     Vec3.atCenterOf(payload.pos())) <= 4096.0) {
-                player.openMenu(chair, buf -> {
-                    buf.writeBlockPos(payload.pos());
-                    buf.writeBoolean(chair.isTorsoHeightStabilization());
-                });
+                player.openMenu(chair, buf -> buf.writeBlockPos(payload.pos()));
             }
         });
     }

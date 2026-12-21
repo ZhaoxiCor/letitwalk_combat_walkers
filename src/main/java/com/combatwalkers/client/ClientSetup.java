@@ -34,5 +34,6 @@ public final class ClientSetup {
 
     private static void registerScreens(RegisterMenuScreensEvent event) {
         event.register(ModRegistry.CONTROL_CHAIR_MENU.get(), ControlChairScreen::new);
+        event.register(ModRegistry.COMBAT_WALKER_CONTROLLER_MENU.get(), CombatWalkerControllerScreen::new);
     }
 }

@@ -1,5 +1,6 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.content.FlightControlFlags;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -16,11 +17,14 @@ public enum PilotFunction {
     SUSPENSION_UP("suspension_up", 16),
     SUSPENSION_DOWN("suspension_down", 32),
     JUMP("jump", 64),
+    FLIGHT_DESCEND("flight_descend", FlightControlFlags.DESCEND),
     GALLOP("gallop", 128),
     FLIGHT("flight", 32768),
     DASH("dash", 65536),
     GRAB("grab", 131072),
     CRAB("crab", 262144),
+    JET_ASSIST_BOOST("jet_assist_boost", 0),
+    JET_ASSIST_STEER("jet_assist_steer", 0),
     LEAN("lean", 0),
     LEAN_MODE("lean_mode", 0),
     LIMB_1("limb_1", 0),

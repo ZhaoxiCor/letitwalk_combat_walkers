@@ -1,5 +1,8 @@
 package com.combatwalkers;
 
+import com.combatwalkers.content.CombatWalkerControllerBlock;
+import com.combatwalkers.content.CombatWalkerControllerItem;
+import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
@@ -46,6 +49,18 @@ public final class ModRegistry {
             "combat_walker_control_chair",
             () -> new ControlChairItem(CONTROL_CHAIR.get(), new Item.Properties()));
 
+    public static final DeferredBlock<CombatWalkerControllerBlock> COMBAT_WALKER_CONTROLLER = BLOCKS.register(
+            "combat_walker_controller",
+            () -> new CombatWalkerControllerBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.0F)
+                    .sound(SoundType.METAL)
+                    .noOcclusion()));
+
+    public static final DeferredItem<CombatWalkerControllerItem> COMBAT_WALKER_CONTROLLER_ITEM = ITEMS.register(
+            "combat_walker_controller",
+            () -> new CombatWalkerControllerItem(COMBAT_WALKER_CONTROLLER.get(), new Item.Properties()));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ControlChairBlockEntity>> CONTROL_CHAIR_BE =
             BLOCK_ENTITIES.register(
                     "combat_walker_control_chair",
@@ -64,6 +79,11 @@ public final class ModRegistry {
             MENUS.register(
                     "combat_walker_control_chair",
                     () -> IMenuTypeExtension.create(ControlChairMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<CombatWalkerControllerMenu>> COMBAT_WALKER_CONTROLLER_MENU =
+            MENUS.register(
+                    "combat_walker_controller",
+                    () -> IMenuTypeExtension.create(CombatWalkerControllerMenu::new));
 
     private ModRegistry() {
     }
