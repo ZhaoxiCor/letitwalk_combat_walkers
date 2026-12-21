@@ -4,6 +4,7 @@ import dev.letitwalk.WalkersConfig;
 import dev.letitwalk.content.JetMountBlockEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
+import dev.letitwalk.walker.WalkerBrain;
 import dev.letitwalk.walker.WalkerFlight;
 import dev.letitwalk.walker.WalkerFuel;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
@@ -47,6 +48,10 @@ public final class WalkerJetEnhancements {
     public static final double MAX_FLIGHT_HOVER = 128.0D;
     /** Ground probe distance while flying, enough to see the ground at max hover height. */
     public static final double FLIGHT_GROUND_PROBE = 192.0D;
+    /** Flight hoverHeight change per tick at gear 1 (index 0). */
+    public static final double MIN_FLIGHT_HOVER_STEP = 0.05D;
+    /** Flight hoverHeight change per tick at gear 5 (index 4). */
+    public static final double MAX_FLIGHT_HOVER_STEP = 0.15D;
     public static final double LOW_FLIGHT_HOVER = 1.0D;
     /**
      * Dash lift is a little higher than gallop low-flight so extended dash hover
@@ -251,6 +256,17 @@ public final class WalkerJetEnhancements {
      */
     public static boolean isFlying(WalkerCoreBlockEntity be) {
         return be.flying || isActive(be);
+    }
+
+    /**
+     * Flight altitude adjustment per tick interpolates linearly across the five
+     * stock gears: gear 1 = 0.05 blocks/tick, gear 5 = 0.15 blocks/tick.
+     */
+    public static double flightHoverStep(int gear) {
+        int last = Math.max(0, WalkerBrain.GEAR_SPEED.length - 1);
+        int index = Math.max(0, Math.min(last, gear));
+        double t = last == 0 ? 0.0D : (double) index / (double) last;
+        return MIN_FLIGHT_HOVER_STEP + (MAX_FLIGHT_HOVER_STEP - MIN_FLIGHT_HOVER_STEP) * t;
     }
 
     /**

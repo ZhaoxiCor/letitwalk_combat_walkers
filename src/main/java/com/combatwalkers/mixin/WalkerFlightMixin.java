@@ -33,15 +33,31 @@ public abstract class WalkerFlightMixin {
     }
 
     /**
-     * Stock WalkerFlight hard-caps ascent at 8.0 and probes only reach + 96.0
-     * blocks for ground. Raise both so the combat walker can use the full 128
-     * block hover range while still targeting terrain height control.
+     * Replace the two stock hoverHeight writes (ascent/descent) so the step
+     * scales with the current gear and ascent can reach 128 blocks. Descending
+     * still stops at WalkerFlight.MIN_HOVER (2.0 blocks).
      */
-    @ModifyConstant(method = "tick", constant = @Constant(doubleValue = 8.0D))
-    private static double cbw$maxFlightHover(double original) {
-        return WalkerJetEnhancements.MAX_FLIGHT_HOVER;
+    @Redirect(method = "tick", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;hoverHeight:D",
+            opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 0))
+    private static void cbw$flightHoverUp(WalkerCoreBlockEntity be, double stockValue) {
+        double step = WalkerJetEnhancements.flightHoverStep(be.gear);
+        be.hoverHeight = Math.min(WalkerJetEnhancements.MAX_FLIGHT_HOVER, be.hoverHeight + step);
     }
 
+    @Redirect(method = "tick", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;hoverHeight:D",
+            opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 1))
+    private static void cbw$flightHoverDown(WalkerCoreBlockEntity be, double stockValue) {
+        double step = WalkerJetEnhancements.flightHoverStep(be.gear);
+        be.hoverHeight = Math.max(WalkerFlight.MIN_HOVER, be.hoverHeight - step);
+    }
+
+    /**
+     * Stock WalkerFlight probes only reach + 96.0 blocks for ground. Raise the
+     * probe so combat walkers can use the full 128 block hover range while still
+     * targeting terrain height control.
+     */
     @ModifyConstant(method = "tick", constant = @Constant(doubleValue = 96.0D))
     private static double cbw$flightGroundProbe(double original) {
         return WalkerJetEnhancements.FLIGHT_GROUND_PROBE;
