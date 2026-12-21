@@ -13,6 +13,9 @@ import net.minecraft.nbt.CompoundTag;
 public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 20.0D;
     public static final double SHIELD_REGEN_PER_SECOND = 0.2D;
+    public static final double HEAT_COOL_PER_SECOND = 1.0D;
+    public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
+    public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
     private static final double SHIELD_REGEN_PER_TICK = SHIELD_REGEN_PER_SECOND / TICKS_PER_SECOND;
     private static final double EPSILON = 1.0E-9D;
@@ -155,6 +158,33 @@ public final class CombatWalkerState {
             }
         }
         return true;
+    }
+
+    /**
+     * Advances one server tick of heat: cools by 1 per second by default, or
+     * builds 0.75 per second while the walker is galloping.
+     */
+    public void tickHeat(boolean galloping) {
+        if (destroyed) {
+            return;
+        }
+        if (galloping) {
+            addHeat(GALLOP_HEAT_PER_SECOND / TICKS_PER_SECOND);
+        } else {
+            addHeat(-HEAT_COOL_PER_SECOND / TICKS_PER_SECOND);
+        }
+    }
+
+    /**
+     * Adds heat for a released dash / jet burst:
+     * charge fraction * max heat * 0.2.
+     */
+    public void addDashHeat(double chargeFraction) {
+        if (destroyed || !Double.isFinite(chargeFraction) || chargeFraction <= 0.0D) {
+            return;
+        }
+        double charge = Math.min(1.0D, chargeFraction);
+        addHeat(charge * maxHeat * DASH_HEAT_FACTOR);
     }
 
     /**

@@ -50,6 +50,12 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
+    private boolean cbw$prevDashKeyHeld;
+    @Unique
+    private double cbw$prevDashCharge;
+    @Unique
+    private long cbw$prevDashReadyAt;
+    @Unique
     private long cbw$armLegSwingPos = Long.MIN_VALUE;
     @Unique
     private long cbw$armLegSwingNeg = Long.MIN_VALUE;
@@ -278,15 +284,40 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         return true;
     }
 
+    @Inject(method = "sable$tick", at = @At("HEAD"))
+    private void cbw$captureDashState(ServerSubLevel subLevel, CallbackInfo ci) {
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        cbw$prevDashKeyHeld = self.dashKeyHeld;
+        cbw$prevDashCharge = self.dashCharge;
+        cbw$prevDashReadyAt = self.dashReadyAt;
+    }
+
     @Inject(method = "sable$tick", at = @At("RETURN"))
     private void cbw$tickCombatWalker(ServerSubLevel subLevel, CallbackInfo ci) {
         if (cbw$combatState == null || cbw$combatState.isDestroyed()) {
             return;
         }
-        double before = cbw$combatState.shield();
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        double beforeShield = cbw$combatState.shield();
+        double beforeHeat = cbw$combatState.heat();
         cbw$combatState.tickRegen();
-        if (cbw$combatState.shield() != before) {
-            WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+
+        // Gallop = GALLOP key + forward/back while powered and not parked, matching WalkerBrain.
+        boolean galloping = false;
+        if (!self.parked && !self.legs.isEmpty()) {
+            int keys = self.isPowered() ? self.input : self.input & -256;
+            int drive = self.jumpCharging ? keys & -144 : keys;
+            galloping = (drive & 128) != 0 && (drive & 3) != 0;
+        }
+        cbw$combatState.tickHeat(galloping);
+
+        // A successful jet burst updates dashReadyAt during this tick; release uses the
+        // charge accumulated before WalkerBrain resets it to zero.
+        if (cbw$prevDashKeyHeld && !self.dashKeyHeld && self.dashReadyAt != cbw$prevDashReadyAt) {
+            cbw$combatState.addDashHeat(cbw$prevDashCharge);
+        }
+
+        if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat) {
             self.setChanged();
             if (++cbw$combatSyncTicks >= 20) {
                 cbw$combatSyncTicks = 0;
