@@ -43,12 +43,16 @@ public class CombatWalkerControllerScreen extends Screen implements MenuAccess<C
     private final CombatWalkerControllerMenu menu;
     private boolean constructionMode;
     private boolean torsoHeightStabilization;
+    private boolean lastMenuConstructionMode;
+    private boolean lastMenuTorsoHeightStabilization;
 
     public CombatWalkerControllerScreen(CombatWalkerControllerMenu menu, Inventory inventory, Component title) {
         super(title);
         this.menu = menu;
         this.constructionMode = menu.constructionMode();
         this.torsoHeightStabilization = menu.torsoHeightStabilization();
+        this.lastMenuConstructionMode = this.constructionMode;
+        this.lastMenuTorsoHeightStabilization = this.torsoHeightStabilization;
     }
 
     @Override
@@ -80,6 +84,15 @@ public class CombatWalkerControllerScreen extends Screen implements MenuAccess<C
         super.tick();
         if (this.minecraft != null && this.minecraft.player != null && !this.menu.stillValid(this.minecraft.player)) {
             this.onClose();
+            return;
+        }
+        if (this.menu.constructionMode() != this.lastMenuConstructionMode) {
+            this.lastMenuConstructionMode = this.menu.constructionMode();
+            this.constructionMode = this.lastMenuConstructionMode;
+        }
+        if (this.menu.torsoHeightStabilization() != this.lastMenuTorsoHeightStabilization) {
+            this.lastMenuTorsoHeightStabilization = this.menu.torsoHeightStabilization();
+            this.torsoHeightStabilization = this.lastMenuTorsoHeightStabilization;
         }
     }
 

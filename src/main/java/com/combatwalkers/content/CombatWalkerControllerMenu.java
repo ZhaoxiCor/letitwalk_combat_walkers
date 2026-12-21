@@ -14,26 +14,33 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Container menu for the Combat Walker Controller GUI. Carries the walker's
- * combat stats plus construction-mode and pose-config flags.
+ * live combat stats plus construction-mode and pose-config flags. The server
+ * refreshes these fields every tick and pushes changes to the client menu.
  */
 public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     private final BlockPos pos;
-    private final boolean constructionMode;
-    private final boolean torsoHeightStabilization;
-    private final boolean destroyed;
-    private final double armor;
-    private final double maxArmor;
-    private final double shield;
-    private final double maxShield;
-    private final double capacitance;
-    private final double maxCapacitance;
-    private final double cpu;
-    private final double maxCpu;
-    private final double powerGrid;
-    private final double maxPowerGrid;
+    @Nullable
+    private WalkerCoreBlockEntity cachedCore;
+    private boolean constructionMode;
+    private boolean torsoHeightStabilization;
+    private boolean destroyed;
+    private double armor;
+    private double maxArmor;
+    private double shield;
+    private double maxShield;
+    private double capacitance;
+    private double maxCapacitance;
+    private double cpu;
+    private double maxCpu;
+    private double powerGrid;
+    private double maxPowerGrid;
 
     public CombatWalkerControllerMenu(int id, Inventory inv, RegistryFriendlyByteBuf buf) {
         this(id, inv, buf.readBlockPos(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
@@ -43,10 +50,16 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
 
     public CombatWalkerControllerMenu(int id, Inventory inv, BlockPos pos, CombatWalkerState state,
                                       boolean torsoHeightStabilization) {
+        this(id, inv, pos, state, torsoHeightStabilization, null);
+    }
+
+    public CombatWalkerControllerMenu(int id, Inventory inv, BlockPos pos, CombatWalkerState state,
+                                      boolean torsoHeightStabilization, @Nullable WalkerCoreBlockEntity core) {
         this(id, inv, pos, state.isConstructionMode(), torsoHeightStabilization, state.isDestroyed(),
                 state.armor(), state.maxArmor(), state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(), state.cpu(), state.maxCpu(),
                 state.powerGrid(), state.maxPowerGrid());
+        this.cachedCore = core;
     }
 
     private CombatWalkerControllerMenu(int id, Inventory inv, BlockPos pos, boolean constructionMode,
@@ -83,7 +96,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         boolean torso = WalkerPoseAccess.torsoHeightStabilized(core);
         Component title = Component.translatable("gui.letitwalk_combat_walkers.title.controller");
         player.openMenu(new SimpleMenuProvider(
-                (id, inv, p) -> new CombatWalkerControllerMenu(id, inv, pos, state, torso), title),
+                (id, inv, p) -> new CombatWalkerControllerMenu(id, inv, pos, state, torso, core), title),
                 buf -> {
                     buf.writeBlockPos(pos);
                     buf.writeBoolean(state.isConstructionMode());
@@ -100,6 +113,99 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                     buf.writeDouble(state.powerGrid());
                     buf.writeDouble(state.maxPowerGrid());
                 });
+    }
+
+    /**
+     * Refreshes every open controller menu from its walker and pushes a sync
+     * payload only when a displayed value or flag actually changed.
+     */
+    public static void tickOpenMenus(ServerTickEvent.Post event) {
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            if (!(player.containerMenu instanceof CombatWalkerControllerMenu menu)) {
+                continue;
+            }
+            if (!menu.stillValid(player)) {
+                player.closeContainer();
+                continue;
+            }
+            ServerLevel level = player.serverLevel();
+            WalkerCoreBlockEntity core = menu.cachedCore;
+            if (core == null || core.isRemoved() || core.getLevel() != level) {
+                core = CombatWalkerControllerBlock.findWalkerCore(level, menu.pos);
+                menu.cachedCore = core;
+            }
+            if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+                player.closeContainer();
+                continue;
+            }
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (state == null) {
+                player.closeContainer();
+                continue;
+            }
+            boolean torso = WalkerPoseAccess.torsoHeightStabilized(core);
+            if (menu.refreshFrom(state, torso)) {
+                PacketDistributor.sendToPlayer(player, menu.syncPayload());
+            }
+        }
+    }
+
+    private boolean refreshFrom(CombatWalkerState state, boolean torso) {
+        return applyState(state.isConstructionMode(), torso, state.isDestroyed(),
+                state.armor(), state.maxArmor(), state.shield(), state.maxShield(),
+                state.capacitance(), state.maxCapacitance(), state.cpu(), state.maxCpu(),
+                state.powerGrid(), state.maxPowerGrid());
+    }
+
+    /**
+     * Applies a server sync payload on the client menu.
+     */
+    public void applySyncedState(boolean constructionMode, boolean torsoHeightStabilization, boolean destroyed,
+                                 double armor, double maxArmor, double shield, double maxShield,
+                                 double capacitance, double maxCapacitance, double cpu, double maxCpu,
+                                 double powerGrid, double maxPowerGrid) {
+        applyState(constructionMode, torsoHeightStabilization, destroyed,
+                armor, maxArmor, shield, maxShield, capacitance, maxCapacitance,
+                cpu, maxCpu, powerGrid, maxPowerGrid);
+    }
+
+    private boolean applyState(boolean constructionMode, boolean torsoHeightStabilization, boolean destroyed,
+                               double armor, double maxArmor, double shield, double maxShield,
+                               double capacitance, double maxCapacitance, double cpu, double maxCpu,
+                               double powerGrid, double maxPowerGrid) {
+        boolean changed = this.constructionMode != constructionMode
+                || this.torsoHeightStabilization != torsoHeightStabilization
+                || this.destroyed != destroyed
+                || Double.compare(this.armor, armor) != 0
+                || Double.compare(this.maxArmor, maxArmor) != 0
+                || Double.compare(this.shield, shield) != 0
+                || Double.compare(this.maxShield, maxShield) != 0
+                || Double.compare(this.capacitance, capacitance) != 0
+                || Double.compare(this.maxCapacitance, maxCapacitance) != 0
+                || Double.compare(this.cpu, cpu) != 0
+                || Double.compare(this.maxCpu, maxCpu) != 0
+                || Double.compare(this.powerGrid, powerGrid) != 0
+                || Double.compare(this.maxPowerGrid, maxPowerGrid) != 0;
+        this.constructionMode = constructionMode;
+        this.torsoHeightStabilization = torsoHeightStabilization;
+        this.destroyed = destroyed;
+        this.armor = armor;
+        this.maxArmor = maxArmor;
+        this.shield = shield;
+        this.maxShield = maxShield;
+        this.capacitance = capacitance;
+        this.maxCapacitance = maxCapacitance;
+        this.cpu = cpu;
+        this.maxCpu = maxCpu;
+        this.powerGrid = powerGrid;
+        this.maxPowerGrid = maxPowerGrid;
+        return changed;
+    }
+
+    public CombatWalkerControllerSyncPayload syncPayload() {
+        return new CombatWalkerControllerSyncPayload(pos, constructionMode, torsoHeightStabilization, destroyed,
+                armor, maxArmor, shield, maxShield, capacitance, maxCapacitance,
+                cpu, maxCpu, powerGrid, maxPowerGrid);
     }
 
     public BlockPos controllerPos() {

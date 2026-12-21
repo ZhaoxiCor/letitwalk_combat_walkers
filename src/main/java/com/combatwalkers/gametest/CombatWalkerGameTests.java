@@ -217,6 +217,27 @@ public final class CombatWalkerGameTests {
             return;
         }
 
+        // Live sync updates the menu shown by the controller screen.
+        CombatWalkerState liveState = new CombatWalkerState();
+        CombatWalkerControllerMenu liveMenu = new CombatWalkerControllerMenu(2, menuPlayer.getInventory(),
+                pos, liveState, true);
+        liveState.setConstructionMode(false);
+        liveState.hurt(7.0D);
+        liveMenu.applySyncedState(liveState.isConstructionMode(), true, liveState.isDestroyed(),
+                liveState.armor(), liveState.maxArmor(), liveState.shield(), liveState.maxShield(),
+                liveState.capacitance(), liveState.maxCapacitance(), liveState.cpu(), liveState.maxCpu(),
+                liveState.powerGrid(), liveState.maxPowerGrid());
+        checkStat(h, "live menu shield", liveMenu.shield(), 13.0);
+        checkStat(h, "live menu armor", liveMenu.armor(), 20.0);
+        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.torsoHeightStabilization()) {
+            h.fail("live menu flags were not updated by sync");
+            return;
+        }
+        if (Double.compare(liveMenu.syncPayload().shield(), 13.0) != 0) {
+            h.fail("sync payload did not carry the live shield value");
+            return;
+        }
+
         // Pose posture setting lives on the walker core and is edited by the controller.
         TestWalkerCore poseCore = new TestWalkerCore(pos);
         if (!WalkerPoseAccess.torsoHeightStabilized(poseCore)) {
