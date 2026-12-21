@@ -2,6 +2,7 @@ package com.combatwalkers.mixin;
 
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -110,6 +111,27 @@ public abstract class WalkerBrainMixin {
             opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 6))
     private static boolean cbw$useJetFlightBranch(WalkerCoreBlockEntity be) {
         return WalkerJetEnhancements.isFlying(be);
+    }
+
+    /**
+     * Stock plan builds its local keys from be.input in two ternary branches.
+     * While in jet-foot flight mode, remap Space (JUMP) to flight ascent and the
+     * Alt flight-descend bit to suspension descent before jump logic, drive and
+     * WalkerFlight.tick consume the keys. This keeps jump suppressed in flight
+     * and lets WalkerFlight's own 2.0-8.0 hoverHeight clamp handle the altitude.
+     */
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;input:I",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 0))
+    private static int cbw$flightKeysPowered(WalkerCoreBlockEntity be) {
+        return FlightControlFlags.transformForFlight(be.input, be.flying);
+    }
+
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;input:I",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 1))
+    private static int cbw$flightKeysUnpowered(WalkerCoreBlockEntity be) {
+        return FlightControlFlags.transformForFlight(be.input, be.flying);
     }
 
     @Inject(method = "launchJump", at = @At("HEAD"))

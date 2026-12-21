@@ -92,12 +92,21 @@ public final class ChairKeymap {
         BINDINGS.clear();
         Path path = configPath();
         boolean readFile = false;
+        int fileVersion = 0;
         try {
             if (Files.exists(path)) {
                 JsonElement root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
                 if (root.isJsonObject()) {
                     readFile = true;
-                    readMappings(root.getAsJsonObject());
+                    JsonObject object = root.getAsJsonObject();
+                    if (object.has("version")) {
+                        try {
+                            fileVersion = object.get("version").getAsInt();
+                        } catch (RuntimeException ignored) {
+                            fileVersion = 0;
+                        }
+                    }
+                    readMappings(object);
                 }
             }
         } catch (Exception e) {
@@ -120,11 +129,49 @@ public final class ChairKeymap {
                 BINDINGS.put(GLFW.GLFW_KEY_J, steer);
                 migrated = true;
             }
+            if (fileVersion < 4) {
+                migrateFlightControls(fileVersion);
+                migrated = true;
+            }
             if (migrated) {
                 save();
             }
         }
         rebuildIndex();
+    }
+
+    /**
+     * Version 4 moves the default hold-to-lean key from Left Alt to Caps Lock and
+     * assigns Left Alt to flight descent. Only performed once per saved config so
+     * a later manual rebind back to Alt is preserved.
+     */
+    private static void migrateFlightControls(int fileVersion) {
+        if (fileVersion >= 4) {
+            return;
+        }
+        KeyBinding alt = BINDINGS.get(GLFW.GLFW_KEY_LEFT_ALT);
+        if (alt != null && alt.function == PilotFunction.LEAN) {
+            KeyBinding caps = BINDINGS.get(GLFW.GLFW_KEY_CAPS_LOCK);
+            if (caps == null || caps.isEmpty()) {
+                if (caps == null) {
+                    caps = new KeyBinding();
+                    BINDINGS.put(GLFW.GLFW_KEY_CAPS_LOCK, caps);
+                }
+                caps.function = PilotFunction.LEAN;
+                alt.function = null;
+                cleanup(GLFW.GLFW_KEY_LEFT_ALT);
+            }
+        }
+        if (!hasFunction(PilotFunction.FLIGHT_DESCEND)) {
+            KeyBinding descend = BINDINGS.get(GLFW.GLFW_KEY_LEFT_ALT);
+            if (descend == null || descend.function == null) {
+                if (descend == null) {
+                    descend = new KeyBinding();
+                    BINDINGS.put(GLFW.GLFW_KEY_LEFT_ALT, descend);
+                }
+                descend.function = PilotFunction.FLIGHT_DESCEND;
+            }
+        }
     }
 
     private static boolean hasFunction(PilotFunction function) {
@@ -283,6 +330,7 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_LEFT, PilotFunction.LEFT);
         putFunction(GLFW.GLFW_KEY_RIGHT, PilotFunction.RIGHT);
         putFunction(GLFW.GLFW_KEY_SPACE, PilotFunction.JUMP);
+        putFunction(GLFW.GLFW_KEY_LEFT_ALT, PilotFunction.FLIGHT_DESCEND);
         putFunction(GLFW.GLFW_KEY_LEFT_CONTROL, PilotFunction.GALLOP);
         putFunction(GLFW.GLFW_KEY_X, PilotFunction.SUSPENSION_UP);
         putFunction(GLFW.GLFW_KEY_Z, PilotFunction.SUSPENSION_DOWN);
@@ -292,7 +340,7 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_V, PilotFunction.CRAB);
         putFunction(GLFW.GLFW_KEY_H, PilotFunction.JET_ASSIST_BOOST);
         putFunction(GLFW.GLFW_KEY_J, PilotFunction.JET_ASSIST_STEER);
-        putFunction(GLFW.GLFW_KEY_LEFT_ALT, PilotFunction.LEAN);
+        putFunction(GLFW.GLFW_KEY_CAPS_LOCK, PilotFunction.LEAN);
         putFunction(GLFW.GLFW_KEY_TAB, PilotFunction.LEAN_MODE);
         putFunction(GLFW.GLFW_KEY_1, PilotFunction.LIMB_1);
         putFunction(GLFW.GLFW_KEY_2, PilotFunction.LIMB_2);
@@ -448,7 +496,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 3);
+            root.addProperty("version", 4);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();

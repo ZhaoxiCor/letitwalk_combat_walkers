@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.FaceActivationPayload;
@@ -57,8 +58,8 @@ public final class ChairPilotControl {
 
     private static final PilotFunction[] HOLD_BIT_FUNCTIONS = {
             PilotFunction.FORWARD, PilotFunction.BACK, PilotFunction.LEFT, PilotFunction.RIGHT,
-            PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.GALLOP,
-            PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
+            PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.FLIGHT_DESCEND,
+            PilotFunction.GALLOP, PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
     };
 
     @Nullable
@@ -98,7 +99,8 @@ public final class ChairPilotControl {
     // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
     // another input source (e.g. a redstone proxy) while no pilot key is held.
     private static final int PILOT_HOLD_MASK = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
-            | 32768 | 65536 | 131072 | 262144 | JetAssistFlags.BOOST | JetAssistFlags.STEER;
+            | 32768 | 65536 | 131072 | 262144 | JetAssistFlags.BOOST | JetAssistFlags.STEER
+            | FlightControlFlags.DESCEND;
 
     private ChairPilotControl() {
     }
