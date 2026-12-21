@@ -71,6 +71,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final ThreadLocal<WalkerCoreBlockEntity> CBW_PLAN_WALKER = new ThreadLocal<>();
     @Unique
+    private static final ThreadLocal<double[]> CBW_FLIGHT_HEIGHT_OFFSET =
+            ThreadLocal.withInitial(() -> new double[]{Double.NaN});
+    @Unique
     private static final double CBW_BIPED_SPEED_SCALE = 1.12;
     @Unique
     private static final double CBW_BIPED_STRIDE_SCALE = 1.2;
@@ -147,6 +150,11 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("HEAD"))
     private static void cbw$enterPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        // Flight altitude controls (Space/Alt and stock suspension keys) must not
+        // change the walking torso suspension heightOffset. Stock plan modifies it
+        // from the same keys before flight logic, so snapshot and restore it.
+        double[] savedHeightOffset = CBW_FLIGHT_HEIGHT_OFFSET.get();
+        savedHeightOffset[0] = be.flying ? be.heightOffset : Double.NaN;
         if (!WalkerPoseAccess.torsoHeightStabilized(be)) {
             CBW_PLAN_WALKER.set(be);
         } else {
@@ -156,6 +164,11 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("RETURN"))
     private static void cbw$exitPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        double[] savedHeightOffset = CBW_FLIGHT_HEIGHT_OFFSET.get();
+        if (!Double.isNaN(savedHeightOffset[0])) {
+            be.heightOffset = savedHeightOffset[0];
+            savedHeightOffset[0] = Double.NaN;
+        }
         CBW_PLAN_WALKER.remove();
     }
 

@@ -281,9 +281,26 @@ public final class WalkerJetEnhancements {
     }
 
     /**
-     * Keeps the stock flight tick responsive while in low-altitude modes.
+     * Keeps the stock flight tick responsive while in low-altitude modes and
+     * applies Space/Alt altitude input in normal jet-foot flight without
+     * touching the walking heightOffset.
      */
     public static void beforeFlightTick(WalkerCoreBlockEntity be) {
+        if (be.flying && be.getLevel() != null && be.isPowered() && !be.parked) {
+            int input = be.input;
+            boolean up = (input & FlightControlFlags.JUMP) != 0
+                    && (input & FlightControlFlags.SUSPENSION_UP) == 0;
+            boolean down = (input & FlightControlFlags.DESCEND) != 0
+                    && (input & FlightControlFlags.SUSPENSION_DOWN) == 0;
+            double step = flightHoverStep(be.gear);
+            if (up) {
+                be.hoverHeight = Math.min(MAX_FLIGHT_HOVER, be.hoverHeight + step);
+            }
+            if (down) {
+                be.hoverHeight = Math.max(WalkerFlight.MIN_HOVER, be.hoverHeight - step);
+            }
+        }
+
         State state = STATES.get(be);
         if (state == null || !state.active) {
             return;
