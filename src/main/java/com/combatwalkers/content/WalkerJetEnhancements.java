@@ -29,8 +29,10 @@ import java.util.WeakHashMap;
  *   <li>Gallop becomes a low-altitude flight around 1 block above the ground,
  *       using the same preconditions as the stock flight toggle and keeping the
  *       stock 1.7x gallop speed.</li>
- *   <li>A successful walking dash briefly lifts the walker off the ground with
- *       its leg jets and lands it again when the dash ends.</li>
+ *   <li>A successful walking dash lifts the walker off the ground with its leg
+ *       jets, hovers higher/longer for a longer low-altitude dash glide, and
+ *       lands again when the extended dash gesture ends. Direction keys held at
+ *       dash release choose the horizontal dash direction (A+S = left-rear).</li>
  *   <li>With the Jet Assist Boost toggle enabled, JetMount JET attachments add
  *       up to 5% speed each (max 25%) according to their thrust component along
  *       the desired travel direction.</li>
@@ -42,6 +44,17 @@ import java.util.WeakHashMap;
  */
 public final class WalkerJetEnhancements {
     public static final double LOW_FLIGHT_HOVER = 1.0D;
+    /**
+     * Dash lift is a little higher than gallop low-flight so extended dash hover
+     * keeps the feet clearly off the ground and gives more airtime.
+     */
+    public static final double DASH_LIFT_HOVER = 2.0D;
+    /**
+     * Stock WalkerDash keeps dashCarry at 14 ticks. Extending it for jet-foot
+     * walkers keeps the low-altitude dash glide alive longer (and therefore
+     * covers more distance) before landing.
+     */
+    public static final int DASH_LIFT_CARRY_TICKS = 24;
     /**
      * WalkerBrain's commandVel already contains the stock 1.7x gallop factor,
      * so a 1.0 command multiplier keeps the original 1.7x gallop speed.
@@ -78,6 +91,7 @@ public final class WalkerJetEnhancements {
         private boolean active;
         private int mode = MODE_NONE;
         private int activeTicks;
+        private long lastDashReadyAt;
         private long nextEngineScan;
         private long nextEnginePulse;
         private List<EngineRef> engines = List.of();
@@ -87,7 +101,7 @@ public final class WalkerJetEnhancements {
      * Called once per WalkerBrain.plan tick after input/dash handling and before
      * the stock flight/walking branch is selected.
      */
-    public static void updatePrePlan(WalkerCoreBlockEntity be) {
+    public static void updatePrePlan(WalkerCoreBlockEntity be, ServerSubLevel sub) {
         if (be.getLevel() == null || be.parked || be.legs.isEmpty()) {
             deactivate(be);
             return;
@@ -101,14 +115,31 @@ public final class WalkerJetEnhancements {
         int keys = be.isPowered() ? be.input : be.input & -256;
         int drive = be.jumpCharging ? keys & -144 : keys;
         boolean gallop = (drive & 128) != 0 && (drive & 3) != 0;
+        boolean hasJetFlight = WalkerFlight.canFly(walking);
         boolean canStartFlight = !be.flying
                 && be.isPowered()
                 && !be.parked
                 && be.upright()
                 && WalkersConfig.jetFlight()
-                && WalkerFlight.canFly(walking)
+                && hasJetFlight
                 && !WalkerFlight.flooded(be, walking)
                 && WalkerFuel.hasLava(be);
+
+        State state = STATES.get(be);
+        if (hasJetFlight && be.dashCarry > 0) {
+            if (state == null) {
+                state = new State();
+                STATES.put(be, state);
+            }
+            if (state.lastDashReadyAt != be.dashReadyAt) {
+                state.lastDashReadyAt = be.dashReadyAt;
+                if (!be.flying) {
+                    applyDirectionalDash(be, sub, walking);
+                    // Keep the low-altitude dash lift active longer for a longer glide.
+                    be.dashCarry = Math.max(be.dashCarry, DASH_LIFT_CARRY_TICKS);
+                }
+            }
+        }
 
         int mode = MODE_NONE;
         if (canStartFlight && gallop) {
@@ -122,7 +153,6 @@ public final class WalkerJetEnhancements {
             return;
         }
 
-        State state = STATES.get(be);
         if (state == null) {
             state = new State();
             STATES.put(be, state);
@@ -136,6 +166,45 @@ public final class WalkerJetEnhancements {
         }
         state.mode = mode;
         state.activeTicks++;
+    }
+
+    /**
+     * Chooses the dash impulse horizontal direction from the movement keys held
+     * when the dash key is released. With no direction keys held, stock dash
+     * direction is kept.
+     */
+    private static void applyDirectionalDash(WalkerCoreBlockEntity be, ServerSubLevel sub,
+                                             List<LegRuntime> walking) {
+        if (be.dashVelocity == null || !WalkerFlight.canFly(walking) || sub == null) {
+            return;
+        }
+        int input = be.input;
+        int forwardInput = ((input & 1) != 0 ? 1 : 0) - ((input & 2) != 0 ? 1 : 0);
+        int sideInput = ((input & 8) != 0 ? 1 : 0) - ((input & 4) != 0 ? 1 : 0);
+        if (forwardInput == 0 && sideInput == 0) {
+            return;
+        }
+        Vec3 fwd = sub.logicalPose().transformNormal(Vec3.atLowerCornerOf(be.facing().getNormal()));
+        fwd = new Vec3(fwd.x, 0.0D, fwd.z);
+        if (fwd.lengthSqr() < 1.0E-6D) {
+            return;
+        }
+        fwd = fwd.normalize();
+        Vec3 right = new Vec3(-fwd.z, 0.0D, fwd.x);
+        Vec3 direction = fwd.scale(forwardInput).add(right.scale(sideInput));
+        if (direction.lengthSqr() < 1.0E-6D) {
+            return;
+        }
+        direction = direction.normalize();
+        double horizontal = Math.hypot(be.dashVelocity.x, be.dashVelocity.z);
+        if (horizontal < 1.0E-3D) {
+            horizontal = be.dashVelocity.length();
+        }
+        if (horizontal < 1.0E-3D) {
+            return;
+        }
+        be.dashVelocity.x = direction.x * horizontal;
+        be.dashVelocity.z = direction.z * horizontal;
     }
 
     private static void activate(WalkerCoreBlockEntity be, List<LegRuntime> walking) {
@@ -184,7 +253,11 @@ public final class WalkerJetEnhancements {
      * Replaces hoverHeight only in WalkerFlight.tick's height target calculation.
      */
     public static double hoverHeight(WalkerCoreBlockEntity be, double original) {
-        return isActive(be) ? LOW_FLIGHT_HOVER : original;
+        State state = STATES.get(be);
+        if (state == null || !state.active) {
+            return original;
+        }
+        return state.mode == MODE_DASH_LIFT ? DASH_LIFT_HOVER : LOW_FLIGHT_HOVER;
     }
 
     /**

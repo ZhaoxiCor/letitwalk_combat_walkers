@@ -102,7 +102,7 @@ public abstract class WalkerBrainMixin {
             at = @At(value = "FIELD", target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;grabKeyHeld:Z",
                     opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
     private static void cbw$updateJetEnhancements(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
-        WalkerJetEnhancements.updatePrePlan(be);
+        WalkerJetEnhancements.updatePrePlan(be, sub);
     }
 
     @Redirect(method = "plan", at = @At(value = "FIELD",
