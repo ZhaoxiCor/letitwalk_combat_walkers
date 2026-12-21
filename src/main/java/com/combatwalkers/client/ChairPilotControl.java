@@ -566,7 +566,13 @@ public final class ChairPilotControl {
                     || event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
                 event.setCanceled(true);
                 if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
-                    CombatWalkerPilotHud.render(event.getGuiGraphics());
+                    net.minecraft.client.gui.GuiGraphics graphics = event.getGuiGraphics();
+                    CombatWalkerPilotHud.render(graphics);
+                    // Keep let_it_walk's gear / charge bar, placed above the vanilla
+                    // armor row so health, hunger and armor stay legible.
+                    renderHud(graphics,
+                            event.getPartialTick().getGameTimeDeltaPartialTick(false),
+                            graphics.guiHeight() - 67);
                 }
             }
             return;
@@ -575,12 +581,14 @@ public final class ChairPilotControl {
             event.setCanceled(true);
         } else if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
             event.setCanceled(true);
-            renderHud(event.getGuiGraphics(),
-                    event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            net.minecraft.client.gui.GuiGraphics graphics = event.getGuiGraphics();
+            renderHud(graphics,
+                    event.getPartialTick().getGameTimeDeltaPartialTick(false),
+                    graphics.guiHeight() - 38);
         }
     }
 
-    private static void renderHud(net.minecraft.client.gui.GuiGraphics graphics, float partialTick) {
+    private static void renderHud(net.minecraft.client.gui.GuiGraphics graphics, float partialTick, int y) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.options.hideGui) {
             return;
@@ -589,13 +597,13 @@ public final class ChairPilotControl {
         if (charge >= 0.0F) {
             boolean jets = jetJump();
             hudBar(graphics, 182, jets ? HUD_LAVA : HUD_FULL, Math.round(charge * 182.0F),
-                    Math.round(charge * 100.0F) + "%", jets ? CHARGE_TEXT : GEAR_TEXT);
+                    Math.round(charge * 100.0F) + "%", jets ? CHARGE_TEXT : GEAR_TEXT, y);
         } else {
             float dash = dashCharge(partialTick);
             if (dash >= 0.0F) {
                 float strength = (float) (0.3 + 0.7 * dash);
                 hudBar(graphics, 182, HUD_LAVA, Math.round(strength * 182.0F),
-                        Math.round(strength * 100.0F) + "%", CHARGE_TEXT);
+                        Math.round(strength * 100.0F) + "%", CHARGE_TEXT, y);
             } else {
                 int currentGear = Math.max(0, Math.min(GEAR_END.length - 1, gear()));
                 float target = GEAR_END[currentGear];
@@ -607,15 +615,14 @@ public final class ChairPilotControl {
                         : hudShown + (target - hudShown) * (1.0F - (float) Math.exp(-12.0F * dt));
                 int top = Math.max(0, Math.min(GEAR_END.length - 1, topGear()));
                 hudBar(graphics, GEAR_END[top], HUD_FULL, Math.round(hudShown),
-                        String.valueOf(currentGear + 1), GEAR_TEXT);
+                        String.valueOf(currentGear + 1), GEAR_TEXT, y);
             }
         }
     }
 
     private static void hudBar(net.minecraft.client.gui.GuiGraphics graphics, int open,
-                               ResourceLocation fill, int filled, String label, int color) {
+                               ResourceLocation fill, int filled, String label, int color, int y) {
         int x = graphics.guiWidth() / 2 - 91;
-        int y = graphics.guiHeight() - 22 - 16;
         graphics.blitSprite(HUD_BASE, x, y, 182, 16);
         int end = Math.max(0, Math.min(182, open));
         if (end > 0) {

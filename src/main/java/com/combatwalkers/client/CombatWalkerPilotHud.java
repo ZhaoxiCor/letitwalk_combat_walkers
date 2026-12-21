@@ -11,7 +11,8 @@ import java.util.Locale;
  * a combat walker. Replaces the hotbar and experience bar with two horizontal
  * bars (upper blue shield, lower red armor), flanked by a vertical yellow
  * capacitance bar on the left and a vertical orange heat bar on the right.
- * Vanilla player health, hunger and armor layers stay visible.
+ * Vanilla player health, hunger and armor layers stay visible; let_it_walk's
+ * gear / charge bar is rendered separately above the armor row.
  */
 public final class CombatWalkerPilotHud {
     private static boolean active;
@@ -62,15 +63,18 @@ public final class CombatWalkerPilotHud {
         int height = graphics.guiHeight();
         int x = width / 2 - 91;
         int barW = 182;
-        int barH = 9;
-        int shieldY = height - 23;
-        int armorY = height - 13;
+        // 9px originally; +50% thickness rounds to 14px. Two bars plus a 2px gap
+        // occupy the 30px between the vanilla health row and the screen bottom.
+        int barH = 14;
+        int shieldY = height - 30;
+        int armorY = height - 14;
 
-        int capacityX = x - 10;
+        int verticalW = 12; // 6px originally; +100% thickness
+        int capacityX = x - 4 - verticalW;
         int heatX = x + barW + 4;
         int verticalH = armorY + barH - shieldY;
-        drawVerticalBar(graphics, capacityX, shieldY, 6, verticalH, capacitance, maxCapacitance, 0xFFFFD54F);
-        drawVerticalBar(graphics, heatX, shieldY, 6, verticalH, heat, maxHeat, 0xFFFF8C1A);
+        drawVerticalBar(graphics, capacityX, shieldY, verticalW, verticalH, capacitance, maxCapacitance, 0xFFFFD54F);
+        drawVerticalBar(graphics, heatX, shieldY, verticalW, verticalH, heat, maxHeat, 0xFFFF8C1A);
 
         Font font = mc.font;
         drawHorizontalBar(graphics, font, x, shieldY, barW, barH, shield, maxShield,
@@ -91,7 +95,7 @@ public final class CombatWalkerPilotHud {
         String text = net.minecraft.network.chat.Component.translatable(labelKey).getString()
                 + " " + fmt(value) + "/" + fmt(max);
         int textX = x + (w - font.width(text)) / 2;
-        graphics.drawString(font, text, textX, y + 1, 0xFFFFFFFF, true);
+        graphics.drawString(font, text, textX, y + (h - 8) / 2, 0xFFFFFFFF, true);
     }
 
     private static void drawVerticalBar(GuiGraphics graphics, int x, int y, int w, int h,
