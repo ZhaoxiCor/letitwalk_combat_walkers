@@ -91,6 +91,7 @@ public final class ChairPilotClient {
         if (piloting) {
             ChairPilotControl.stop();
         }
+        CombatWalkerPilotHud.clear();
         piloting = false;
         pilotedChair = null;
     }

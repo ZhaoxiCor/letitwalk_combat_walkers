@@ -7,6 +7,7 @@ import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
+import com.combatwalkers.network.CombatWalkerPilotHudPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.walker.WalkerTracker;
@@ -82,6 +83,20 @@ public final class CombatWalkerGameTests {
         checkStat(h, "maxCpu", state.maxCpu(), 20.0);
         checkStat(h, "powerGrid", state.powerGrid(), 20.0);
         checkStat(h, "maxPowerGrid", state.maxPowerGrid(), 20.0);
+        checkStat(h, "heat", state.heat(), 0.0);
+        checkStat(h, "maxHeat", state.maxHeat(), 20.0);
+        if (CombatWalkerPilotHudPayload.forState(null).active()
+                || !CombatWalkerPilotHudPayload.forState(state).active()) {
+            h.fail("pilot HUD payload active flag mismatch");
+            return;
+        }
+        if (!state.setHeat(5.0D) || !state.addHeat(2.5D) || state.heat() != 7.5D) {
+            h.fail("heat add/set did not update");
+            return;
+        }
+        state.addHeat(100.0D);
+        checkStat(h, "heat clamped", state.heat(), 20.0);
+        state.setHeat(0.0D);
         if (state.isDestroyed()) {
             h.fail("fresh combat walker must not be destroyed");
             return;
@@ -184,6 +199,7 @@ public final class CombatWalkerGameTests {
         savedAccess.convertToCombatWalker();
         savedAccess.setConstructionMode(false);
         savedAccess.damageCombatWalker(7.0F);
+        savedAccess.getCombatWalkerState().setHeat(7.5D);
         CompoundTag tag = new CompoundTag();
         saved.write(tag, h.getLevel().registryAccess(), false);
         TestWalkerCore loaded = new TestWalkerCore(pos);
@@ -199,6 +215,8 @@ public final class CombatWalkerGameTests {
         checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 20.0);
         checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 20.0);
         checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 20.0);
+        checkStat(h, "loaded heat", loadedState.heat(), 7.5);
+        checkStat(h, "loaded maxHeat", loadedState.maxHeat(), 20.0);
         if (loadedState.isConstructionMode()) {
             h.fail("construction mode OFF did not persist");
             return;
@@ -222,19 +240,28 @@ public final class CombatWalkerGameTests {
         CombatWalkerControllerMenu liveMenu = new CombatWalkerControllerMenu(2, menuPlayer.getInventory(),
                 pos, liveState, true);
         liveState.setConstructionMode(false);
+        liveState.setHeat(4.5D);
         liveState.hurt(7.0D);
         liveMenu.applySyncedState(liveState.isConstructionMode(), true, liveState.isDestroyed(),
                 liveState.armor(), liveState.maxArmor(), liveState.shield(), liveState.maxShield(),
                 liveState.capacitance(), liveState.maxCapacitance(), liveState.cpu(), liveState.maxCpu(),
-                liveState.powerGrid(), liveState.maxPowerGrid());
+                liveState.powerGrid(), liveState.maxPowerGrid(), liveState.heat(), liveState.maxHeat());
         checkStat(h, "live menu shield", liveMenu.shield(), 13.0);
         checkStat(h, "live menu armor", liveMenu.armor(), 20.0);
+        checkStat(h, "live menu heat", liveMenu.heat(), 4.5);
         if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.torsoHeightStabilization()) {
             h.fail("live menu flags were not updated by sync");
             return;
         }
-        if (Double.compare(liveMenu.syncPayload().shield(), 13.0) != 0) {
-            h.fail("sync payload did not carry the live shield value");
+        if (Double.compare(liveMenu.syncPayload().shield(), 13.0) != 0
+                || Double.compare(liveMenu.syncPayload().heat(), 4.5) != 0) {
+            h.fail("sync payload did not carry the live shield/heat values");
+            return;
+        }
+        CombatWalkerPilotHudPayload pilotPayload = CombatWalkerPilotHudPayload.forState(liveState);
+        if (!pilotPayload.active() || Double.compare(pilotPayload.shield(), 13.0) != 0
+                || Double.compare(pilotPayload.heat(), 4.5) != 0) {
+            h.fail("pilot HUD payload did not carry live combat stats");
             return;
         }
 
@@ -344,6 +371,31 @@ public final class CombatWalkerGameTests {
                 return;
             }
             CombatWalkerState state = access.getCombatWalkerState();
+
+            // A control chair inside the walker resolves the combat walker for pilot HUD sync.
+            BlockPos chairPos = null;
+            for (Direction dir : Direction.values()) {
+                BlockPos candidate = core.getBlockPos().relative(dir);
+                if (!candidate.equals(placePos)
+                        && level.getBlockState(candidate).isAir()
+                        && Sable.HELPER.getContaining(level, candidate) == sub) {
+                    chairPos = candidate;
+                    break;
+                }
+            }
+            if (chairPos == null) {
+                h.fail("no free walker block for control chair near " + core.getBlockPos());
+                return;
+            }
+            level.setBlockAndUpdate(chairPos, ModRegistry.CONTROL_CHAIR.get().defaultBlockState());
+            CombatWalkerPilotHudPayload hud = CombatWalkerPilotHudPayload.forChair(level, chairPos);
+            if (!hud.active() || Double.compare(hud.armor(), 20.0) != 0
+                    || Double.compare(hud.shield(), 20.0) != 0
+                    || Double.compare(hud.capacitance(), 20.0) != 0
+                    || Double.compare(hud.heat(), 0.0) != 0) {
+                h.fail("pilot HUD payload for chair did not match combat walker state");
+                return;
+            }
             checkStat(h, "converted armor", state.armor(), 20.0);
             checkStat(h, "converted shield", state.shield(), 20.0);
             checkStat(h, "converted capacitance", state.capacitance(), 20.0);

@@ -14,7 +14,7 @@
   "message.letitwalk_combat_walkers.controller_already_combat": "This walker is already a combat walker",
   "message.letitwalk_combat_walkers.controller_not_bound": "This controller is not bound to a combat walker",
   "message.letitwalk_combat_walkers.combat_walker_destroyed": "Combat walker destroyed",
-  "message.letitwalk_combat_walkers.combat_status": "Combat Walker | Armor %s/%s | Shield %s/%s | Capacitance %s/%s | CPU %s/%s | Power Grid %s/%s",
+  "message.letitwalk_combat_walkers.combat_status": "Combat Walker | Armor %s/%s | Shield %s/%s | Capacitance %s/%s | CPU %s/%s | Power Grid %s/%s | Heat %s/%s",
   "message.letitwalk_combat_walkers.combat_status.destroyed": " [Destroyed]",
   "gui.letitwalk_combat_walkers.title": "Control Chair - Keyboard Config",
   "gui.letitwalk_combat_walkers.title.controller": "Combat Walker Controller",
@@ -109,5 +109,7 @@
   "gui.letitwalk_combat_walkers.direction.west": "West",
   "gui.letitwalk_combat_walkers.direction.east": "East",
   "gui.letitwalk_combat_walkers.direction.up": "Up",
-  "gui.letitwalk_combat_walkers.direction.down": "Down"
+  "gui.letitwalk_combat_walkers.direction.down": "Down",
+  "hud.letitwalk_combat_walkers.armor": "Armor",
+  "hud.letitwalk_combat_walkers.shield": "Shield"
 }

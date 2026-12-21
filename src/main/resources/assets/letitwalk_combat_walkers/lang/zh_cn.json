@@ -14,7 +14,7 @@
   "message.letitwalk_combat_walkers.controller_already_combat": "该步行机已经是战斗步行机",
   "message.letitwalk_combat_walkers.controller_not_bound": "此控制器未绑定战斗步行机",
   "message.letitwalk_combat_walkers.combat_walker_destroyed": "战斗步行机已损毁",
-  "message.letitwalk_combat_walkers.combat_status": "战斗步行机 | 装甲 %s/%s | 护盾 %s/%s | 电容量 %s/%s | CPU %s/%s | 能量栅格 %s/%s",
+  "message.letitwalk_combat_walkers.combat_status": "战斗步行机 | 装甲 %s/%s | 护盾 %s/%s | 电容量 %s/%s | CPU %s/%s | 能量栅格 %s/%s | 热量 %s/%s",
   "message.letitwalk_combat_walkers.combat_status.destroyed": " [已损毁]",
   "gui.letitwalk_combat_walkers.title": "战斗步行机控制椅 - 键盘配置",
   "gui.letitwalk_combat_walkers.title.controller": "战斗步行机控制器",
@@ -109,5 +109,7 @@
   "gui.letitwalk_combat_walkers.direction.west": "西",
   "gui.letitwalk_combat_walkers.direction.east": "东",
   "gui.letitwalk_combat_walkers.direction.up": "上",
-  "gui.letitwalk_combat_walkers.direction.down": "下"
+  "gui.letitwalk_combat_walkers.direction.down": "下",
+  "hud.letitwalk_combat_walkers.armor": "装甲",
+  "hud.letitwalk_combat_walkers.shield": "护盾"
 }

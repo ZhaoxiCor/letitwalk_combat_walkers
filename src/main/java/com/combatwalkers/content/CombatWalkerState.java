@@ -27,6 +27,8 @@ public final class CombatWalkerState {
     private double maxCpu = DEFAULT_MAX_STAT;
     private double powerGrid = DEFAULT_MAX_STAT;
     private double maxPowerGrid = DEFAULT_MAX_STAT;
+    private double heat = 0.0D;
+    private double maxHeat = DEFAULT_MAX_STAT;
     private boolean constructionMode = true;
     private boolean destroyed;
 
@@ -68,6 +70,40 @@ public final class CombatWalkerState {
 
     public double maxPowerGrid() {
         return maxPowerGrid;
+    }
+
+    public double heat() {
+        return heat;
+    }
+
+    public double maxHeat() {
+        return maxHeat;
+    }
+
+    /**
+     * Sets heat, clamped to [0, maxHeat].
+     *
+     * @return true if the value changed
+     */
+    public boolean setHeat(double value) {
+        if (!Double.isFinite(value)) {
+            return false;
+        }
+        double clamped = Math.max(0.0D, Math.min(maxHeat, value));
+        if (Double.compare(heat, clamped) == 0) {
+            return false;
+        }
+        heat = clamped;
+        return true;
+    }
+
+    /**
+     * Adds (or removes, for negative amounts) heat, clamped to [0, maxHeat].
+     *
+     * @return true if the value changed
+     */
+    public boolean addHeat(double amount) {
+        return Double.isFinite(amount) && setHeat(heat + amount);
     }
 
     public boolean isDestroyed() {
@@ -145,6 +181,8 @@ public final class CombatWalkerState {
         tag.putDouble("MaxCpu", maxCpu);
         tag.putDouble("PowerGrid", powerGrid);
         tag.putDouble("MaxPowerGrid", maxPowerGrid);
+        tag.putDouble("Heat", heat);
+        tag.putDouble("MaxHeat", maxHeat);
         tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
         return tag;
@@ -157,11 +195,13 @@ public final class CombatWalkerState {
         state.maxCapacitance = readMax(tag, "MaxCapacitance");
         state.maxCpu = readMax(tag, "MaxCpu");
         state.maxPowerGrid = readMax(tag, "MaxPowerGrid");
+        state.maxHeat = readMax(tag, "MaxHeat");
         state.armor = readClamped(tag, "Armor", state.maxArmor, state.maxArmor);
         state.shield = readClamped(tag, "Shield", state.maxShield, state.maxShield);
         state.capacitance = readClamped(tag, "Capacitance", state.maxCapacitance, state.maxCapacitance);
         state.cpu = readClamped(tag, "Cpu", state.maxCpu, state.maxCpu);
         state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, state.maxPowerGrid);
+        state.heat = readClamped(tag, "Heat", state.maxHeat, 0.0D);
         state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;
         if (state.destroyed) {

@@ -135,6 +135,7 @@ public final class ChairPilotControl {
     }
 
     public static void stop() {
+        CombatWalkerPilotHud.clear();
         if (active != null) {
             int walk = heldKeys & 15;
             int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
@@ -557,6 +558,17 @@ public final class ChairPilotControl {
     public static void onRenderGuiLayer(RenderGuiLayerEvent.Pre event) {
         if (!isActive()) {
             hudShown = -1.0F;
+            return;
+        }
+        if (CombatWalkerPilotHud.isActive()) {
+            if (event.getName().equals(VanillaGuiLayers.HOTBAR)
+                    || event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)
+                    || event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
+                event.setCanceled(true);
+                if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
+                    CombatWalkerPilotHud.render(event.getGuiGraphics());
+                }
+            }
             return;
         }
         if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)) {

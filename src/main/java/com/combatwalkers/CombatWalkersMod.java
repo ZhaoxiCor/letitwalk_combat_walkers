@@ -7,6 +7,7 @@ import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
+import com.combatwalkers.network.CombatWalkerPilotHudPayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
@@ -32,6 +33,7 @@ public final class CombatWalkersMod {
         modBus.addListener(ExitChairPayload::register);
         modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
+        modBus.addListener(CombatWalkerPilotHudPayload::register);
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
@@ -39,6 +41,7 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onBreak);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onProjectileImpact);
@@ -60,11 +63,13 @@ public final class CombatWalkersMod {
             ChairFaceSignals.clearPlayer(level, event.getEntity().getUUID());
             ChairRedstoneChannels.clearPlayer(level, event.getEntity().getUUID());
         }
+        CombatWalkerPilotHudPayload.clearPlayer(event.getEntity().getUUID());
     }
 
     private static void onServerStopped(ServerStoppedEvent event) {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
+        CombatWalkerPilotHudPayload.clearAll();
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {

@@ -20,7 +20,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                                                  double shield, double maxShield,
                                                  double capacitance, double maxCapacitance,
                                                  double cpu, double maxCpu,
-                                                 double powerGrid, double maxPowerGrid) implements CustomPacketPayload {
+                                                 double powerGrid, double maxPowerGrid,
+                                                 double heat, double maxHeat) implements CustomPacketPayload {
     public static final Type<CombatWalkerControllerSyncPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_controller_sync"));
 
@@ -42,6 +43,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         buf.writeDouble(payload.maxCpu());
         buf.writeDouble(payload.powerGrid());
         buf.writeDouble(payload.maxPowerGrid());
+        buf.writeDouble(payload.heat());
+        buf.writeDouble(payload.maxHeat());
     }
 
     private static CombatWalkerControllerSyncPayload decode(ByteBuf buf) {
@@ -50,7 +53,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readDouble(), buf.readDouble());
+                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -65,7 +68,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                 menu.applySyncedState(payload.constructionMode(), payload.torsoHeightStabilization(),
                         payload.destroyed(), payload.armor(), payload.maxArmor(),
                         payload.shield(), payload.maxShield(), payload.capacitance(), payload.maxCapacitance(),
-                        payload.cpu(), payload.maxCpu(), payload.powerGrid(), payload.maxPowerGrid());
+                        payload.cpu(), payload.maxCpu(), payload.powerGrid(), payload.maxPowerGrid(),
+                        payload.heat(), payload.maxHeat());
             }
         });
     }

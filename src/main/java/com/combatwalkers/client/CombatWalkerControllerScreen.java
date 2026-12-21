@@ -154,7 +154,8 @@ public class CombatWalkerControllerScreen extends Screen implements MenuAccess<C
                 fmt(menu.shield()), fmt(menu.maxShield()),
                 fmt(menu.capacitance()), fmt(menu.maxCapacitance()),
                 fmt(menu.cpu()), fmt(menu.maxCpu()),
-                fmt(menu.powerGrid()), fmt(menu.maxPowerGrid()));
+                fmt(menu.powerGrid()), fmt(menu.maxPowerGrid()),
+                fmt(menu.heat()), fmt(menu.maxHeat()));
         if (menu.destroyed()) {
             status = status.copy().append(Component.translatable(
                     "message.letitwalk_combat_walkers.combat_status.destroyed"));
