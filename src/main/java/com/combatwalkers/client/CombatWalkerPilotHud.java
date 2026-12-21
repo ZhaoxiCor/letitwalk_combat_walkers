@@ -20,6 +20,7 @@ import java.util.Locale;
  */
 public final class CombatWalkerPilotHud {
     private static boolean active;
+    private static boolean flying;
     private static double armor;
     private static double maxArmor = 1.0D;
     private static double shield;
@@ -81,13 +82,22 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.horizontalSpeed = horizontalSpeed;
     }
 
+    public static void applyFlying(boolean flying) {
+        CombatWalkerPilotHud.flying = flying;
+    }
+
     public static void clear() {
         active = false;
+        flying = false;
         footClearance = -1.0F;
     }
 
     public static boolean isActive() {
         return active;
+    }
+
+    public static boolean isFlying() {
+        return active && flying;
     }
 
     public static void render(GuiGraphics graphics) {

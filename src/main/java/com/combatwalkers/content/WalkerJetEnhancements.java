@@ -50,8 +50,10 @@ public final class WalkerJetEnhancements {
     public static final double FLIGHT_GROUND_PROBE = 192.0D;
     /** Flight hoverHeight change per tick at gear 1 (index 0). */
     public static final double MIN_FLIGHT_HOVER_STEP = 0.05D;
+    /** Additional flight hoverHeight change per tick for each gear above 1. */
+    public static final double FLIGHT_HOVER_STEP_PER_GEAR = 0.05D;
     /** Flight hoverHeight change per tick at gear 5 (index 4). */
-    public static final double MAX_FLIGHT_HOVER_STEP = 0.15D;
+    public static final double MAX_FLIGHT_HOVER_STEP = 0.25D;
     public static final double LOW_FLIGHT_HOVER = 1.0D;
     /**
      * Dash lift is a little higher than gallop low-flight so extended dash hover
@@ -259,14 +261,14 @@ public final class WalkerJetEnhancements {
     }
 
     /**
-     * Flight altitude adjustment per tick interpolates linearly across the five
-     * stock gears: gear 1 = 0.05 blocks/tick, gear 5 = 0.15 blocks/tick.
+     * Flight altitude adjustment per tick scales by gear: gear 1 = 0.05,
+     * gear 2 = 0.10, gear 3 = 0.15, gear 4 = 0.20, gear 5 = 0.25 blocks/tick.
      */
     public static double flightHoverStep(int gear) {
         int last = Math.max(0, WalkerBrain.GEAR_SPEED.length - 1);
         int index = Math.max(0, Math.min(last, gear));
-        double t = last == 0 ? 0.0D : (double) index / (double) last;
-        return MIN_FLIGHT_HOVER_STEP + (MAX_FLIGHT_HOVER_STEP - MIN_FLIGHT_HOVER_STEP) * t;
+        return Math.min(MAX_FLIGHT_HOVER_STEP,
+                MIN_FLIGHT_HOVER_STEP + FLIGHT_HOVER_STEP_PER_GEAR * index);
     }
 
     /**

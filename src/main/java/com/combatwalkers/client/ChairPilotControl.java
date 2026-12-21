@@ -629,7 +629,9 @@ public final class ChairPilotControl {
         if (mc.options.hideGui) {
             return;
         }
-        float charge = jumpCharge(partialTick);
+        // While flying, Space is altitude-up rather than jump charge; keep the
+        // normal gear indicator instead of switching to the jump charge bar.
+        float charge = CombatWalkerPilotHud.isFlying() ? -1.0F : jumpCharge(partialTick);
         if (charge >= 0.0F) {
             boolean jets = jetJump();
             hudBar(graphics, 182, jets ? HUD_LAVA : HUD_FULL, Math.round(charge * 182.0F),
