@@ -4,16 +4,21 @@ import dev.letitwalk.WalkersConfig;
 import dev.letitwalk.content.JetMountBlockEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
-import dev.letitwalk.walker.WalkerDash;
 import dev.letitwalk.walker.WalkerFlight;
 import dev.letitwalk.walker.WalkerFuel;
+import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.WeakHashMap;
 
 /**
@@ -21,17 +26,24 @@ import java.util.WeakHashMap;
  * legs have jet feet:
  *
  * <ul>
- *   <li>Gallop becomes a low-altitude high-speed flight around 1 block above
- *       the ground instead of the boosted ground gait.</li>
+ *   <li>Gallop becomes a low-altitude flight around 1 block above the ground,
+ *       using the same preconditions as the stock flight toggle and keeping the
+ *       stock 1.7x gallop speed.</li>
  *   <li>A successful walking dash briefly lifts the walker off the ground with
  *       its leg jets and lands it again when the dash ends.</li>
- *   <li>JET attachments on JetMount blocks are pulsed during gallop flight and
- *       normal flight, adding extra speed when they are fueled.</li>
+ *   <li>JetMount blocks with JET attachments are pulsed during gallop flight and
+ *       normal flight. Their bonus is the actual thrust component along the
+ *       desired travel direction, so engines aimed forward or obliquely add a
+ *       partial bonus while backwards/perpendicular engines add none.</li>
  * </ul>
  */
 public final class WalkerJetEnhancements {
     public static final double LOW_FLIGHT_HOVER = 1.0D;
-    public static final double GALLOP_FLIGHT_SPEED_MULTIPLIER = 2.0D;
+    /**
+     * WalkerBrain's commandVel already contains the stock 1.7x gallop factor,
+     * so a 1.0 command multiplier keeps the original 1.7x gallop speed.
+     */
+    public static final double GALLOP_FLIGHT_SPEED_MULTIPLIER = 1.0D;
     public static final double DASH_LIFT_SPEED_MULTIPLIER = 1.0D;
 
     private static final double FLIGHT_TICK_BASE_MULTIPLIER = 2.5D;
@@ -40,8 +52,9 @@ public final class WalkerJetEnhancements {
     private static final int ENGINE_PULSE_INTERVAL = 5;
     private static final long ENGINE_PULSE_DURATION = 7L;
     private static final double ENGINE_FUEL_PER_TICK = 0.08D;
-    private static final double ENGINE_SPEED_BONUS_PER_ENGINE = 0.12D;
-    private static final double ENGINE_SPEED_BONUS_MAX = 0.36D;
+    private static final double ENGINE_BONUS_PER_COMPONENT = 0.10D;
+    private static final double ENGINE_BONUS_MAX = 0.60D;
+    private static final double ENGINE_MIN_COMPONENT = 0.05D;
 
     private static final int MODE_NONE = 0;
     private static final int MODE_GALLOP = 1;
@@ -52,13 +65,16 @@ public final class WalkerJetEnhancements {
     private WalkerJetEnhancements() {
     }
 
+    private record EngineRef(JetMountBlockEntity mount, SubLevel body) {
+    }
+
     private static final class State {
         private boolean active;
         private int mode = MODE_NONE;
         private int activeTicks;
         private long nextEngineScan;
         private long nextEnginePulse;
-        private List<JetMountBlockEntity> engines = List.of();
+        private List<EngineRef> engines = List.of();
     }
 
     /**
@@ -76,25 +92,22 @@ public final class WalkerJetEnhancements {
             return;
         }
 
-        State state = STATES.get(be);
-        boolean maintaining = state != null && state.active;
-
         int keys = be.isPowered() ? be.input : be.input & -256;
         int drive = be.jumpCharging ? keys & -144 : keys;
         boolean gallop = (drive & 128) != 0 && (drive & 3) != 0;
-        boolean canFly = WalkerFlight.canFly(walking);
-        boolean flooded = canFly && WalkerFlight.flooded(be, walking);
-        boolean fuel = canFly && WalkerFuel.hasLava(be);
-        int halfLegs = Math.max(1, walking.size() / 2);
-        boolean footed = be.airTicks == 0 && be.jumpVelocity == 0.0D && be.stanceCount >= halfLegs;
-        boolean canUseJets = !be.flying && !be.parked && be.upright() && canFly
-                && WalkersConfig.jetFlight() && !flooded && fuel;
-        boolean ready = maintaining || footed;
+        boolean canStartFlight = !be.flying
+                && be.isPowered()
+                && !be.parked
+                && be.upright()
+                && WalkersConfig.jetFlight()
+                && WalkerFlight.canFly(walking)
+                && !WalkerFlight.flooded(be, walking)
+                && WalkerFuel.hasLava(be);
 
         int mode = MODE_NONE;
-        if (canUseJets && ready && gallop && be.isPowered()) {
+        if (canStartFlight && gallop) {
             mode = MODE_GALLOP;
-        } else if (canUseJets && ready && be.dashCarry > 0 && be.isPowered()) {
+        } else if (canStartFlight && be.dashCarry > 0) {
             mode = MODE_DASH_LIFT;
         }
 
@@ -103,6 +116,7 @@ public final class WalkerJetEnhancements {
             return;
         }
 
+        State state = STATES.get(be);
         if (state == null) {
             state = new State();
             STATES.put(be, state);
@@ -217,51 +231,135 @@ public final class WalkerJetEnhancements {
         if (!(be.getLevel() instanceof ServerLevel level) || sub == null) {
             return 0.0D;
         }
+        Vec3 desired = new Vec3(be.targetVelocity.x, 0.0D, be.targetVelocity.z);
+        if (desired.lengthSqr() < 1.0E-6D) {
+            return 0.0D;
+        }
+        Vec3 direction = desired.normalize();
+
         State state = STATES.get(be);
         if (state == null) {
             state = new State();
             STATES.put(be, state);
         }
-        List<JetMountBlockEntity> engines = engines(state, be, sub, level, time);
+        List<EngineRef> engines = engines(state, be, sub, level, time);
         if (engines.isEmpty()) {
             return 0.0D;
         }
-        if (!WalkerFuel.burn(be, engines.size() * ENGINE_FUEL_PER_TICK)) {
+
+        double componentSum = 0.0D;
+        int contributors = 0;
+        for (EngineRef ref : engines) {
+            if (!isUsable(ref, level) || !ref.mount().hasEngine()) {
+                continue;
+            }
+            double component = thrustComponent(ref, direction);
+            if (component > ENGINE_MIN_COMPONENT) {
+                componentSum += component;
+                contributors++;
+            }
+        }
+        if (contributors == 0) {
+            return 0.0D;
+        }
+        if (!WalkerFuel.burn(be, contributors * ENGINE_FUEL_PER_TICK)) {
             return 0.0D;
         }
         if (time >= state.nextEnginePulse) {
             state.nextEnginePulse = time + ENGINE_PULSE_INTERVAL;
             long until = time + ENGINE_PULSE_DURATION;
-            for (JetMountBlockEntity mount : engines) {
-                if (!mount.isRemoved() && mount.hasEngine()) {
-                    mount.fire(until);
+            for (EngineRef ref : engines) {
+                if (!isUsable(ref, level) || !ref.mount().hasEngine()) {
+                    continue;
+                }
+                if (thrustComponent(ref, direction) > ENGINE_MIN_COMPONENT) {
+                    ref.mount().fire(until);
                 }
             }
         }
-        return Math.min(ENGINE_SPEED_BONUS_MAX, engines.size() * ENGINE_SPEED_BONUS_PER_ENGINE);
+        return Math.min(ENGINE_BONUS_MAX, componentSum * ENGINE_BONUS_PER_COMPONENT);
     }
 
-    private static List<JetMountBlockEntity> engines(State state, WalkerCoreBlockEntity be,
-                                                     ServerSubLevel sub, ServerLevel level, long time) {
+    private static double thrustComponent(EngineRef ref, Vec3 direction) {
+        Vec3 axis = ref.body().logicalPose().transformNormal(ref.mount().nozzleAxis());
+        // WalkerDash pushes opposite the exhaust nozzle axis.
+        return -(axis.x * direction.x + axis.z * direction.z);
+    }
+
+    private static boolean isUsable(EngineRef ref, ServerLevel level) {
+        JetMountBlockEntity mount = ref.mount();
+        SubLevel body = ref.body();
+        return mount != null && !mount.isRemoved() && mount.getLevel() == level
+                && body != null && !body.isRemoved() && body.getLevel() == level;
+    }
+
+    private static List<EngineRef> engines(State state, WalkerCoreBlockEntity be,
+                                           ServerSubLevel sub, ServerLevel level, long time) {
         boolean stale = time >= state.nextEngineScan;
         if (!stale) {
-            for (JetMountBlockEntity mount : state.engines) {
-                if (mount == null || mount.isRemoved() || mount.getLevel() != level || !mount.hasEngine()) {
+            for (EngineRef ref : state.engines) {
+                if (ref == null || ref.mount().isRemoved() || ref.body().isRemoved()
+                        || ref.mount().getLevel() != level || ref.body().getLevel() != level) {
                     stale = true;
                     break;
                 }
             }
         }
         if (stale) {
-            List<JetMountBlockEntity> found = new ArrayList<>();
-            for (JetMountBlockEntity mount : WalkerDash.engines(be, sub)) {
-                if (mount != null && !mount.isRemoved() && mount.hasEngine() && !found.contains(mount)) {
-                    found.add(mount);
-                }
-            }
-            state.engines = found;
+            state.engines = collectEngines(be, sub, level);
             state.nextEngineScan = time + ENGINE_SCAN_INTERVAL;
         }
         return state.engines;
+    }
+
+    /**
+     * Reads the Sable plot actor registry instead of walking the sub-level
+     * bounding box. JetMountBlockEntity is registered as a BlockEntitySubLevelActor
+     * by our mixin, so all onboard mount boards are listed natively.
+     */
+    private static List<EngineRef> collectEngines(WalkerCoreBlockEntity be, ServerSubLevel sub, ServerLevel level) {
+        List<EngineRef> out = new ArrayList<>();
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        Set<UUID> seenBodies = new HashSet<>();
+        if (sub != null) {
+            if (sub.getUniqueId() != null) {
+                seenBodies.add(sub.getUniqueId());
+            }
+            addBodyActors(sub, out);
+        }
+        if (container != null) {
+            for (LegRuntime leg : be.legs) {
+                for (UUID id : leg.built.bodies()) {
+                    if (!seenBodies.add(id)) {
+                        continue;
+                    }
+                    SubLevel body = container.getSubLevel(id);
+                    if (body != null) {
+                        addBodyActors(body, out);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void addBodyActors(SubLevel body, List<EngineRef> out) {
+        if (body == null || body.isRemoved()) {
+            return;
+        }
+        for (BlockEntitySubLevelActor actor : body.getPlot().getBlockEntityActors()) {
+            if (actor instanceof JetMountBlockEntity mount && !mount.isRemoved()) {
+                boolean exists = false;
+                for (EngineRef ref : out) {
+                    if (ref.mount() == mount) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    out.add(new EngineRef(mount, body));
+                }
+            }
+        }
     }
 }
