@@ -2,6 +2,7 @@ package com.combatwalkers.mixin;
 
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.LegGait;
@@ -95,6 +96,20 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static double cbw$clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    @Inject(method = "plan",
+            at = @At(value = "FIELD", target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;grabKeyHeld:Z",
+                    opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
+    private static void cbw$updateJetEnhancements(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        WalkerJetEnhancements.updatePrePlan(be);
+    }
+
+    @Redirect(method = "plan", at = @At(value = "FIELD",
+            target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;flying:Z",
+            opcode = org.objectweb.asm.Opcodes.GETFIELD, ordinal = 6))
+    private static boolean cbw$useJetFlightBranch(WalkerCoreBlockEntity be) {
+        return WalkerJetEnhancements.isFlying(be);
     }
 
     @Inject(method = "launchJump", at = @At("HEAD"))

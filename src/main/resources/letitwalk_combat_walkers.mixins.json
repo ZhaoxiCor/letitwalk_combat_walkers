@@ -7,7 +7,9 @@
     "BlockStateBaseMixin",
     "LevelDestroyBlockMixin",
     "WalkerBrainMixin",
+    "WalkerFlightMixin",
     "WalkerGaitBodyMixin",
+    "WalkerPhysicsMixin",
     "WalkerCoreBlockEntityMixin"
   ],
   "client": [
