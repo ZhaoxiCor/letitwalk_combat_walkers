@@ -1,0 +1,188 @@
+{
+  "variants": {
+    "facing=down,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=down,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 270
+    },
+    "facing=up,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=up,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "x": 90
+    },
+    "facing=north,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=north,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 180
+    },
+    "facing=south,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=south,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand"
+    },
+    "facing=west,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=west,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 90
+    },
+    "facing=east,outward=north,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=north,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=south,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=south,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=west,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=west,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=east,open=false": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    },
+    "facing=east,outward=east,open=true": {
+      "model": "letitwalk_combat_walkers:block/walker_hand",
+      "y": 270
+    }
+  }
+}

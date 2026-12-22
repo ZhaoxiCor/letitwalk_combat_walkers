@@ -129,8 +129,18 @@ public final class ChairKeymap {
                 BINDINGS.put(GLFW.GLFW_KEY_J, steer);
                 migrated = true;
             }
+            if (!hasFunction(PilotFunction.FIRE_CONTROL_TOGGLE)
+                    && !BINDINGS.containsKey(GLFW.GLFW_KEY_C)) {
+                KeyBinding fire = new KeyBinding();
+                fire.function = PilotFunction.FIRE_CONTROL_TOGGLE;
+                BINDINGS.put(GLFW.GLFW_KEY_C, fire);
+                migrated = true;
+            }
             if (fileVersion < 4) {
                 migrateFlightControls(fileVersion);
+                migrated = true;
+            }
+            if (fileVersion < 5) {
                 migrated = true;
             }
             if (migrated) {
@@ -340,6 +350,7 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_V, PilotFunction.CRAB);
         putFunction(GLFW.GLFW_KEY_H, PilotFunction.JET_ASSIST_BOOST);
         putFunction(GLFW.GLFW_KEY_J, PilotFunction.JET_ASSIST_STEER);
+        putFunction(GLFW.GLFW_KEY_C, PilotFunction.FIRE_CONTROL_TOGGLE);
         putFunction(GLFW.GLFW_KEY_CAPS_LOCK, PilotFunction.LEAN);
         putFunction(GLFW.GLFW_KEY_TAB, PilotFunction.LEAN_MODE);
         putFunction(GLFW.GLFW_KEY_1, PilotFunction.LIMB_1);
@@ -496,7 +507,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 4);
+            root.addProperty("version", 5);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();

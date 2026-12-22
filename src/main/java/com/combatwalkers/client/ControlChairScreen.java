@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.network.ControlChairConfigPayload;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -8,6 +9,7 @@ import net.minecraft.client.gui.screens.inventory.MenuAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -30,7 +32,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int PANEL_W = 196;
     private static final int PANEL_H = 260;
     private static final int FUNC_LIST_Y = PANEL_Y + 20;
-    private static final int FUNC_ROW_H = 8;
+    private static final int FUNC_ROW_H = 7;
     private static final int CONFIG_Y = PANEL_Y + 222;
     private static final int CONFIG_H = 18;
     private static final int PANEL_HINT_Y = PANEL_Y + 249;
@@ -38,14 +40,26 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int BUTTON_H = 18;
     private static final int BUTTON_W = 120;
     private static final int BUTTON_GAP = 8;
+    private static final int FIRE_CONTROL_X = KB_X;
+    private static final int FIRE_CONTROL_Y = 220;
+    private static final int FIRE_CONTROL_W = KB_W;
+    private static final int FIRE_CONTROL_H = 44;
+    private static final int FIRE_CONTROL_TOGGLE_W = 96;
+    private static final int FIRE_CONTROL_TOGGLE_H = 18;
+    private static final int FIRE_CONTROL_TOGGLE_X = FIRE_CONTROL_X + FIRE_CONTROL_W - FIRE_CONTROL_TOGGLE_W - 8;
+    private static final int FIRE_CONTROL_TOGGLE_Y = FIRE_CONTROL_Y + 13;
 
     private final ControlChairMenu menu;
     @Nullable
     private KeyboardLayout.KeyDef selectedKey;
+    private boolean fireControlUnlocked;
+    private boolean lastMenuFireControlUnlocked;
 
     public ControlChairScreen(ControlChairMenu menu, Inventory inventory, Component title) {
         super(title);
         this.menu = menu;
+        this.fireControlUnlocked = menu.fireControlUnlocked();
+        this.lastMenuFireControlUnlocked = this.fireControlUnlocked;
     }
 
     @Override
@@ -80,6 +94,11 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         super.tick();
         if (this.minecraft != null && this.minecraft.player != null && !this.menu.stillValid(this.minecraft.player)) {
             this.onClose();
+            return;
+        }
+        if (this.menu.fireControlUnlocked() != this.lastMenuFireControlUnlocked) {
+            this.lastMenuFireControlUnlocked = this.menu.fireControlUnlocked();
+            this.fireControlUnlocked = this.lastMenuFireControlUnlocked;
         }
     }
 
@@ -113,6 +132,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         renderFunctionPanel(graphics, 0, 0, uiMouseX, uiMouseY);
         renderButtons(graphics, uiMouseX, uiMouseY);
         renderHints(graphics, 0, 0);
+        renderFireControlConfig(graphics, uiMouseX, uiMouseY);
         graphics.pose().popPose();
 
         renderTooltip(graphics, 0, 0, uiMouseX, uiMouseY, mouseX, mouseY);
@@ -215,6 +235,44 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         return null;
     }
 
+    private void renderFireControlConfig(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        int x = FIRE_CONTROL_X;
+        int y = FIRE_CONTROL_Y;
+        graphics.fill(x, y, x + FIRE_CONTROL_W, y + FIRE_CONTROL_H, 0xF0161B23);
+        border(graphics, x, y, FIRE_CONTROL_W, FIRE_CONTROL_H, 0xFF3C4758);
+        drawScaled(graphics, this.font,
+                Component.translatable("gui.letitwalk_combat_walkers.chair.fire_control"),
+                x + 10, y + 8, 0.85F, 0xFFE4EDF8);
+        drawScaled(graphics, this.font,
+                Component.translatable(fireControlUnlocked
+                        ? "gui.letitwalk_combat_walkers.chair.fire_control.desc.on"
+                        : "gui.letitwalk_combat_walkers.chair.fire_control.desc.off"),
+                x + 10, y + 25, 0.62F, 0xFFB9C6D8);
+
+        boolean hovered = fireControlToggleHit(uiMouseX, uiMouseY);
+        int fill = fireControlUnlocked
+                ? (hovered ? 0xFF2E7D5B : 0xFF25634A)
+                : (hovered ? 0xFF6A3B3B : 0xFF553030);
+        int toggleBorder = fireControlUnlocked ? 0xFF6FE0A0 : 0xFFE07A7A;
+        drawBox(graphics, FIRE_CONTROL_TOGGLE_X, FIRE_CONTROL_TOGGLE_Y,
+                FIRE_CONTROL_TOGGLE_W, FIRE_CONTROL_TOGGLE_H, fill, toggleBorder);
+        Component stateLabel = Component.translatable(fireControlUnlocked
+                ? "gui.letitwalk_combat_walkers.chair.fire_control.on"
+                : "gui.letitwalk_combat_walkers.chair.fire_control.off");
+        float scale = Math.min(0.8F,
+                (FIRE_CONTROL_TOGGLE_W - 8.0F) / Math.max(1, this.font.width(stateLabel)));
+        float tw = this.font.width(stateLabel) * scale;
+        drawScaled(graphics, this.font, stateLabel,
+                FIRE_CONTROL_TOGGLE_X + (FIRE_CONTROL_TOGGLE_W - tw) / 2.0F,
+                FIRE_CONTROL_TOGGLE_Y + (FIRE_CONTROL_TOGGLE_H - 9.0F * scale) / 2.0F,
+                scale, 0xFFFFFFFF);
+    }
+
+    private static boolean fireControlToggleHit(double uiMouseX, double uiMouseY) {
+        return uiMouseX >= FIRE_CONTROL_TOGGLE_X && uiMouseX < FIRE_CONTROL_TOGGLE_X + FIRE_CONTROL_TOGGLE_W
+                && uiMouseY >= FIRE_CONTROL_TOGGLE_Y && uiMouseY < FIRE_CONTROL_TOGGLE_Y + FIRE_CONTROL_TOGGLE_H;
+    }
+
     private void renderFunctionPanel(GuiGraphics graphics, int left, int top, int mouseX, int mouseY) {
         int px = left + PANEL_X;
         int py = top + PANEL_Y;
@@ -305,6 +363,15 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         int configY = top + CONFIG_Y;
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
         PilotFunction selectedFunction = selectedBinding != null ? selectedBinding.function() : null;
+        if (fireControlToggleHit(mouseX, mouseY)) {
+            graphics.renderComponentTooltip(this.font, List.of(
+                    Component.translatable("gui.letitwalk_combat_walkers.chair.fire_control"),
+                    Component.translatable(fireControlUnlocked
+                            ? "gui.letitwalk_combat_walkers.chair.fire_control.desc.on"
+                            : "gui.letitwalk_combat_walkers.chair.fire_control.desc.off")),
+                    screenMouseX, screenMouseY);
+            return;
+        }
         if (selectedKey != null && selectedFunction == PilotFunction.REDSTONE_CHANNEL) {
             for (int slot = 0; slot < 2; slot++) {
                 int sx = px + 8 + slot * 24;
@@ -373,6 +440,10 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                 return true;
             }
         }
+        if (button == 0 && fireControlToggleHit(uiMouseX, uiMouseY)) {
+            setFireControlUnlocked(!fireControlUnlocked);
+            return true;
+        }
         mouseX = uiMouseX;
         mouseY = uiMouseY;
         if (super.mouseClicked(mouseX, mouseY, button)) {
@@ -430,6 +501,14 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             return true;
         }
         return false;
+    }
+
+    private void setFireControlUnlocked(boolean value) {
+        if (fireControlUnlocked == value) {
+            return;
+        }
+        fireControlUnlocked = value;
+        PacketDistributor.sendToServer(new ControlChairConfigPayload(menu.chairPos(), value));
     }
 
     @Nullable

@@ -3,6 +3,7 @@ package com.combatwalkers.client;
 import com.combatwalkers.ModRegistry;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
@@ -12,6 +13,7 @@ public final class ClientSetup {
 
     public static void init(IEventBus modBus) {
         modBus.addListener(ClientSetup::registerRenderers);
+        modBus.addListener(ClientSetup::registerAdditionalModels);
         modBus.addListener(ClientSetup::registerScreens);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onClientTick);
@@ -30,6 +32,13 @@ public final class ClientSetup {
 
     private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModRegistry.CONTROL_CHAIR_SEAT.get(), ControlChairSeatRenderer::new);
+        event.registerBlockEntityRenderer(ModRegistry.WALKER_HAND_BE.get(), ctx -> new WalkerHandRenderer());
+    }
+
+    private static void registerAdditionalModels(ModelEvent.RegisterAdditional event) {
+        for (var model : WalkerHandModels.all()) {
+            event.register(model);
+        }
     }
 
     private static void registerScreens(RegisterMenuScreensEvent event) {

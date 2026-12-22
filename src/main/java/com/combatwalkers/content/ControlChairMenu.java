@@ -38,6 +38,10 @@ public class ControlChairMenu extends AbstractContainerMenu {
         return pos;
     }
 
+    public boolean fireControlUnlocked() {
+        return blockEntity != null && blockEntity.isFireControlUnlocked();
+    }
+
     @Override
     public boolean stillValid(Player player) {
         if (blockEntity == null) {

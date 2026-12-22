@@ -21,6 +21,7 @@ import java.util.Locale;
 public final class CombatWalkerPilotHud {
     private static boolean active;
     private static boolean flying;
+    private static boolean fireControlUnlocked;
     private static double armor;
     private static double maxArmor = 1.0D;
     private static double shield;
@@ -86,9 +87,14 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.flying = flying;
     }
 
+    public static void applyFireControlUnlocked(boolean unlocked) {
+        fireControlUnlocked = unlocked;
+    }
+
     public static void clear() {
         active = false;
         flying = false;
+        fireControlUnlocked = false;
         footClearance = -1.0F;
     }
 
@@ -145,6 +151,9 @@ public final class CombatWalkerPilotHud {
         renderToggleIndicator(graphics, font, x, y + TOGGLE_PANEL_H + 3,
                 "hud.letitwalk_combat_walkers.jet_steer",
                 ChairPilotControl.isJetAssistSteerEnabled(), 0xFF7DFFA0);
+        renderToggleIndicator(graphics, font, x, y + (TOGGLE_PANEL_H + 3) * 2,
+                "hud.letitwalk_combat_walkers.fire_control",
+                fireControlUnlocked, 0xFFFFC857);
     }
 
     private static void renderToggleIndicator(GuiGraphics graphics, Font font, int x, int y,

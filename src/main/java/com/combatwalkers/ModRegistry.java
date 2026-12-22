@@ -7,6 +7,9 @@ import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.content.WalkerHandBlock;
+import com.combatwalkers.content.WalkerHandBlockEntity;
+import com.combatwalkers.content.WalkerHandItem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -60,6 +63,24 @@ public final class ModRegistry {
     public static final DeferredItem<CombatWalkerControllerItem> COMBAT_WALKER_CONTROLLER_ITEM = ITEMS.register(
             "combat_walker_controller",
             () -> new CombatWalkerControllerItem(COMBAT_WALKER_CONTROLLER.get(), new Item.Properties()));
+
+    public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
+            "walker_hand",
+            () -> new WalkerHandBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.COPPER)
+                    .requiresCorrectToolForDrops()
+                    .noOcclusion()));
+
+    public static final DeferredItem<WalkerHandItem> WALKER_HAND_ITEM = ITEMS.register(
+            "walker_hand",
+            () -> new WalkerHandItem(WALKER_HAND.get(), new Item.Properties()));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
+            BLOCK_ENTITIES.register(
+                    "walker_hand",
+                    () -> BlockEntityType.Builder.of(WalkerHandBlockEntity::new, WALKER_HAND.get()).build(null));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<ControlChairBlockEntity>> CONTROL_CHAIR_BE =
             BLOCK_ENTITIES.register(

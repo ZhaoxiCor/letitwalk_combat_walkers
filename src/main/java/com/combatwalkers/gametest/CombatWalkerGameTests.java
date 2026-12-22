@@ -257,7 +257,8 @@ public final class CombatWalkerGameTests {
         liveState.setConstructionMode(false);
         liveState.setHeat(4.5D);
         liveState.hurt(7.0D);
-        liveMenu.applySyncedState(liveState.isConstructionMode(), true, liveState.isDestroyed(),
+        liveMenu.applySyncedState(liveState.isConstructionMode(), true,
+                liveState.isDestroyed(),
                 liveState.armor(), liveState.maxArmor(), liveState.shield(), liveState.maxShield(),
                 liveState.capacitance(), liveState.maxCapacitance(), liveState.cpu(), liveState.maxCpu(),
                 liveState.powerGrid(), liveState.maxPowerGrid(), liveState.heat(), liveState.maxHeat());
@@ -275,8 +276,8 @@ public final class CombatWalkerGameTests {
         }
         CombatWalkerPilotHudPayload pilotPayload = CombatWalkerPilotHudPayload.forState(liveState);
         if (!pilotPayload.active() || Double.compare(pilotPayload.shield(), 13.0) != 0
-                || Double.compare(pilotPayload.heat(), 4.5) != 0) {
-            h.fail("pilot HUD payload did not carry live combat stats");
+                || Double.compare(pilotPayload.heat(), 4.5) != 0 || pilotPayload.fireControlUnlocked()) {
+            h.fail("pilot HUD payload did not carry live combat stats or fire control state");
             return;
         }
 
@@ -302,6 +303,25 @@ public final class CombatWalkerGameTests {
         WalkerPoseAccess.applyTorsoHeightStabilization(poseRestored, true);
         if (!WalkerPoseAccess.torsoHeightStabilized(poseRestored)) {
             h.fail("walker pose flag could not be restored to on");
+            return;
+        }
+
+        TestWalkerCore combatAccessCore = new TestWalkerCore(pos);
+        CombatWalkerAccess combatAccess = (CombatWalkerAccess) combatAccessCore;
+        combatAccess.convertToCombatWalker();
+        Vec3 aim = new Vec3(1.5D, 64.0D, -3.25D);
+        combatAccess.setAimTarget(aim, 100L);
+        if (!aim.equals(combatAccess.getAimTarget(105L))) {
+            h.fail("fresh aim target was not returned");
+            return;
+        }
+        if (combatAccess.getAimTarget(111L) != null) {
+            h.fail("stale aim target did not expire");
+            return;
+        }
+        combatAccess.clearAimTarget();
+        if (combatAccess.getAimTarget(101L) != null) {
+            h.fail("cleared aim target was still returned");
             return;
         }
 

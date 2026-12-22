@@ -1,0 +1,8 @@
+{
+  "selector": "#letitwalk_combat_walkers:physics/walker_hand",
+  "priority": 1001,
+  "properties": {
+    "sable:mass": 1.0,
+    "sable:friction": 1.0
+  }
+}

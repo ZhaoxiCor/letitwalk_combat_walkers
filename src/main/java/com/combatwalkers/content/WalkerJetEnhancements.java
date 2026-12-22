@@ -33,7 +33,8 @@ import java.util.WeakHashMap;
  *   <li>A successful walking dash lifts the walker off the ground with its leg
  *       jets, hovers higher/longer for a longer low-altitude dash glide, and
  *       lands again when the extended dash gesture ends. Direction keys held at
- *       dash release choose the horizontal dash direction (A+S = left-rear).</li>
+ *       dash release choose the horizontal dash direction in walking, low-altitude
+ *       and jet flight states (A+S = left-rear).</li>
  *   <li>With the Jet Assist Boost toggle enabled, JetMount JET attachments add
  *       up to 5% speed each (max 25%) according to their thrust component along
  *       the desired travel direction.</li>
@@ -144,8 +145,11 @@ public final class WalkerJetEnhancements {
             }
             if (state.lastDashReadyAt != be.dashReadyAt) {
                 state.lastDashReadyAt = be.dashReadyAt;
+                // Direction keys choose the dash direction in every state, including
+                // jet flight and other airborne/low-altitude states; stock nozzle
+                // direction remains the fallback when no direction key is held.
+                applyDirectionalDash(be, sub, walking);
                 if (!be.flying) {
-                    applyDirectionalDash(be, sub, walking);
                     // Keep the low-altitude dash lift active longer for a longer glide.
                     be.dashCarry = Math.max(be.dashCarry, DASH_LIFT_CARRY_TICKS);
                 }

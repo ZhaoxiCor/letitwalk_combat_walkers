@@ -1,0 +1,696 @@
+package com.combatwalkers.content;
+
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.core.JointChain;
+import dev.letitwalk.walker.BuiltLeg;
+import dev.letitwalk.walker.LegRuntime;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+import dev.ryanhcode.sable.companion.math.Pose3dc;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3d;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
+
+/**
+ * Server-side aiming for walker arms that end in a {@link WalkerHandBlock}.
+ *
+ * When a combat walker has fire control lock OFF and a fresh pilot crosshair
+ * target, each hand-bearing arm is posed so the hand's aim axis (the hand
+ * block's FACING) points from the hand toward the target. A future weapon
+ * gripped by the hand can use the same aim axis for its muzzle.
+ *
+ * The solver works directly on the arm's rest pivots/axes and applies a
+ * damped least-squares orientation step on the joint rotation vector, then
+ * limits the per-tick joint change so the arm tracks the crosshair smoothly.
+ */
+public final class WalkerArmAim {
+    /** Maximum joint change per server tick (radians). */
+    private static final double MAX_STEP = Math.toRadians(13.0D);
+    private static final int ITERATIONS = 10;
+    private static final double DAMPING2 = 0.012D;
+    private static final double POSTURE_GAIN = 0.06D;
+    private static final double ITERATION_DELTA_LIMIT = 0.5D;
+    private static final double ANGLE_EPSILON = Math.toRadians(0.2D);
+    private static final double ARM_LIMIT = Math.toRadians(170.0D);
+    private static final double ELBOW_LIMIT = Math.toRadians(150.0D);
+    private static final double ELBOW_NEAR_REST = Math.toRadians(0.05D);
+    /** Solved orientation residual above this means the target is in an arm dead zone. */
+    private static final double SOLVED_AIM_LIMIT = Math.toRadians(15.0D);
+    private static final double AIM_DIRECTION_CHANGE_COS = Math.cos(Math.toRadians(3.0D));
+    private static final double AIM_DIRECTION_EPSILON = 1.0E-6D;
+
+    private static final Map<LegRuntime, HandInfo> HAND_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Set<LegRuntime> NO_HAND =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<LegRuntime> ACTIVE_AIMED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Map<LegRuntime, AimState> AIM_STATES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final class AimState {
+        /** Persistent commanded joint angles; independent of stock swing overrides. */
+        double[] angles;
+        /** Latched dead-zone target direction: keep stock motion until crosshair moves. */
+        boolean dead;
+        double deadX;
+        double deadY;
+        double deadZ;
+    }
+
+    private WalkerArmAim() {
+    }
+
+    /**
+     * Core-local hand pose: position and normalized aim direction.
+     */
+    public record HandPose(Vec3 position, Vec3 direction) {
+    }
+
+    private record HandInfo(BlockPos plotPos, double[] restCenter, Direction facing) {
+    }
+
+    /**
+     * Called from WalkerBrain.swingArms after stock arm animation for the tick.
+     */
+    public static void apply(WalkerCoreBlockEntity be, Pose3dc pose, BlockPos core, Direction facing, long time) {
+        if (be == null || be.getLevel() == null || be.parkFrozen || pose == null || core == null) {
+            clearAimTracking(be);
+            return;
+        }
+        if (!(be instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+            clearAimTracking(be);
+            return;
+        }
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (state == null || state.isDestroyed()) {
+            clearAimTracking(be);
+            return;
+        }
+        Vec3 targetWorld = access.getAimTarget(time);
+        if (targetWorld == null) {
+            clearAimTracking(be);
+            return;
+        }
+        Vec3 targetLocalVec = pose.transformPositionInverse(targetWorld).subtract(Vec3.atLowerCornerOf(core));
+        if (!finite(targetLocalVec)) {
+            clearAimTracking(be);
+            return;
+        }
+        double[] target = {targetLocalVec.x, targetLocalVec.y, targetLocalVec.z};
+        double targetLen = targetLocalVec.length();
+        double dirX = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.x / targetLen : 0.0D;
+        double dirY = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.y / targetLen : 0.0D;
+        double dirZ = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.z / targetLen : 0.0D;
+        boolean hasDir = targetLen > AIM_DIRECTION_EPSILON;
+        Vec3 fwdPlot = Vec3.atLowerCornerOf(facing.getNormal());
+        // Note: swingArms receives only walking legs; arms live in be.legs.
+        for (LegRuntime leg : be.legs) {
+            if (leg == null) {
+                continue;
+            }
+            ACTIVE_AIMED.remove(leg);
+            if (!leg.arm || leg.heldElsewhere()) {
+                continue;
+            }
+            BuiltLeg built = leg.built;
+            if (built == null || built.angles.length == 0 || built.angles.length != built.joints.size()) {
+                continue;
+            }
+            HandInfo info = handInfo(be, leg);
+            if (info == null) {
+                continue;
+            }
+            if (leg.armBase == null) {
+                findArmJoints(leg, fwdPlot);
+            }
+            if (leg.armChain == null && leg.armBase != null) {
+                leg.armChain = JointChain.forArm(built.chain, leg.armBase, leg.shoulder,
+                        leg.armForwardSign, leg.elbow, leg.elbowForwardSign);
+            }
+            if (leg.armBase == null || leg.armBase.length != built.angles.length) {
+                continue;
+            }
+            AimState aim = AIM_STATES.computeIfAbsent(leg, key -> new AimState());
+            if (aim.dead) {
+                if (hasDir && aim.deadX * dirX + aim.deadY * dirY + aim.deadZ * dirZ
+                        < AIM_DIRECTION_CHANGE_COS) {
+                    aim.dead = false;
+                } else {
+                    aim.angles = null;
+                    continue;
+                }
+            }
+            double[] facingRest = {info.facing.getStepX(), info.facing.getStepY(), info.facing.getStepZ()};
+            double[] solved = solve(built, leg, info.restCenter, facingRest, target,
+                    leg.armBase, aim.angles);
+            if (solved == null || !allFinite(solved)
+                    || orientationError(built, solved, info.restCenter, facingRest, target) > SOLVED_AIM_LIMIT) {
+                // Dead zone for this arm (target outside its joint limits or solver
+                // failure): latch the direction, discard the aim pose and let stock
+                // arm motion run instead of forcing/twitching the model.
+                aim.angles = null;
+                aim.dead = hasDir;
+                aim.deadX = dirX;
+                aim.deadY = dirY;
+                aim.deadZ = dirZ;
+                continue;
+            }
+            int n = built.angles.length;
+            double[] angles = aim.angles;
+            if (angles == null || angles.length != n) {
+                // Seed from the current stock pose once, then keep our own accumulator:
+                // stock swingArms overwrites built.angles every walking tick, so aiming
+                // must advance from here rather than from the reset stock angle.
+                angles = built.angles.clone();
+                aim.angles = angles;
+            }
+            for (int i = 0; i < n; i++) {
+                angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
+            }
+            System.arraycopy(angles, 0, built.angles, 0, n);
+            if (built.wobble != null) {
+                Arrays.fill(built.wobble, 0.0D);
+            }
+            if (built.wobbleRate != null) {
+                Arrays.fill(built.wobbleRate, 0.0D);
+            }
+            built.freedom = 0.0D;
+            ACTIVE_AIMED.add(leg);
+        }
+    }
+
+    /**
+     * Removes cosmetic free-arm inertia from aimed arms so the hand stays on
+     * target while physics substeps run. Called from LimbInertia.step RETURN.
+     * Arms that gave up aiming are not included, so their stock wobble resumes.
+     */
+    public static void steadyAimedArms(WalkerCoreBlockEntity be) {
+        if (be == null || be.getLevel() == null || be.legs.isEmpty()) {
+            return;
+        }
+        if (!(be instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+            return;
+        }
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (state == null || state.isDestroyed()) {
+            return;
+        }
+        if (access.getAimTarget(be.getLevel().getGameTime()) == null) {
+            return;
+        }
+        for (LegRuntime leg : be.legs) {
+            if (leg == null || !ACTIVE_AIMED.contains(leg)) {
+                continue;
+            }
+            BuiltLeg built = leg.built;
+            if (built == null) {
+                continue;
+            }
+            if (built.wobble != null) {
+                Arrays.fill(built.wobble, 0.0D);
+            }
+            if (built.wobbleRate != null) {
+                Arrays.fill(built.wobbleRate, 0.0D);
+            }
+            built.freedom = 0.0D;
+        }
+    }
+
+    /**
+     * @return true when the arm was successfully aimed during the latest tick
+     */
+    public static boolean isActivelyAiming(LegRuntime leg) {
+        return leg != null && ACTIVE_AIMED.contains(leg);
+    }
+
+    /**
+     * @return plot position of the hand block in the arm's last segment, or null
+     */
+    @Nullable
+    public static BlockPos handPlot(WalkerCoreBlockEntity core, LegRuntime leg) {
+        HandInfo info = handInfo(core, leg);
+        return info == null ? null : info.plotPos;
+    }
+
+    /**
+     * Current hand pose in core-local rest-frame coordinates (same frame as
+     * LegRuntime/JointChain rest points, before hull pose).
+     */
+    @Nullable
+    public static HandPose currentHandPose(WalkerCoreBlockEntity core, LegRuntime leg) {
+        if (core == null || leg == null || leg.built == null) {
+            return null;
+        }
+        HandInfo info = handInfo(core, leg);
+        if (info == null || leg.built.angles.length != leg.built.joints.size()) {
+            return null;
+        }
+        BuiltLeg built = leg.built;
+        int n = built.angles.length;
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        double[] facing = {info.facing.getStepX(), info.facing.getStepY(), info.facing.getStepZ()};
+        kinematics(built, built.angles, info.restCenter, facing, p, d, pts, axes);
+        Vec3 dir = new Vec3(d[0], d[1], d[2]);
+        if (dir.lengthSqr() < 1.0E-12D) {
+            return null;
+        }
+        return new HandPose(new Vec3(p[0], p[1], p[2]), dir.normalize());
+    }
+
+    private static double[] solve(BuiltLeg built, LegRuntime leg, double[] handRest, double[] facingRest,
+                                  double[] target, double[] base, double[] initialAngles) {
+        int n = built.joints.size();
+        if (n == 0 || handRest.length < 3 || facingRest.length < 3) {
+            return null;
+        }
+        double[] lo = new double[n];
+        double[] hi = new double[n];
+        double[] pref = new double[n];
+        for (int i = 0; i < n; i++) {
+            double b = i < base.length ? base[i] : 0.0D;
+            lo[i] = b - ARM_LIMIT;
+            hi[i] = b + ARM_LIMIT;
+            pref[i] = b;
+        }
+        int elbow = leg.elbow;
+        if (elbow >= 0 && elbow < n) {
+            double s = leg.elbowForwardSign >= 0.0D ? 1.0D : -1.0D;
+            if (s > 0.0D) {
+                lo[elbow] = base[elbow] - ELBOW_NEAR_REST;
+                hi[elbow] = base[elbow] + ELBOW_LIMIT;
+            } else {
+                lo[elbow] = base[elbow] - ELBOW_LIMIT;
+                hi[elbow] = base[elbow] + ELBOW_NEAR_REST;
+            }
+            pref[elbow] = base[elbow] + s * 0.5D;
+        }
+        int shoulder = leg.shoulder;
+        if (shoulder >= 0 && shoulder < n && leg.armForwardSign != 0.0D) {
+            pref[shoulder] = base[shoulder] + Math.signum(leg.armForwardSign) * 0.4D;
+        }
+
+        double[] seed = initialAngles != null && initialAngles.length == n ? initialAngles : built.angles;
+        double[] angles = new double[n];
+        for (int i = 0; i < n; i++) {
+            angles[i] = clamp(seed[i], lo[i], hi[i]);
+        }
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        double[] u = new double[3];
+        double[] rotation = new double[3];
+        double[] m = new double[9];
+        double[] y = new double[3];
+        double[] z = new double[n];
+        double[] jz = new double[3];
+        double[] yz = new double[3];
+
+        for (int it = 0; it < ITERATIONS; it++) {
+            kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
+            double dx = target[0] - p[0];
+            double dy = target[1] - p[1];
+            double dz = target[2] - p[2];
+            double targetLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (targetLen < 1.0E-6D) {
+                break;
+            }
+            u[0] = dx / targetLen;
+            u[1] = dy / targetLen;
+            u[2] = dz / targetLen;
+
+            double dot = clamp(d[0] * u[0] + d[1] * u[1] + d[2] * u[2], -1.0D, 1.0D);
+            double cx = d[1] * u[2] - d[2] * u[1];
+            double cy = d[2] * u[0] - d[0] * u[2];
+            double cz = d[0] * u[1] - d[1] * u[0];
+            double sin = Math.sqrt(cx * cx + cy * cy + cz * cz);
+            double angle = Math.atan2(sin, dot);
+            if (angle < ANGLE_EPSILON) {
+                break;
+            }
+            if (sin > 1.0E-5D) {
+                double scale = angle / sin;
+                rotation[0] = cx * scale;
+                rotation[1] = cy * scale;
+                rotation[2] = cz * scale;
+            } else if (dot < 0.0D) {
+                // Anti-parallel: rotate half a turn around a joint axis perpendicular to d.
+                double[] bestAxis = null;
+                double bestPerp = 0.0D;
+                for (int i = 0; i < n; i++) {
+                    double da = axes[i][0] * d[0] + axes[i][1] * d[1] + axes[i][2] * d[2];
+                    double perp = Math.max(0.0D, 1.0D - da * da);
+                    if (perp > bestPerp) {
+                        bestPerp = perp;
+                        bestAxis = axes[i];
+                    }
+                }
+                if (bestAxis == null || bestPerp < 1.0E-6D) {
+                    break;
+                }
+                double da = bestAxis[0] * d[0] + bestAxis[1] * d[1] + bestAxis[2] * d[2];
+                double ax = bestAxis[0] - d[0] * da;
+                double ay = bestAxis[1] - d[1] * da;
+                double az = bestAxis[2] - d[2] * da;
+                double al = Math.sqrt(ax * ax + ay * ay + az * az);
+                if (al < 1.0E-6D) {
+                    break;
+                }
+                double k = Math.PI / al;
+                rotation[0] = ax * k;
+                rotation[1] = ay * k;
+                rotation[2] = az * k;
+            } else {
+                break;
+            }
+
+            double m00 = DAMPING2;
+            double m01 = 0.0D;
+            double m02 = 0.0D;
+            double m11 = DAMPING2;
+            double m12 = 0.0D;
+            double m22 = DAMPING2;
+            for (int i = 0; i < n; i++) {
+                double a0 = axes[i][0];
+                double a1 = axes[i][1];
+                double a2 = axes[i][2];
+                m00 += a0 * a0;
+                m01 += a0 * a1;
+                m02 += a0 * a2;
+                m11 += a1 * a1;
+                m12 += a1 * a2;
+                m22 += a2 * a2;
+            }
+            m[0] = m00;
+            m[1] = m01;
+            m[2] = m02;
+            m[3] = m01;
+            m[4] = m11;
+            m[5] = m12;
+            m[6] = m02;
+            m[7] = m12;
+            m[8] = m22;
+            if (!solve3(m, rotation, y)) {
+                break;
+            }
+
+            double jz0 = 0.0D;
+            double jz1 = 0.0D;
+            double jz2 = 0.0D;
+            for (int i = 0; i < n; i++) {
+                z[i] = POSTURE_GAIN * (pref[i] - angles[i]);
+                jz0 += axes[i][0] * z[i];
+                jz1 += axes[i][1] * z[i];
+                jz2 += axes[i][2] * z[i];
+            }
+            jz[0] = jz0;
+            jz[1] = jz1;
+            jz[2] = jz2;
+            boolean hasNull = solve3(m, jz, yz);
+
+            for (int i = 0; i < n; i++) {
+                double delta = axes[i][0] * y[0] + axes[i][1] * y[1] + axes[i][2] * y[2];
+                if (hasNull) {
+                    double projected = axes[i][0] * yz[0] + axes[i][1] * yz[1] + axes[i][2] * yz[2];
+                    delta += z[i] - projected;
+                }
+                delta = clamp(delta, -ITERATION_DELTA_LIMIT, ITERATION_DELTA_LIMIT);
+                angles[i] = clamp(angles[i] + delta, lo[i], hi[i]);
+            }
+        }
+        return angles;
+    }
+
+    private static void kinematics(BuiltLeg built, double[] angles, double[] handRest, double[] facingRest,
+                                   double[] p, double[] d, double[][] pts, double[][] axes) {
+        int n = angles.length;
+        for (int i = 0; i < n; i++) {
+            double[] rp = built.restPivots[i];
+            pts[i][0] = rp[0];
+            pts[i][1] = rp[1];
+            pts[i][2] = rp[2];
+            double[] ra = built.restAxes[i];
+            double len = Math.sqrt(ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2]);
+            double inv = len > 1.0E-12D ? 1.0D / len : 1.0D;
+            axes[i][0] = ra[0] * inv;
+            axes[i][1] = ra[1] * inv;
+            axes[i][2] = ra[2] * inv;
+        }
+        p[0] = handRest[0];
+        p[1] = handRest[1];
+        p[2] = handRest[2];
+        double fLen = Math.sqrt(facingRest[0] * facingRest[0] + facingRest[1] * facingRest[1]
+                + facingRest[2] * facingRest[2]);
+        double fInv = fLen > 1.0E-12D ? 1.0D / fLen : 1.0D;
+        d[0] = facingRest[0] * fInv;
+        d[1] = facingRest[1] * fInv;
+        d[2] = facingRest[2] * fInv;
+
+        for (int i = 0; i < n; i++) {
+            double a = angles[i];
+            if (a == 0.0D) {
+                continue;
+            }
+            double c = Math.cos(a);
+            double s = Math.sin(a);
+            rotateAbout(p, pts[i], axes[i], c, s);
+            rotateVec(d, axes[i], c, s);
+            for (int j = i + 1; j < n; j++) {
+                rotateAbout(pts[j], pts[i], axes[i], c, s);
+                rotateVec(axes[j], axes[i], c, s);
+            }
+        }
+    }
+
+    private static void rotateAbout(double[] point, double[] pivot, double[] axis, double c, double s) {
+        double vx = point[0] - pivot[0];
+        double vy = point[1] - pivot[1];
+        double vz = point[2] - pivot[2];
+        double kx = axis[0];
+        double ky = axis[1];
+        double kz = axis[2];
+        double cx = ky * vz - kz * vy;
+        double cy = kz * vx - kx * vz;
+        double cz = kx * vy - ky * vx;
+        double kdv = kx * vx + ky * vy + kz * vz;
+        point[0] = pivot[0] + vx * c + cx * s + kx * kdv * (1.0D - c);
+        point[1] = pivot[1] + vy * c + cy * s + ky * kdv * (1.0D - c);
+        point[2] = pivot[2] + vz * c + cz * s + kz * kdv * (1.0D - c);
+    }
+
+    private static void rotateVec(double[] v, double[] axis, double c, double s) {
+        double vx = v[0];
+        double vy = v[1];
+        double vz = v[2];
+        double kx = axis[0];
+        double ky = axis[1];
+        double kz = axis[2];
+        double cx = ky * vz - kz * vy;
+        double cy = kz * vx - kx * vz;
+        double cz = kx * vy - ky * vx;
+        double kdv = kx * vx + ky * vy + kz * vz;
+        v[0] = vx * c + cx * s + kx * kdv * (1.0D - c);
+        v[1] = vy * c + cy * s + ky * kdv * (1.0D - c);
+        v[2] = vz * c + cz * s + kz * kdv * (1.0D - c);
+    }
+
+    private static boolean solve3(double[] m, double[] b, double[] out) {
+        double a = m[0];
+        double bb = m[1];
+        double c = m[2];
+        double d = m[3];
+        double e = m[4];
+        double f = m[5];
+        double g = m[6];
+        double h = m[7];
+        double i = m[8];
+        double det = a * (e * i - f * h) - bb * (d * i - f * g) + c * (d * h - e * g);
+        if (Math.abs(det) < 1.0E-12D) {
+            return false;
+        }
+        out[0] = ((e * i - f * h) * b[0] + (c * h - bb * i) * b[1] + (bb * f - c * e) * b[2]) / det;
+        out[1] = ((f * g - d * i) * b[0] + (a * i - c * g) * b[1] + (c * d - a * f) * b[2]) / det;
+        out[2] = ((d * h - e * g) * b[0] + (bb * g - a * h) * b[1] + (a * e - bb * d) * b[2]) / det;
+        return true;
+    }
+
+    @Nullable
+    private static HandInfo handInfo(WalkerCoreBlockEntity core, LegRuntime leg) {
+        if (core == null || leg == null || leg.built == null || !leg.arm || core.getLevel() == null) {
+            return null;
+        }
+        if (leg.built.segments.isEmpty() || leg.built.joints.isEmpty()
+                || leg.built.angles.length != leg.built.joints.size()) {
+            return null;
+        }
+        HandInfo cached = HAND_CACHE.get(leg);
+        if (cached != null) {
+            BlockState state = core.getLevel().getBlockState(cached.plotPos);
+            if (state.getBlock() instanceof WalkerHandBlock) {
+                Direction facing = state.getValue(WalkerHandBlock.FACING);
+                return facing == cached.facing ? cached : new HandInfo(cached.plotPos, cached.restCenter, facing);
+            }
+            HAND_CACHE.remove(leg);
+        }
+        if (NO_HAND.contains(leg)) {
+            return null;
+        }
+        BlockPos found = findHandPlot(core.getLevel(), leg);
+        if (found == null) {
+            NO_HAND.add(leg);
+            return null;
+        }
+        BlockState state = core.getLevel().getBlockState(found);
+        if (!(state.getBlock() instanceof WalkerHandBlock)) {
+            NO_HAND.add(leg);
+            return null;
+        }
+        Vec3 footPlot = leg.built.footPlot;
+        double[] restFoot = leg.built.restFoot;
+        double[] restCenter = {
+                restFoot[0] + (found.getX() + 0.5D) - footPlot.x,
+                restFoot[1] + (found.getY() + 0.5D) - footPlot.y,
+                restFoot[2] + (found.getZ() + 0.5D) - footPlot.z
+        };
+        HandInfo info = new HandInfo(found.immutable(), restCenter, state.getValue(WalkerHandBlock.FACING));
+        HAND_CACHE.put(leg, info);
+        return info;
+    }
+
+    @Nullable
+    private static BlockPos findHandPlot(net.minecraft.world.level.Level level, LegRuntime leg) {
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return null;
+        }
+        UUID lastId = leg.built.segments.get(leg.built.segments.size() - 1);
+        SubLevel sub = container.getSubLevel(lastId);
+        if (sub == null || sub.isRemoved()) {
+            return null;
+        }
+        BoundingBox3ic box = sub.getPlot().getBoundingBox();
+        if (box == null) {
+            return null;
+        }
+        for (int x = box.minX(); x <= box.maxX(); x++) {
+            for (int y = box.minY(); y <= box.maxY(); y++) {
+                for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level.getBlockState(pos).getBlock() instanceof WalkerHandBlock) {
+                        return pos;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Matches Let it Walk's package-private WalkerBrain.findArmJoints: locates
+     * the arm's pitching shoulder and elbow joints and their forward signs.
+     */
+    private static void findArmJoints(LegRuntime arm, Vec3 fwdPlot) {
+        BuiltLeg built = arm.built;
+        double[] base = built.restOffsets.length == built.angles.length
+                ? built.restOffsets.clone() : built.angles.clone();
+        arm.armBase = base;
+        int n = base.length;
+        double[][] axes = new double[n][];
+        double[][] pts = built.chain.forward(base, axes);
+        double[] tip = pts[n];
+        arm.shoulder = 0;
+        arm.armForwardSign = 0.0D;
+        arm.elbow = -1;
+        for (int i = 0; i < n; i++) {
+            Vec3 along = new Vec3(tip[0] - pts[i][0], tip[1] - pts[i][1], tip[2] - pts[i][2]);
+            Vec3 turn = new Vec3(axes[i][0], axes[i][1], axes[i][2]).cross(along);
+            if (turn.lengthSqr() < 0.25D) {
+                continue;
+            }
+            double forward = turn.normalize().dot(fwdPlot);
+            if (Math.abs(forward) < 0.3D) {
+                continue;
+            }
+            if (arm.armForwardSign == 0.0D) {
+                arm.shoulder = i;
+                arm.armForwardSign = Math.signum(forward);
+            } else if (Vector3d.distance(pts[i][0], pts[i][1], pts[i][2],
+                    pts[arm.shoulder][0], pts[arm.shoulder][1], pts[arm.shoulder][2]) > 1.5D) {
+                arm.elbow = i;
+                arm.elbowForwardSign = Math.signum(forward);
+                break;
+            }
+        }
+    }
+
+    private static boolean finite(Vec3 v) {
+        return Double.isFinite(v.x) && Double.isFinite(v.y) && Double.isFinite(v.z);
+    }
+
+    private static boolean allFinite(double[] values) {
+        for (double value : values) {
+            if (!Double.isFinite(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Angle between the hand's FACING aim axis and the direction from the hand
+     * to the target for the given joint angles.
+     */
+    private static double orientationError(BuiltLeg built, double[] angles, double[] handRest,
+                                           double[] facingRest, double[] target) {
+        int n = angles.length;
+        if (n == 0) {
+            return Math.PI;
+        }
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
+        double dx = target[0] - p[0];
+        double dy = target[1] - p[1];
+        double dz = target[2] - p[2];
+        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1.0E-6D) {
+            return 0.0D;
+        }
+        double dot = clamp((d[0] * dx + d[1] * dy + d[2] * dz) / len, -1.0D, 1.0D);
+        return Math.acos(dot);
+    }
+
+    private static void clearAimTracking(WalkerCoreBlockEntity be) {
+        if (be == null) {
+            return;
+        }
+        for (LegRuntime leg : be.legs) {
+            if (leg == null) {
+                continue;
+            }
+            ACTIVE_AIMED.remove(leg);
+            AIM_STATES.remove(leg);
+        }
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+}

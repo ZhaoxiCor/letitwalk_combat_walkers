@@ -1,10 +1,12 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairMenu;
 import com.combatwalkers.entity.ControlChairSeatEntity;
+import com.combatwalkers.network.CombatWalkerAimPayload;
 import dev.letitwalk.network.WalkerControlPayload;
 import dev.ryanhcode.sable.index.SableTags;
 import net.minecraft.core.BlockPos;
@@ -56,6 +58,15 @@ public final class ChairGameTests {
 
         UUID walker = UUID.randomUUID();
         chair.linkedWalker = walker;
+        if (chair.isFireControlUnlocked()) {
+            h.fail("control chair fire control must default to locked");
+            return;
+        }
+        if (!chair.setFireControlUnlocked(true) || !chair.isFireControlUnlocked()
+                || chair.setFireControlUnlocked(true)) {
+            h.fail("control chair fire control toggle did not persist in BE state");
+            return;
+        }
         CompoundTag saved = chair.saveWithFullMetadata(level.registryAccess());
         BlockEntity loaded = BlockEntity.loadStatic(pos, state, saved, level.registryAccess());
         if (!(loaded instanceof ControlChairBlockEntity loadedChair)) {
@@ -68,6 +79,10 @@ public final class ChairGameTests {
         }
         if (!walker.equals(loadedChair.linkedWalker)) {
             h.fail("linkedWalker was not preserved: " + loadedChair.linkedWalker);
+            return;
+        }
+        if (!loadedChair.isFireControlUnlocked()) {
+            h.fail("control chair fire control unlock was not preserved");
             return;
         }
 
@@ -98,6 +113,37 @@ public final class ChairGameTests {
         }
         if (!placed.equals(chairMenu.chairPos())) {
             h.fail("ControlChairMenu chairPos mismatch: " + chairMenu.chairPos());
+            return;
+        }
+        if (chairMenu.fireControlUnlocked()) {
+            h.fail("new control chair menu must report fire control locked");
+            return;
+        }
+        placedChair.setFireControlUnlocked(true);
+        if (!chairMenu.fireControlUnlocked()) {
+            h.fail("ControlChairMenu did not reflect chair fire control unlock");
+            return;
+        }
+        TestWalkerCore aimCore = new TestWalkerCore(pos);
+        CombatWalkerAccess aimAccess = (CombatWalkerAccess) aimCore;
+        aimAccess.convertToCombatWalker();
+        Vec3 aimTarget = new Vec3(4.5D, 70.0D, -2.25D);
+        placedChair.setFireControlUnlocked(false);
+        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 100L);
+        if (aimAccess.getAimTarget(100L) != null) {
+            h.fail("locked chair accepted an aim target");
+            return;
+        }
+        placedChair.setFireControlUnlocked(true);
+        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 100L);
+        if (!aimTarget.equals(aimAccess.getAimTarget(105L))) {
+            h.fail("unlocked chair did not store the aim target");
+            return;
+        }
+        placedChair.setFireControlUnlocked(false);
+        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 101L);
+        if (aimAccess.getAimTarget(101L) != null) {
+            h.fail("locking fire control did not clear the stored aim target");
             return;
         }
 
@@ -306,7 +352,7 @@ public final class ChairGameTests {
         });
     }
 
-    private static final class TestWalkerCore extends dev.letitwalk.content.WalkerCoreBlockEntity {
+    private static class TestWalkerCore extends dev.letitwalk.content.WalkerCoreBlockEntity {
         private TestWalkerCore(BlockPos pos) {
             super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos, dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
         }

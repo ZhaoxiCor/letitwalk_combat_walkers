@@ -3,6 +3,7 @@ package com.combatwalkers.mixin;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.FlightControlFlags;
+import com.combatwalkers.content.WalkerArmAim;
 import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -387,6 +388,14 @@ public abstract class WalkerBrainMixin {
     private static void cbw$phaseLockHighGearArmSwing(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                       Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                       long time, double run, CallbackInfo ci) {
+        cbw$phaseLockHighGearArmSwingInternal(be, legs, pose, core, fwd, facing, time, run);
+        WalkerArmAim.apply(be, pose, core, facing, time);
+    }
+
+    @Unique
+    private static void cbw$phaseLockHighGearArmSwingInternal(WalkerCoreBlockEntity be, List<LegRuntime> legs,
+                                                              Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
+                                                              long time, double run) {
         if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
                 || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()) {
             return;

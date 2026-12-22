@@ -38,7 +38,7 @@ public class CombatWalkerControllerScreen extends Screen implements MenuAccess<C
     private static final int DONE_W = 120;
     private static final int DONE_H = 18;
     private static final int DONE_X = (GUI_W - DONE_W) / 2;
-    private static final int DONE_Y = 224;
+    private static final int DONE_Y = 226;
 
     private final CombatWalkerControllerMenu menu;
     private boolean constructionMode;

@@ -17,6 +17,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -47,6 +48,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private CombatWalkerState cbw$combatState;
     @Unique
     private int cbw$combatSyncTicks;
+    @Unique
+    @Nullable
+    private Vec3 cbw$aimTarget;
+    @Unique
+    private long cbw$aimTime = Long.MIN_VALUE;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -261,6 +267,31 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             return;
         }
         ((WalkerCoreBlockEntity) (Object) this).syncToClients();
+    }
+
+    @Override
+    @Unique
+    public void setAimTarget(@Nullable Vec3 target, long gameTime) {
+        cbw$aimTarget = target;
+        cbw$aimTime = target == null ? Long.MIN_VALUE : gameTime;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public Vec3 getAimTarget(long gameTime) {
+        if (cbw$aimTarget == null || cbw$aimTime == Long.MIN_VALUE || gameTime < cbw$aimTime
+                || gameTime - cbw$aimTime > CombatWalkerAccess.AIM_TIMEOUT_TICKS) {
+            return null;
+        }
+        return cbw$aimTarget;
+    }
+
+    @Override
+    @Unique
+    public void clearAimTarget() {
+        cbw$aimTarget = null;
+        cbw$aimTime = Long.MIN_VALUE;
     }
 
     @Override

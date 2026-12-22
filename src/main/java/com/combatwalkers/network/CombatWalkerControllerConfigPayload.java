@@ -20,7 +20,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
  * Client -> server: the combat walker controller GUI changed the construction
- * mode and/or the torso height stabilization pose setting.
+ * mode and/or pose setting.
  */
 public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolean constructionMode,
                                                   boolean torsoHeightStabilization) implements CustomPacketPayload {

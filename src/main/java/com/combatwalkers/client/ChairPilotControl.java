@@ -1,9 +1,12 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
+import com.combatwalkers.network.CombatWalkerAimPayload;
+import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -147,6 +150,7 @@ public final class ChairPilotControl {
             int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
                     WalkerControlPayload.BLOCK, ""));
+            PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
             if (!lastSentFaces.isEmpty()) {
                 PacketDistributor.sendToServer(new FaceActivationPayload(active, List.of()));
             }
@@ -210,6 +214,14 @@ public final class ChairPilotControl {
         return active != null && mc.level != null
                 && mc.level.getBlockEntity(active) instanceof PilotControlsBlockEntity controls
                 ? controls : null;
+    }
+
+    @Nullable
+    private static ControlChairBlockEntity activeControlChair() {
+        Minecraft mc = Minecraft.getInstance();
+        return active != null && mc.level != null
+                && mc.level.getBlockEntity(active) instanceof ControlChairBlockEntity chair
+                ? chair : null;
     }
 
     private static PilotStatusPayload status() {
@@ -333,6 +345,19 @@ public final class ChairPilotControl {
                                 : "message.letitwalk_combat_walkers.jet_assist_steer.off"), true);
                 messageTimer = 60;
             }
+            if (isEdge(PilotFunction.FIRE_CONTROL_TOGGLE)) {
+                ControlChairBlockEntity chair = activeControlChair();
+                if (chair != null) {
+                    boolean unlocked = !chair.isFireControlUnlocked();
+                    chair.setFireControlUnlocked(unlocked);
+                    CombatWalkerPilotHud.applyFireControlUnlocked(unlocked);
+                    PacketDistributor.sendToServer(new ControlChairConfigPayload(active, unlocked));
+                    mc.player.displayClientMessage(Component.translatable(unlocked
+                            ? "message.letitwalk_combat_walkers.fire_control.unlocked"
+                            : "message.letitwalk_combat_walkers.fire_control.locked"), true);
+                    messageTimer = 60;
+                }
+            }
             if (isEdge(PilotFunction.LEAN_MODE)) {
                 turnMode = !turnMode;
                 turnPending = 0.0;
@@ -421,6 +446,13 @@ public final class ChairPilotControl {
             lastRoll = roll;
             lastPitch = pitch;
             sinceSend = 0;
+        }
+
+        Vec3 aimTarget = CrosshairTarget.pick(mc, active);
+        if (aimTarget != null) {
+            PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, true, aimTarget));
+        } else {
+            PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
         }
 
         pilotTicks++;

@@ -167,7 +167,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     /**
      * Applies a server sync payload on the client menu.
      */
-    public void applySyncedState(boolean constructionMode, boolean torsoHeightStabilization, boolean destroyed,
+    public void applySyncedState(boolean constructionMode, boolean torsoHeightStabilization,
+                                 boolean destroyed,
                                  double armor, double maxArmor, double shield, double maxShield,
                                  double capacitance, double maxCapacitance, double cpu, double maxCpu,
                                  double powerGrid, double maxPowerGrid, double heat, double maxHeat) {
@@ -176,7 +177,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                 cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat);
     }
 
-    private boolean applyState(boolean constructionMode, boolean torsoHeightStabilization, boolean destroyed,
+    private boolean applyState(boolean constructionMode, boolean torsoHeightStabilization,
+                               boolean destroyed,
                                double armor, double maxArmor, double shield, double maxShield,
                                double capacitance, double maxCapacitance, double cpu, double maxCpu,
                                double powerGrid, double maxPowerGrid, double heat, double maxHeat) {
@@ -214,7 +216,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     }
 
     public CombatWalkerControllerSyncPayload syncPayload() {
-        return new CombatWalkerControllerSyncPayload(pos, constructionMode, torsoHeightStabilization, destroyed,
+        return new CombatWalkerControllerSyncPayload(pos, constructionMode, torsoHeightStabilization,
+                destroyed,
                 armor, maxArmor, shield, maxShield, capacitance, maxCapacitance,
                 cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat);
     }
