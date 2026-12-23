@@ -143,8 +143,8 @@ public final class PoseWalkGameTests {
                         + " off=" + offLean);
                 return;
             }
-            if (offLean > 0.08) {
-                h.fail("high-speed forward torso lean excessive with stabilization off: on=" + onLean
+            if (offLean < 0.07 || offLean > 0.11) {
+                h.fail("gear 5 forward torso lean outside five degree target: on=" + onLean
                         + " off=" + offLean);
                 return;
             }
@@ -213,7 +213,7 @@ public final class PoseWalkGameTests {
                         + " off=" + off.horizontalMoved());
                 return;
             }
-            if (off.movedPerStep() < on.movedPerStep() * 1.3) {
+            if (off.movedPerStep() < on.movedPerStep() * 1.25) {
                 h.fail("gear 4 stride did not grow with stabilization off: on="
                         + on.movedPerStep() + " off=" + off.movedPerStep());
                 return;
@@ -226,6 +226,10 @@ public final class PoseWalkGameTests {
             if (offLean < 0.04 || offLean < onLean + 0.03 || offLean > 0.08) {
                 h.fail("gear 4 forward torso lean out of range with stabilization off: on=" + onLean
                         + " off=" + offLean);
+                return;
+            }
+            if (off.maxFootAhead < 3.2 || off.maxFootAhead > 4.0) {
+                h.fail("gear 4 forward foot reach outside target range: " + off.maxFootAhead);
                 return;
             }
             if (off.maxFootAhead < on.maxFootAhead * 1.15) {

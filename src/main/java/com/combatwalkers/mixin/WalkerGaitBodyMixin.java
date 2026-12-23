@@ -16,8 +16,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 
 /**
- * Adds a modest smooth forward torso lean (max 3.5 degrees) at high biped walking speed
- * when the chair's torso height stabilization is off. Does nothing when stabilization is on.
+ * Adds a modest smooth forward torso lean (max 3.5 degrees, 5 degrees in gear 5) at high
+ * biped walking speed when the chair's torso height stabilization is off. Does nothing
+ * when stabilization is on.
  */
 @Mixin(WalkerGaitBody.class)
 public abstract class WalkerGaitBodyMixin {
@@ -27,6 +28,8 @@ public abstract class WalkerGaitBodyMixin {
     private static final double CBW_LEAN_FULL_SPEED = 7.0;
     @Unique
     private static final double CBW_MAX_FORWARD_LEAN = Math.toRadians(3.5);
+    @Unique
+    private static final double CBW_GEAR5_MAX_FORWARD_LEAN = Math.toRadians(5.0);
     @Unique
     private static final double CBW_TURN_YAW_DAMP = 0.65;
     @Unique
@@ -53,7 +56,8 @@ public abstract class WalkerGaitBodyMixin {
         double leanFactor = Math.max(0.0, Math.min(1.0,
                 (forwardSpeed - CBW_LEAN_START_SPEED) / (CBW_LEAN_FULL_SPEED - CBW_LEAN_START_SPEED)));
         // Negative pitch rotates the local up vector toward the facing direction (forward lean).
-        be.motionPitch -= leanFactor * CBW_MAX_FORWARD_LEAN;
+        double maxLean = be.gear >= 4 ? CBW_GEAR5_MAX_FORWARD_LEAN : CBW_MAX_FORWARD_LEAN;
+        be.motionPitch -= leanFactor * maxLean;
     }
 
     /**

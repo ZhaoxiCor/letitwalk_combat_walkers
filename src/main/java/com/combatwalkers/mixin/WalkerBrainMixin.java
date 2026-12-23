@@ -65,9 +65,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_GEAR35_ELBOW_AHEAD_SCALE = 0.45;
     @Unique
-    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 1.65;
+    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 1.0;
     @Unique
-    private static final double CBW_GEAR4_HALF_STRIDE_SCALE = 1.5;
+    private static final double CBW_GEAR4_HALF_STRIDE_SCALE = 1.12;
     @Unique
     private static final double CBW_GEAR5_STRIDE_TRIGGER_SCALE = 2.7;
     @Unique
