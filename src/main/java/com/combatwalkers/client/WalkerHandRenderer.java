@@ -3,9 +3,12 @@ package com.combatwalkers.client;
 import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.core.Direction;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Matrix3f;
 import org.joml.Quaternionf;
@@ -51,6 +54,17 @@ public class WalkerHandRenderer implements BlockEntityRenderer<WalkerHandBlockEn
         ps.translate(-0.5F, -0.5F, -0.5F);
 
         WalkerHandModels.draw(ps, buffers, light, overlay, WalkerHandModels.PALM);
+
+        ItemStack heldWeapon = be.heldWeapon();
+        if (!heldWeapon.isEmpty()) {
+            ps.pushPose();
+            // Item model geometry uses +Z as muzzle and is centred on x = 0.5;
+            // align grip with the palm centre and extend the muzzle forward.
+            ps.translate(0.0F, 0.16F, 0.30F);
+            Minecraft.getInstance().getItemRenderer().renderStatic(heldWeapon, ItemDisplayContext.NONE,
+                    light, overlay, ps, buffers, be.getLevel(), 0);
+            ps.popPose();
+        }
 
         for (float cx : FINGER_X) {
             ps.pushPose();

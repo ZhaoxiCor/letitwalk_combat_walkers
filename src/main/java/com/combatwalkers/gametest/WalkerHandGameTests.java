@@ -9,6 +9,8 @@ import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandPlacement;
 import com.combatwalkers.content.WalkerJetEnhancements;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.letitwalk.ModContent;
+import dev.letitwalk.content.LegJointBlock;
 import dev.letitwalk.content.SimpleFacingBlock;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
@@ -178,6 +180,81 @@ public final class WalkerHandGameTests {
                 return;
             }
             forceChunks(level, pad, false);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 600, batch = "walker_hand")
+    public static void walkerHandPlacementDirectlyOnArmHinge(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 68);
+        BlockPos at = pad.above();
+        int groundY = pad.getY() + 1;
+        BlockPos corePos = DemoWalkers.place(level, at, Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, groundY);
+        Player player = h.makeMockPlayer(GameType.SURVIVAL);
+
+        BlockPos armEndA = giantAt(at, groundY, 5, -5, 0);
+        BlockPos armEndB = giantAt(at, groundY, -5, -5, 0);
+        BlockPos handPosA = armEndA.relative(Direction.DOWN);
+        BlockPos handPosB = armEndB.relative(Direction.DOWN);
+        BlockState hinge = ModContent.LEG_HINGE.get().defaultBlockState()
+                .setValue(LegJointBlock.FACING, Direction.DOWN);
+        level.setBlock(armEndA, hinge, 3);
+        level.setBlock(armEndB, hinge, 3);
+
+        BlockState placementA = placementState(player, armEndA, Direction.DOWN);
+        BlockState placementB = placementState(player, armEndB, Direction.DOWN);
+        if (placementA == null || placementB == null
+                || placementA.getValue(WalkerHandBlock.FACING) != Direction.DOWN
+                || placementB.getValue(WalkerHandBlock.FACING) != Direction.DOWN) {
+            h.fail("hand placement rejected directly on arm leg_hinge: A=" + placementA + " B=" + placementB);
+            return;
+        }
+        level.setBlock(handPosA, placementA, 3);
+
+        Component assembleResult = WalkerAssembler.assemble(level, corePos);
+        if (assembleResult == null) {
+            h.fail("walker assembly with hand-on-hinge returned no result");
+            return;
+        }
+        if (assembleResult.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembleResult.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly with hand-on-hinge failed: " + assembleResult.getString());
+            return;
+        }
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel walker = find(h, pad);
+            WalkerCoreBlockEntity core = walker == null ? null : coreAt(level, walker);
+            if (core == null) {
+                h.fail("assembled walker missing after hand-on-hinge assembly");
+                return;
+            }
+            int arms = 0;
+            int hands = 0;
+            LegRuntime handlessArm = null;
+            for (LegRuntime leg : core.legs) {
+                if (!leg.arm) {
+                    continue;
+                }
+                arms++;
+                if (WalkerArmAim.handPlot(core, leg) != null) {
+                    hands++;
+                } else {
+                    handlessArm = leg;
+                }
+            }
+            if (arms != 2 || hands != 1 || handlessArm == null) {
+                h.fail("hand directly on arm hinge did not assemble as arm end: arms=" + arms
+                        + " hands=" + hands);
+                return;
+            }
+            if (!assembledArmTipAcceptsHand(level, handlessArm)) {
+                h.fail("assembled arm hinge rejected direct hand placement");
+                return;
+            }
             h.succeed();
         });
     }

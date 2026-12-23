@@ -5,15 +5,19 @@ import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.network.CombatWalkerAimPayload;
+import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
+import com.combatwalkers.network.CombatWalkerTracerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
+import com.combatwalkers.network.WeaponProxyLayoutPayload;
 import dev.letitwalk.ModContent;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.api.distmarker.Dist;
@@ -34,17 +38,21 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
         modBus.addListener(CombatWalkerAimPayload::register);
+        modBus.addListener(CombatWalkerFirePayload::register);
         modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
         modBus.addListener(CombatWalkerPilotHudPayload::register);
+        modBus.addListener(CombatWalkerTracerPayload::register);
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
         modBus.addListener(ControlChairConfigPayload::register);
+        modBus.addListener(WeaponProxyLayoutPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerWeaponProxyMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onBreak);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
@@ -59,7 +67,10 @@ public final class CombatWalkersMod {
         if (event.getTabKey().equals(ModContent.TAB.getKey())) {
             event.accept(ModRegistry.CONTROL_CHAIR_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_ITEM.get());
             event.accept(ModRegistry.WALKER_HAND_ITEM.get());
+            event.accept(ModRegistry.TRAINING_SMG.get());
+            event.accept(ModRegistry.TRAINING_AUTOCANNON.get());
         }
     }
 

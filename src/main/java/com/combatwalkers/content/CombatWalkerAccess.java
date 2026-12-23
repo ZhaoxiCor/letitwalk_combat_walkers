@@ -51,4 +51,35 @@ public interface CombatWalkerAccess {
     default boolean damageCombatWalker(float amount) {
         return damageCombatWalker(amount, null);
     }
+
+    /**
+     * Per-hand weapon configuration (weapon item, ammo filters and supplied ammo),
+     * or null when the walker has never been configured.
+     */
+    @Nullable
+    default WalkerWeaponState getWeaponState() {
+        return null;
+    }
+
+    /**
+     * Returns the weapon configuration, creating it on first use.
+     */
+    @Nullable
+    default WalkerWeaponState getOrCreateWeaponState() {
+        return getWeaponState();
+    }
+
+    int FIRE_TIMEOUT_TICKS = 10;
+
+    /**
+     * Stores the pilot's current mouse fire buttons (left/right hand) transiently.
+     */
+    void setFireHeld(boolean left, boolean right, long gameTime);
+
+    /**
+     * @param rightHand true for mech-right (right mouse), false for mech-left (left mouse)
+     */
+    boolean isFireHeld(boolean rightHand, long gameTime);
+
+    void clearFireHeld();
 }

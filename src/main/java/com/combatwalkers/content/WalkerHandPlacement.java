@@ -55,9 +55,15 @@ public final class WalkerHandPlacement {
             return false;
         }
         BlockState supportState = level.getBlockState(support);
+        boolean supportJoint = supportState.getBlock() instanceof LegJointBlock;
         if (!assemblable(supportState)
-                || supportState.getBlock() instanceof LegJointBlock
                 || supportState.getBlock() instanceof WalkerHandBlock) {
+            return false;
+        }
+        // A hand may sit directly on the outward-facing side of an arm's
+        // terminal leg_hinge, so the hinge itself is the support block.
+        if (supportJoint
+                && !pos.equals(support.relative(supportState.getValue(LegJointBlock.FACING)))) {
             return false;
         }
         // Assembled walkers store each limb segment in its own Sable sub-level plot.
@@ -105,7 +111,7 @@ public final class WalkerHandPlacement {
                 }
             }
         }
-        return isTip(target, pos, support);
+        return isTip(target, pos, support, supportJoint);
     }
 
     /**
@@ -233,9 +239,22 @@ public final class WalkerHandPlacement {
         return maxDist >= 0.0D && supportDist >= maxDist - 1.0E-4D;
     }
 
-    private static boolean isTip(Chain chain, BlockPos pos, BlockPos support) {
+    private static boolean isTip(Chain chain, BlockPos pos, BlockPos support, boolean supportJoint) {
         Set<BlockPos> last = chain.segments.get(chain.segments.size() - 1);
         BlockPos entry = chain.entries.get(chain.entries.size() - 1);
+        if (supportJoint) {
+            // The candidate hand forms its own final segment after the
+            // terminal joint: ... previous segment (contains hinge) -> hand.
+            if (!last.contains(pos) || last.size() != 1 || !entry.equals(pos)) {
+                return false;
+            }
+            if (chain.segments.size() >= 2) {
+                Set<BlockPos> previous = chain.segments.get(chain.segments.size() - 2);
+                return previous.contains(support);
+            }
+            // Arm consisting of the root hinge attached directly to the hull.
+            return true;
+        }
         if (!last.contains(support)) {
             return false;
         }
