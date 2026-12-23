@@ -3,10 +3,18 @@ package com.combatwalkers;
 import com.combatwalkers.content.CombatWalkerControllerBlock;
 import com.combatwalkers.content.CombatWalkerControllerItem;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerWeaponProxyBlock;
+import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
+import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
+import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.content.TrainingAutocannonItem;
+import com.combatwalkers.content.TrainingAutocannonProjectile;
+import com.combatwalkers.content.TrainingMachineGunProjectile;
+import com.combatwalkers.content.TrainingSmgItem;
 import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.combatwalkers.content.WalkerHandItem;
@@ -27,6 +35,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile;
 
 public final class ModRegistry {
     public static final String MOD_ID = "letitwalk_combat_walkers";
@@ -64,6 +73,19 @@ public final class ModRegistry {
             "combat_walker_controller",
             () -> new CombatWalkerControllerItem(COMBAT_WALKER_CONTROLLER.get(), new Item.Properties()));
 
+    public static final DeferredBlock<CombatWalkerWeaponProxyBlock> COMBAT_WALKER_WEAPON_PROXY = BLOCKS.register(
+            "combat_walker_weapon_proxy",
+            () -> new CombatWalkerWeaponProxyBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops()
+                    .noOcclusion()));
+
+    public static final DeferredItem<CombatWalkerWeaponProxyItem> COMBAT_WALKER_WEAPON_PROXY_ITEM = ITEMS.register(
+            "combat_walker_weapon_proxy",
+            () -> new CombatWalkerWeaponProxyItem(COMBAT_WALKER_WEAPON_PROXY.get(), new Item.Properties()));
+
     public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
             "walker_hand",
             () -> new WalkerHandBlock(BlockBehaviour.Properties.of()
@@ -77,6 +99,14 @@ public final class ModRegistry {
             "walker_hand",
             () -> new WalkerHandItem(WALKER_HAND.get(), new Item.Properties()));
 
+    public static final DeferredItem<TrainingSmgItem> TRAINING_SMG = ITEMS.register(
+            "training_smg",
+            () -> new TrainingSmgItem(new Item.Properties().stacksTo(1)));
+
+    public static final DeferredItem<TrainingAutocannonItem> TRAINING_AUTOCANNON = ITEMS.register(
+            "training_autocannon",
+            () -> new TrainingAutocannonItem(new Item.Properties().stacksTo(1)));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(
                     "walker_hand",
@@ -87,6 +117,12 @@ public final class ModRegistry {
                     "combat_walker_control_chair",
                     () -> BlockEntityType.Builder.of(ControlChairBlockEntity::new, CONTROL_CHAIR.get()).build(null));
 
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CombatWalkerWeaponProxyBlockEntity>>
+            COMBAT_WALKER_WEAPON_PROXY_BE = BLOCK_ENTITIES.register(
+            "combat_walker_weapon_proxy",
+            () -> BlockEntityType.Builder.of(CombatWalkerWeaponProxyBlockEntity::new,
+                    COMBAT_WALKER_WEAPON_PROXY.get()).build(null));
+
     public static final DeferredHolder<EntityType<?>, EntityType<ControlChairSeatEntity>> CONTROL_CHAIR_SEAT =
             ENTITY_TYPES.register(
                     "control_chair_seat",
@@ -95,6 +131,26 @@ public final class ModRegistry {
                             .clientTrackingRange(10)
                             .updateInterval(10)
                             .build(id("control_chair_seat").toString()));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<TrainingMachineGunProjectile>>
+            TRAINING_MACHINE_GUN_PROJECTILE = ENTITY_TYPES.register(
+            "training_machine_gun_projectile",
+            () -> {
+                EntityType.Builder<TrainingMachineGunProjectile> builder = EntityType.Builder.of(
+                        TrainingMachineGunProjectile::new, MobCategory.MISC);
+                AbstractCannonProjectile.build(builder);
+                return builder.build(id("training_machine_gun_projectile").toString());
+            });
+
+    public static final DeferredHolder<EntityType<?>, EntityType<TrainingAutocannonProjectile>>
+            TRAINING_AUTOCANNON_PROJECTILE = ENTITY_TYPES.register(
+            "training_autocannon_projectile",
+            () -> {
+                EntityType.Builder<TrainingAutocannonProjectile> builder = EntityType.Builder.of(
+                        TrainingAutocannonProjectile::new, MobCategory.MISC);
+                AbstractCannonProjectile.build(builder);
+                return builder.build(id("training_autocannon_projectile").toString());
+            });
 
     public static final DeferredHolder<MenuType<?>, MenuType<ControlChairMenu>> CONTROL_CHAIR_MENU =
             MENUS.register(
@@ -105,6 +161,11 @@ public final class ModRegistry {
             MENUS.register(
                     "combat_walker_controller",
                     () -> IMenuTypeExtension.create(CombatWalkerControllerMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<CombatWalkerWeaponProxyMenu>>
+            COMBAT_WALKER_WEAPON_PROXY_MENU = MENUS.register(
+            "combat_walker_weapon_proxy",
+            () -> IMenuTypeExtension.create(CombatWalkerWeaponProxyMenu::new));
 
     private ModRegistry() {
     }

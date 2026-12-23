@@ -153,10 +153,12 @@ public final class WalkerArmAim {
                 }
             }
             double[] facingRest = {info.facing.getStepX(), info.facing.getStepY(), info.facing.getStepZ()};
+            double muzzle = muzzleOffset(be, info.plotPos);
             double[] solved = solve(built, leg, info.restCenter, facingRest, target,
-                    leg.armBase, aim.angles);
+                    leg.armBase, aim.angles, muzzle);
             if (solved == null || !allFinite(solved)
-                    || orientationError(built, solved, info.restCenter, facingRest, target) > SOLVED_AIM_LIMIT) {
+                    || orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
+                    > SOLVED_AIM_LIMIT) {
                 // Dead zone for this arm (target outside its joint limits or solver
                 // failure): latch the direction, discard the aim pose and let stock
                 // arm motion run instead of forcing/twitching the model.
@@ -272,8 +274,37 @@ public final class WalkerArmAim {
         return new HandPose(new Vec3(p[0], p[1], p[2]), dir.normalize());
     }
 
+    /**
+     * Current fire-control lock origin in core-local rest-frame coordinates:
+     * the hand centre when empty, or the held weapon's muzzle when a weapon
+     * is gripped.
+     */
+    @Nullable
+    public static HandPose currentAimPose(WalkerCoreBlockEntity core, LegRuntime leg) {
+        HandPose hand = currentHandPose(core, leg);
+        if (hand == null) {
+            return null;
+        }
+        BlockPos handPlot = handPlot(core, leg);
+        double offset = handPlot == null ? 0.0D : muzzleOffset(core, handPlot);
+        if (offset == 0.0D) {
+            return hand;
+        }
+        return new HandPose(hand.position().add(hand.direction().scale(offset)), hand.direction());
+    }
+
+    private static double muzzleOffset(WalkerCoreBlockEntity core, BlockPos handPlot) {
+        if (core instanceof CombatWalkerAccess access) {
+            WalkerWeaponState weapons = access.getWeaponState();
+            if (weapons != null) {
+                return WalkerWeaponRules.muzzleOffset(weapons.weapon(handPlot));
+            }
+        }
+        return 0.0D;
+    }
+
     private static double[] solve(BuiltLeg built, LegRuntime leg, double[] handRest, double[] facingRest,
-                                  double[] target, double[] base, double[] initialAngles) {
+                                  double[] target, double[] base, double[] initialAngles, double muzzle) {
         int n = built.joints.size();
         if (n == 0 || handRest.length < 3 || facingRest.length < 3) {
             return null;
@@ -323,9 +354,9 @@ public final class WalkerArmAim {
 
         for (int it = 0; it < ITERATIONS; it++) {
             kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
-            double dx = target[0] - p[0];
-            double dy = target[1] - p[1];
-            double dz = target[2] - p[2];
+            double dx = target[0] - (p[0] + d[0] * muzzle);
+            double dy = target[1] - (p[1] + d[1] * muzzle);
+            double dz = target[2] - (p[2] + d[2] * muzzle);
             double targetLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (targetLen < 1.0E-6D) {
                 break;
@@ -656,7 +687,7 @@ public final class WalkerArmAim {
      * to the target for the given joint angles.
      */
     private static double orientationError(BuiltLeg built, double[] angles, double[] handRest,
-                                           double[] facingRest, double[] target) {
+                                           double[] facingRest, double[] target, double muzzle) {
         int n = angles.length;
         if (n == 0) {
             return Math.PI;
@@ -666,9 +697,9 @@ public final class WalkerArmAim {
         double[] p = new double[3];
         double[] d = new double[3];
         kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
-        double dx = target[0] - p[0];
-        double dy = target[1] - p[1];
-        double dz = target[2] - p[2];
+        double dx = target[0] - (p[0] + d[0] * muzzle);
+        double dy = target[1] - (p[1] + d[1] * muzzle);
+        double dz = target[2] - (p[2] + d[2] * muzzle);
         double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 1.0E-6D) {
             return 0.0D;

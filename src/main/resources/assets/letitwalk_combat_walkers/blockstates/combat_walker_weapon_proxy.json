@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_weapon_proxy"
+    },
+    "facing=east": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_weapon_proxy",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_weapon_proxy",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_weapon_proxy",
+      "y": 270
+    }
+  }
+}

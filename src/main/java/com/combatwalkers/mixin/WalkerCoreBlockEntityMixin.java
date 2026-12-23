@@ -4,6 +4,8 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
+import com.combatwalkers.content.WalkerWeaponCombat;
+import com.combatwalkers.content.WalkerWeaponState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
 import dev.ryanhcode.sable.Sable;
@@ -45,7 +47,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private static final String CBW_COMBAT_STATE_TAG = "cbwCombatState";
     @Unique
+    private static final String CBW_WEAPON_STATE_TAG = "cbwWeaponState";
+    @Unique
     private CombatWalkerState cbw$combatState;
+    @Unique
+    private WalkerWeaponState cbw$weaponState;
     @Unique
     private int cbw$combatSyncTicks;
     @Unique
@@ -53,6 +59,12 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private Vec3 cbw$aimTarget;
     @Unique
     private long cbw$aimTime = Long.MIN_VALUE;
+    @Unique
+    private boolean cbw$fireLeft;
+    @Unique
+    private boolean cbw$fireRight;
+    @Unique
+    private long cbw$fireTime = Long.MIN_VALUE;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -279,6 +291,23 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Override
     @Nullable
     @Unique
+    public WalkerWeaponState getWeaponState() {
+        return cbw$weaponState;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public WalkerWeaponState getOrCreateWeaponState() {
+        if (cbw$weaponState == null) {
+            cbw$weaponState = new WalkerWeaponState();
+        }
+        return cbw$weaponState;
+    }
+
+    @Override
+    @Nullable
+    @Unique
     public Vec3 getAimTarget(long gameTime) {
         if (cbw$aimTarget == null || cbw$aimTime == Long.MIN_VALUE || gameTime < cbw$aimTime
                 || gameTime - cbw$aimTime > CombatWalkerAccess.AIM_TIMEOUT_TICKS) {
@@ -292,6 +321,32 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     public void clearAimTarget() {
         cbw$aimTarget = null;
         cbw$aimTime = Long.MIN_VALUE;
+    }
+
+    @Override
+    @Unique
+    public void setFireHeld(boolean left, boolean right, long gameTime) {
+        cbw$fireLeft = left;
+        cbw$fireRight = right;
+        cbw$fireTime = gameTime;
+    }
+
+    @Override
+    @Unique
+    public boolean isFireHeld(boolean rightHand, long gameTime) {
+        if (cbw$fireTime == Long.MIN_VALUE || gameTime < cbw$fireTime
+                || gameTime - cbw$fireTime > CombatWalkerAccess.FIRE_TIMEOUT_TICKS) {
+            return false;
+        }
+        return rightHand ? cbw$fireRight : cbw$fireLeft;
+    }
+
+    @Override
+    @Unique
+    public void clearFireHeld() {
+        cbw$fireLeft = false;
+        cbw$fireRight = false;
+        cbw$fireTime = Long.MIN_VALUE;
     }
 
     @Override
@@ -347,6 +402,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         if (cbw$prevDashKeyHeld && !self.dashKeyHeld && self.dashReadyAt != cbw$prevDashReadyAt) {
             cbw$combatState.addBurstHeat(cbw$prevDashCharge);
         }
+
+        WalkerWeaponCombat.tick(self);
 
         if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat) {
             self.setChanged();
@@ -409,6 +466,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         } else {
             tag.remove(CBW_COMBAT_STATE_TAG);
         }
+        if (cbw$weaponState != null && !cbw$weaponState.isEmpty()) {
+            tag.put(CBW_WEAPON_STATE_TAG, cbw$weaponState.save(registries));
+        } else {
+            tag.remove(CBW_WEAPON_STATE_TAG);
+        }
     }
 
     @Inject(method = "read", at = @At("TAIL"))
@@ -417,6 +479,9 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
                 || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
         cbw$combatState = tag.contains(CBW_COMBAT_STATE_TAG, 10)
                 ? CombatWalkerState.load(tag.getCompound(CBW_COMBAT_STATE_TAG))
+                : null;
+        cbw$weaponState = tag.contains(CBW_WEAPON_STATE_TAG, 10)
+                ? WalkerWeaponState.load(tag.getCompound(CBW_WEAPON_STATE_TAG), registries)
                 : null;
         cbw$combatSyncTicks = 0;
     }

@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "letitwalk_combat_walkers:walker_hand"
+    "letitwalk_combat_walkers:walker_hand",
+    "letitwalk_combat_walkers:combat_walker_weapon_proxy"
   ]
 }

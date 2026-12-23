@@ -7,6 +7,9 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CombatWalkerTelemetry;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.WalkerFirearm;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.WalkerTracker;
@@ -15,11 +18,13 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -29,14 +34,15 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * Server -> client: live combat walker HUD data and walker front heading for a
- * player seated on a Control Chair. Sent only while seated and only when the
- * payload changes.
+ * Server -> client: live combat walker HUD data, hand weapon state/ammo and
+ * walker front heading for a player seated on a Control Chair. Sent only while
+ * seated and only when the payload changes.
  */
 public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolean fireControlUnlocked,
                                           double armor, double maxArmor,
@@ -46,18 +52,26 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                                           boolean headingActive, float headingYaw,
                                           float altitudeY, float footClearance,
                                           float tiltDeg, float pitchDeg, float rollDeg,
-                                          float horizontalSpeed) implements CustomPacketPayload {
+                                          float horizontalSpeed,
+                                          String leftWeaponId, int leftAmmo, int leftMaxAmmo, int leftReloadTicks,
+                                          String rightWeaponId, int rightAmmo, int rightMaxAmmo, int rightReloadTicks)
+        implements CustomPacketPayload {
     public static final Type<CombatWalkerPilotHudPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_pilot_hud"));
 
     public static final CombatWalkerPilotHudPayload INACTIVE =
             new CombatWalkerPilotHudPayload(false, false, false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
-                    false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F);
+                    false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F,
+                    "", 0, 0, 0, "", 0, 0, 0);
 
     public static final StreamCodec<ByteBuf, CombatWalkerPilotHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerPilotHudPayload::encode, CombatWalkerPilotHudPayload::decode);
 
     private static final Map<UUID, CombatWalkerPilotHudPayload> LAST_SENT = new HashMap<>();
+
+    private record HandData(String weaponId, int ammo, int maxAmmo, int reloadTicks) {
+        private static final HandData EMPTY = new HandData("", 0, 0, 0);
+    }
 
     private static void encode(ByteBuf buf, CombatWalkerPilotHudPayload payload) {
         buf.writeBoolean(payload.active());
@@ -79,6 +93,30 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         buf.writeFloat(payload.pitchDeg());
         buf.writeFloat(payload.rollDeg());
         buf.writeFloat(payload.horizontalSpeed());
+        writeString(buf, payload.leftWeaponId());
+        buf.writeInt(payload.leftAmmo());
+        buf.writeInt(payload.leftMaxAmmo());
+        buf.writeInt(payload.leftReloadTicks());
+        writeString(buf, payload.rightWeaponId());
+        buf.writeInt(payload.rightAmmo());
+        buf.writeInt(payload.rightMaxAmmo());
+        buf.writeInt(payload.rightReloadTicks());
+    }
+
+    private static void writeString(ByteBuf buf, String value) {
+        byte[] bytes = value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
+        buf.writeInt(bytes.length);
+        buf.writeBytes(bytes);
+    }
+
+    private static String readString(ByteBuf buf) {
+        int length = buf.readInt();
+        if (length <= 0 || length > 4096) {
+            return "";
+        }
+        byte[] bytes = new byte[length];
+        buf.readBytes(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     private static CombatWalkerPilotHudPayload decode(ByteBuf buf) {
@@ -87,7 +125,9 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readBoolean(), buf.readFloat(),
                 buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                buf.readFloat());
+                buf.readFloat(),
+                readString(buf), buf.readInt(), buf.readInt(), buf.readInt(),
+                readString(buf), buf.readInt(), buf.readInt(), buf.readInt());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -107,6 +147,9 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
             CombatWalkerPilotHud.applyFireControlUnlocked(payload.fireControlUnlocked());
             CombatWalkerPilotHud.applyTelemetry(payload.altitudeY(), payload.footClearance(),
                     payload.tiltDeg(), payload.pitchDeg(), payload.rollDeg(), payload.horizontalSpeed());
+            CombatWalkerPilotHud.applyHandWeapons(
+                    payload.leftWeaponId(), payload.leftAmmo(), payload.leftMaxAmmo(), payload.leftReloadTicks(),
+                    payload.rightWeaponId(), payload.rightAmmo(), payload.rightMaxAmmo(), payload.rightReloadTicks());
             WalkerPilotHeading.apply(payload.headingActive(), payload.headingYaw());
         });
     }
@@ -151,7 +194,8 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 false, 0.0F,
                 CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
                 CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
-                CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed());
+                CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed(),
+                "", 0, 0, 0, "", 0, 0, 0);
     }
 
     public static CombatWalkerPilotHudPayload forChair(ServerLevel level, BlockPos chairPos) {
@@ -169,7 +213,16 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                     0.0D, 1.0D, headingActive, headingYaw,
                     CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
                     CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
-                    CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed());
+                    CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed(),
+                    "", 0, 0, 0, "", 0, 0, 0);
+        }
+        HandData left = HandData.EMPTY;
+        HandData right = HandData.EMPTY;
+        if (core instanceof CombatWalkerAccess access && access.getWeaponState() != null) {
+            WalkerWeaponState weapons = access.getWeaponState();
+            WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
+            left = handData(weapons, hands.left());
+            right = handData(weapons, hands.right());
         }
         CombatWalkerTelemetry.Telemetry telemetry = CombatWalkerTelemetry.sample(level, core);
         return new CombatWalkerPilotHudPayload(true, core.flying, chair.isFireControlUnlocked(),
@@ -180,7 +233,28 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 headingActive, headingYaw,
                 telemetry.altitudeY(), telemetry.footClearance(),
                 telemetry.tiltDeg(), telemetry.pitchDeg(), telemetry.rollDeg(),
-                telemetry.horizontalSpeed());
+                telemetry.horizontalSpeed(),
+                left.weaponId(), left.ammo(), left.maxAmmo(), left.reloadTicks(),
+                right.weaponId(), right.ammo(), right.maxAmmo(), right.reloadTicks());
+    }
+
+    private static HandData handData(WalkerWeaponState weapons, @Nullable BlockPos handPos) {
+        if (weapons == null || handPos == null) {
+            return HandData.EMPTY;
+        }
+        ItemStack stack = weapons.weapon(handPos);
+        if (stack.isEmpty()) {
+            return HandData.EMPTY;
+        }
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        int max = 0;
+        if (stack.getItem() instanceof WalkerFirearm firearm) {
+            max = firearm.magazineSize(stack);
+        }
+        WalkerWeaponState.HandEntry entry = weapons.handEntry(handPos);
+        int ammo = entry == null ? 0 : entry.magazine();
+        int reload = entry == null ? 0 : entry.reloadTicks();
+        return new HandData(id, ammo, max, reload);
     }
 
     /**

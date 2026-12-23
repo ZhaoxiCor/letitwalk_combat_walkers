@@ -33,6 +33,10 @@ public final class ClientSetup {
     private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModRegistry.CONTROL_CHAIR_SEAT.get(), ControlChairSeatRenderer::new);
         event.registerBlockEntityRenderer(ModRegistry.WALKER_HAND_BE.get(), ctx -> new WalkerHandRenderer());
+        event.registerEntityRenderer(ModRegistry.TRAINING_MACHINE_GUN_PROJECTILE.get(),
+                ctx -> new rbasamoyai.createbigcannons.munitions.autocannon.AutocannonProjectileRenderer<>(ctx));
+        event.registerEntityRenderer(ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get(),
+                ctx -> new rbasamoyai.createbigcannons.munitions.autocannon.AutocannonProjectileRenderer<>(ctx));
     }
 
     private static void registerAdditionalModels(ModelEvent.RegisterAdditional event) {
@@ -44,5 +48,6 @@ public final class ClientSetup {
     private static void registerScreens(RegisterMenuScreensEvent event) {
         event.register(ModRegistry.CONTROL_CHAIR_MENU.get(), ControlChairScreen::new);
         event.register(ModRegistry.COMBAT_WALKER_CONTROLLER_MENU.get(), CombatWalkerControllerScreen::new);
+        event.register(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_MENU.get(), CombatWalkerWeaponProxyScreen::new);
     }
 }

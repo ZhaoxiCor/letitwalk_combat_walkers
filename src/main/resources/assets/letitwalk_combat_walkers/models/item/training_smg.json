@@ -1,0 +1,116 @@
+{
+  "textures": {
+    "particle": "letitwalk_combat_walkers:item/training_smg_body",
+    "body": "letitwalk_combat_walkers:item/training_smg_body",
+    "accent": "letitwalk_combat_walkers:item/training_smg_accent",
+    "grip": "letitwalk_combat_walkers:item/training_grip"
+  },
+  "elements": [
+    {
+      "from": [6, 7, 1],
+      "to": [10, 10, 13],
+      "faces": {
+        "north": { "texture": "#body" },
+        "east": { "texture": "#body" },
+        "south": { "texture": "#accent" },
+        "west": { "texture": "#body" },
+        "up": { "texture": "#body" },
+        "down": { "texture": "#body" }
+      }
+    },
+    {
+      "from": [7, 8, 13],
+      "to": [9, 9, 16],
+      "faces": {
+        "north": { "texture": "#accent" },
+        "east": { "texture": "#accent" },
+        "south": { "texture": "#accent" },
+        "west": { "texture": "#accent" },
+        "up": { "texture": "#accent" },
+        "down": { "texture": "#accent" }
+      }
+    },
+    {
+      "from": [6, 4, 6],
+      "to": [10, 7, 9],
+      "faces": {
+        "north": { "texture": "#grip" },
+        "east": { "texture": "#grip" },
+        "south": { "texture": "#grip" },
+        "west": { "texture": "#grip" },
+        "up": { "texture": "#grip" },
+        "down": { "texture": "#grip" }
+      }
+    },
+    {
+      "from": [7, 3, 2],
+      "to": [9, 7, 6],
+      "faces": {
+        "north": { "texture": "#grip" },
+        "east": { "texture": "#grip" },
+        "south": { "texture": "#grip" },
+        "west": { "texture": "#accent" },
+        "up": { "texture": "#grip" },
+        "down": { "texture": "#grip" }
+      }
+    },
+    {
+      "from": [7, 7.5, 0],
+      "to": [9, 9.5, 1],
+      "faces": {
+        "north": { "texture": "#body" },
+        "east": { "texture": "#body" },
+        "south": { "texture": "#body" },
+        "west": { "texture": "#body" },
+        "up": { "texture": "#body" },
+        "down": { "texture": "#body" }
+      }
+    },
+    {
+      "from": [7, 10, 7],
+      "to": [9, 11, 9],
+      "faces": {
+        "north": { "texture": "#accent" },
+        "east": { "texture": "#accent" },
+        "south": { "texture": "#accent" },
+        "west": { "texture": "#accent" },
+        "up": { "texture": "#accent" },
+        "down": { "texture": "#accent" }
+      }
+    }
+  ],
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [0, -90, 0],
+      "translation": [0, 2, 2],
+      "scale": [0.6, 0.6, 0.6]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [0, 90, 0],
+      "translation": [0, 2, 2],
+      "scale": [0.6, 0.6, 0.6]
+    },
+    "firstperson_righthand": {
+      "rotation": [0, -90, 20],
+      "translation": [1, 1.5, 0],
+      "scale": [0.62, 0.62, 0.62]
+    },
+    "firstperson_lefthand": {
+      "rotation": [0, 90, -20],
+      "translation": [-1, 1.5, 0],
+      "scale": [0.62, 0.62, 0.62]
+    },
+    "gui": {
+      "rotation": [30, 225, 0],
+      "scale": [0.55, 0.55, 0.55]
+    },
+    "ground": {
+      "translation": [0, 3, 0],
+      "scale": [0.4, 0.4, 0.4]
+    },
+    "fixed": {
+      "rotation": [0, 180, 0],
+      "scale": [0.5, 0.5, 0.5]
+    }
+  }
+}

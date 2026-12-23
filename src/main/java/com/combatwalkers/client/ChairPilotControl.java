@@ -6,6 +6,7 @@ import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.CombatWalkerAimPayload;
+import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
@@ -98,6 +99,14 @@ public final class ChairPilotControl {
     private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
     private static int redstoneRefreshTicks;
+    private static boolean lastFireLeft;
+    private static boolean lastFireRight;
+    private static int sinceFireSend;
+    // Suppresses mouse buttons that were already held when boarding (e.g. the
+    // right-click used to sit on the chair) until they are released once.
+    private static boolean fireInit;
+    private static boolean suppressLeftFire;
+    private static boolean suppressRightFire;
     // Hold bits that expire in let_it_walk unless WalkerControlPayload is refreshed within 10 ticks.
     // Gear bits (keys >> 8) are not included: neutral gear-only payloads must not overwrite
     // another input source (e.g. a redstone proxy) while no pilot key is held.
@@ -125,6 +134,12 @@ public final class ChairPilotControl {
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
         redstoneRefreshTicks = 0;
+        lastFireLeft = false;
+        lastFireRight = false;
+        sinceFireSend = 0;
+        fireInit = true;
+        suppressLeftFire = false;
+        suppressRightFire = false;
         limb = 0;
         limbUp = 0.0;
         limbFwd = 0.0;
@@ -151,6 +166,7 @@ public final class ChairPilotControl {
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
                     WalkerControlPayload.BLOCK, ""));
             PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
+            PacketDistributor.sendToServer(new CombatWalkerFirePayload(active, false, false));
             if (!lastSentFaces.isEmpty()) {
                 PacketDistributor.sendToServer(new FaceActivationPayload(active, List.of()));
             }
@@ -161,6 +177,9 @@ public final class ChairPilotControl {
         active = null;
         heldKeys = 0;
         firstTick = false;
+        fireInit = false;
+        suppressLeftFire = false;
+        suppressRightFire = false;
         activeFaces.clear();
         lastSentFaces.clear();
         activeRedstoneChannels.clear();
@@ -453,6 +472,35 @@ public final class ChairPilotControl {
             PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, true, aimTarget));
         } else {
             PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
+        }
+
+        boolean fireLeft = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+        boolean fireRight = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
+        if (fireInit) {
+            fireInit = false;
+            suppressLeftFire = fireLeft;
+            suppressRightFire = fireRight;
+        }
+        if (suppressLeftFire) {
+            if (!fireLeft) {
+                suppressLeftFire = false;
+            }
+            fireLeft = false;
+        }
+        if (suppressRightFire) {
+            if (!fireRight) {
+                suppressRightFire = false;
+            }
+            fireRight = false;
+        }
+        sinceFireSend++;
+        boolean fireHeld = fireLeft || fireRight;
+        if (fireLeft != lastFireLeft || fireRight != lastFireRight
+                || (fireHeld && sinceFireSend >= 5)) {
+            PacketDistributor.sendToServer(new CombatWalkerFirePayload(active, fireLeft, fireRight));
+            lastFireLeft = fireLeft;
+            lastFireRight = fireRight;
+            sinceFireSend = 0;
         }
 
         pilotTicks++;

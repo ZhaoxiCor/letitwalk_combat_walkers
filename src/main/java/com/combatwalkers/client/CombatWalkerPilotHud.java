@@ -3,7 +3,11 @@ package com.combatwalkers.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.Locale;
 
@@ -37,6 +41,18 @@ public final class CombatWalkerPilotHud {
     private static float pitchDeg;
     private static float rollDeg;
     private static float horizontalSpeed;
+
+    private static String leftWeaponId = "";
+    private static int leftAmmo;
+    private static int leftMaxAmmo;
+    private static int leftReloadTicks;
+    private static String rightWeaponId = "";
+    private static int rightAmmo;
+    private static int rightMaxAmmo;
+    private static int rightReloadTicks;
+    private static final int HAND_PANEL_W = 124;
+    private static final int HAND_PANEL_H = 34;
+    private static final int HAND_PANEL_GAP = 4;
 
     private static final int VERTICAL_BAR_LENGTH_SCALE = 18; // 1.8x in tenths
     private static final int TOGGLE_PANEL_W = 96;
@@ -91,11 +107,31 @@ public final class CombatWalkerPilotHud {
         fireControlUnlocked = unlocked;
     }
 
+    public static void applyHandWeapons(String leftId, int leftAmmo, int leftMaxAmmo, int leftReloadTicks,
+                                        String rightId, int rightAmmo, int rightMaxAmmo, int rightReloadTicks) {
+        CombatWalkerPilotHud.leftWeaponId = leftId == null ? "" : leftId;
+        CombatWalkerPilotHud.leftAmmo = leftAmmo;
+        CombatWalkerPilotHud.leftMaxAmmo = leftMaxAmmo;
+        CombatWalkerPilotHud.leftReloadTicks = leftReloadTicks;
+        CombatWalkerPilotHud.rightWeaponId = rightId == null ? "" : rightId;
+        CombatWalkerPilotHud.rightAmmo = rightAmmo;
+        CombatWalkerPilotHud.rightMaxAmmo = rightMaxAmmo;
+        CombatWalkerPilotHud.rightReloadTicks = rightReloadTicks;
+    }
+
     public static void clear() {
         active = false;
         flying = false;
         fireControlUnlocked = false;
         footClearance = -1.0F;
+        leftWeaponId = "";
+        leftAmmo = 0;
+        leftMaxAmmo = 0;
+        leftReloadTicks = 0;
+        rightWeaponId = "";
+        rightAmmo = 0;
+        rightMaxAmmo = 0;
+        rightReloadTicks = 0;
     }
 
     public static boolean isActive() {
@@ -140,6 +176,81 @@ public final class CombatWalkerPilotHud {
 
         renderJetAssistIndicators(graphics, font, height);
         renderCenterInstrumentHud(graphics, font, width, height);
+        renderHandWeaponIndicators(graphics, font, width, height);
+    }
+
+    private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
+        int y = height - 30 - HAND_PANEL_GAP - HAND_PANEL_H;
+        int leftX = 6;
+        int rightX = width - 6 - HAND_PANEL_W;
+        renderHandWeaponPanel(graphics, font, leftX, y,
+                "hud.letitwalk_combat_walkers.hand_left",
+                leftWeaponId, leftAmmo, leftMaxAmmo, leftReloadTicks);
+        renderHandWeaponPanel(graphics, font, rightX, y,
+                "hud.letitwalk_combat_walkers.hand_right",
+                rightWeaponId, rightAmmo, rightMaxAmmo, rightReloadTicks);
+    }
+
+    private static void renderHandWeaponPanel(GuiGraphics graphics, Font font, int x, int y,
+                                              String handLabelKey, String weaponId,
+                                              int ammo, int maxAmmo, int reloadTicks) {
+        graphics.fill(x, y, x + HAND_PANEL_W, y + HAND_PANEL_H, 0xA610151C);
+        int border = 0xCC6B7C93;
+        graphics.fill(x, y, x + HAND_PANEL_W, y + 1, border);
+        graphics.fill(x, y + HAND_PANEL_H - 1, x + HAND_PANEL_W, y + HAND_PANEL_H, border);
+        graphics.fill(x, y, x + 1, y + HAND_PANEL_H, border);
+        graphics.fill(x + HAND_PANEL_W - 1, y, x + HAND_PANEL_W, y + HAND_PANEL_H, border);
+
+        String handLabel = Component.translatable(handLabelKey).getString();
+        Item item = resolveWeaponItem(weaponId);
+        if (item == null) {
+            graphics.drawString(font, handLabel, x + 6, y + 4, 0xFF9AA5B1, true);
+            graphics.drawString(font, Component.translatable("hud.letitwalk_combat_walkers.weapon_empty")
+                    .getString(), x + 6, y + 18, 0xFF7A8694, true);
+            return;
+        }
+        ItemStack stack = new ItemStack(item);
+        graphics.renderItem(stack, x + 4, y + 9);
+        String weaponName = stack.getHoverName().getString();
+        String line1 = handLabel + " " + weaponName;
+        line1 = font.plainSubstrByWidth(line1, HAND_PANEL_W - 26);
+        graphics.drawString(font, line1, x + 24, y + 4, 0xFFE4EDF8, true);
+
+        String state;
+        int color;
+        if (reloadTicks > 0) {
+            state = Component.translatable("hud.letitwalk_combat_walkers.reloading").getString()
+                    + " " + reloadTicks + "t";
+            color = 0xFFFFC857;
+        } else {
+            state = ammo + "/" + maxAmmo;
+            color = ammo > 0 ? 0xFFB7F0C4 : 0xFFFF8A8A;
+        }
+        graphics.drawString(font, state, x + 24, y + 17, color, true);
+
+        int barX = x + 4;
+        int barY = y + HAND_PANEL_H - 5;
+        int barW = HAND_PANEL_W - 8;
+        graphics.fill(barX, barY, barX + barW, barY + 2, 0x6625323A);
+        double ratio = reloadTicks > 0
+                ? 1.0D - Math.min(1.0D, reloadTicks / 30.0D)
+                : (maxAmmo > 0 ? (double) ammo / (double) maxAmmo : 0.0D);
+        int fillW = (int) Math.round(barW * Math.max(0.0D, Math.min(1.0D, ratio)));
+        if (fillW > 0) {
+            graphics.fill(barX, barY, barX + fillW, barY + 2,
+                    reloadTicks > 0 ? 0xFFFFC857 : 0xFF5CD6FF);
+        }
+    }
+
+    private static Item resolveWeaponItem(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        ResourceLocation location = ResourceLocation.tryParse(id);
+        if (location == null) {
+            return null;
+        }
+        return BuiltInRegistries.ITEM.getOptional(location).orElse(null);
     }
 
     private static void renderJetAssistIndicators(GuiGraphics graphics, Font font, int height) {

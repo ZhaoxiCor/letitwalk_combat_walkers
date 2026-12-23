@@ -94,7 +94,7 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
     }
 
     @Nullable
-    private static WalkerCoreBlockEntity resolveChairWalker(ServerLevel level, ControlChairBlockEntity chair) {
+    public static WalkerCoreBlockEntity resolveChairWalker(ServerLevel level, ControlChairBlockEntity chair) {
         if (chair.linkedWalker != null) {
             WalkerCoreBlockEntity linked = WalkerCoreBlockEntity.linked(level.getServer(), chair.linkedWalker);
             return linked != null && !linked.isRemoved() && linked.isAssembled() ? linked : null;
