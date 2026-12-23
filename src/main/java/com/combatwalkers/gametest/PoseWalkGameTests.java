@@ -218,6 +218,10 @@ public final class PoseWalkGameTests {
                         + on.movedPerStep() + " off=" + off.movedPerStep());
                 return;
             }
+            if (off.movedPerStep() < 7.4 || off.movedPerStep() > 8.6) {
+                h.fail("gear 4 stride outside target range: " + off.movedPerStep());
+                return;
+            }
             if (off.steps() >= on.steps()) {
                 h.fail("gear 4 cadence did not drop with stabilization off: on=" + on.steps()
                         + " off=" + off.steps());
@@ -228,13 +232,62 @@ public final class PoseWalkGameTests {
                         + " off=" + offLean);
                 return;
             }
-            if (off.maxFootAhead < 3.9 || off.maxFootAhead > 4.8) {
+            if (off.maxFootAhead < 2.9 || off.maxFootAhead > 3.7) {
                 h.fail("gear 4 forward foot reach outside target range: " + off.maxFootAhead);
                 return;
             }
             if (off.maxFootAhead < on.maxFootAhead * 1.15) {
                 h.fail("gear 4 forward foot reach did not grow with stabilization off: on="
                         + on.maxFootAhead + " off=" + off.maxFootAhead);
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void bipedGear3FootPlacement(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = flatPad(level, 75);
+        String build = DemoWalkers.build(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_BIPED, pad.getY() + 1).getString();
+        WalkerRun off = new WalkerRun(pad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            off.bind(level, h);
+            if (off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, off.core);
+            off.begin(level);
+        }).thenExecuteFor(DRIVE_TICKS, () -> {
+            driveTick[0]++;
+            off.drive(level, 513, driveTick[0]); // forward + displayed gear 3
+        }).thenIdle(15).thenExecute(() -> {
+            forceChunks(level, pad, false);
+            if (off.core == null || off.walker == null) {
+                h.fail("gear 3 biped missing: " + build);
+                return;
+            }
+            off.end(level);
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-gear3] moved=%.2f steps=%d stride=%.2f reach=%.2f healthy=%s",
+                            off.horizontalMoved(), off.steps(), off.movedPerStep(),
+                            off.maxFootAhead, off.healthy)), false);
+            if (!off.healthy) {
+                h.fail("gear 3 biped fell/tipped");
+                return;
+            }
+            if (off.horizontalMoved() < 4.0) {
+                h.fail("gear 3 biped did not walk: moved=" + off.horizontalMoved());
+                return;
+            }
+            if (off.maxFootAhead < 1.9 || off.maxFootAhead > 2.4) {
+                h.fail("gear 3 forward foot reach outside target range: " + off.maxFootAhead);
                 return;
             }
             h.succeed();

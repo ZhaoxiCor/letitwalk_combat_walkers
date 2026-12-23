@@ -65,9 +65,11 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_GEAR35_ELBOW_AHEAD_SCALE = 0.45;
     @Unique
-    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 1.6;
+    private static final double CBW_GEAR3_HALF_STRIDE_SCALE = 0.82;
     @Unique
-    private static final double CBW_GEAR4_HALF_STRIDE_SCALE = 1.42;
+    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 2.5;
+    @Unique
+    private static final double CBW_GEAR4_HALF_STRIDE_SCALE = 1.26;
     @Unique
     private static final double CBW_GEAR5_STRIDE_TRIGGER_SCALE = 2.7;
     @Unique
@@ -75,7 +77,7 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_GEAR5_SPEED_TRIM = 0.92;
     @Unique
-    private static final double CBW_GEAR4_FOOT_SPEED_SCALE = 1.6;
+    private static final double CBW_GEAR4_FOOT_SPEED_SCALE = 1.2;
     @Unique
     private static final double CBW_GEAR5_FOOT_SPEED_SCALE = 1.0;
     @Unique
@@ -709,6 +711,8 @@ public abstract class WalkerBrainMixin {
         } else if (be.gear >= 3) {
             scale *= CBW_GEAR4_HALF_STRIDE_SCALE;
             turnFloor = CBW_GEAR4_TURN_HALF_STRIDE_SCALE;
+        } else if (be.gear == 2) {
+            scale *= CBW_GEAR3_HALF_STRIDE_SCALE;
         }
         double turn = cbw$turnStrideBlend(be);
         return scale + (turnFloor - scale) * turn;
