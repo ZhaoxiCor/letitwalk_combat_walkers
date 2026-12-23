@@ -228,7 +228,7 @@ public final class PoseWalkGameTests {
                         + " off=" + offLean);
                 return;
             }
-            if (off.maxFootAhead < 3.2 || off.maxFootAhead > 4.0) {
+            if (off.maxFootAhead < 3.9 || off.maxFootAhead > 4.8) {
                 h.fail("gear 4 forward foot reach outside target range: " + off.maxFootAhead);
                 return;
             }
