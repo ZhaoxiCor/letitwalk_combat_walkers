@@ -23,23 +23,11 @@ public interface WalkerPoseAccess {
         }
     }
 
-    long getArmStepStart();
-
-    void setArmStepStart(long time);
-
-    double getArmStepPeriod();
-
-    void setArmStepPeriod(double ticks);
-
-    double getArmWavePhase();
-
-    void setArmWavePhase(double phase);
-
-    double getArmWaveCorrection();
-
-    void setArmWaveCorrection(double correction);
-
     double getArmWaveBlend(int side);
 
     void setArmWaveBlend(int side, double blend);
+
+    double getArmWave(int side);
+
+    void setArmWave(int side, double wave);
 }

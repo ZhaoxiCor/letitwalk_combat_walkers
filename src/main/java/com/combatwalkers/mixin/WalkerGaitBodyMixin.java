@@ -16,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 
 /**
- * Adds a smooth forward torso lean at high biped walking speed when the chair's
- * torso height stabilization is off. Does nothing when stabilization is on.
+ * Adds a modest smooth forward torso lean (max 3.5 degrees) at high biped walking speed
+ * when the chair's torso height stabilization is off. Does nothing when stabilization is on.
  */
 @Mixin(WalkerGaitBody.class)
 public abstract class WalkerGaitBodyMixin {
@@ -26,7 +26,7 @@ public abstract class WalkerGaitBodyMixin {
     @Unique
     private static final double CBW_LEAN_FULL_SPEED = 7.0;
     @Unique
-    private static final double CBW_MAX_FORWARD_LEAN = Math.toRadians(7.0);
+    private static final double CBW_MAX_FORWARD_LEAN = Math.toRadians(3.5);
     @Unique
     private static final double CBW_TURN_YAW_DAMP = 0.65;
     @Unique

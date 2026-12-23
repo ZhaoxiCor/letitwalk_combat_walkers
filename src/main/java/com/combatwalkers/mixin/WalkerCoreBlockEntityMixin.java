@@ -74,17 +74,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private long cbw$prevDashReadyAt;
     @Unique
-    private long cbw$armStepStart = Long.MIN_VALUE;
-    @Unique
-    private double cbw$armStepPeriod = 0.0;
-    @Unique
-    private double cbw$armWavePhase = 0.0;
-    @Unique
-    private double cbw$armWaveCorrection = 0.0;
-    @Unique
     private double cbw$armWaveBlendPos = 0.0;
     @Unique
     private double cbw$armWaveBlendNeg = 0.0;
+    @Unique
+    private double cbw$armWavePos = 0.0;
+    @Unique
+    private double cbw$armWaveNeg = 0.0;
     @Unique
     private static final int CBW_GEAR_BITS = 7 << 8;
     @Unique
@@ -202,54 +198,6 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
-    public long getArmStepStart() {
-        return cbw$armStepStart;
-    }
-
-    @Override
-    @Unique
-    public void setArmStepStart(long time) {
-        cbw$armStepStart = time;
-    }
-
-    @Override
-    @Unique
-    public double getArmStepPeriod() {
-        return cbw$armStepPeriod;
-    }
-
-    @Override
-    @Unique
-    public void setArmStepPeriod(double ticks) {
-        cbw$armStepPeriod = ticks;
-    }
-
-    @Override
-    @Unique
-    public double getArmWavePhase() {
-        return cbw$armWavePhase;
-    }
-
-    @Override
-    @Unique
-    public void setArmWavePhase(double phase) {
-        cbw$armWavePhase = phase;
-    }
-
-    @Override
-    @Unique
-    public double getArmWaveCorrection() {
-        return cbw$armWaveCorrection;
-    }
-
-    @Override
-    @Unique
-    public void setArmWaveCorrection(double correction) {
-        cbw$armWaveCorrection = correction;
-    }
-
-    @Override
-    @Unique
     public double getArmWaveBlend(int side) {
         return side > 0 ? cbw$armWaveBlendPos : cbw$armWaveBlendNeg;
     }
@@ -261,6 +209,22 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             cbw$armWaveBlendPos = blend;
         } else {
             cbw$armWaveBlendNeg = blend;
+        }
+    }
+
+    @Override
+    @Unique
+    public double getArmWave(int side) {
+        return side > 0 ? cbw$armWavePos : cbw$armWaveNeg;
+    }
+
+    @Override
+    @Unique
+    public void setArmWave(int side, double wave) {
+        if (side > 0) {
+            cbw$armWavePos = wave;
+        } else {
+            cbw$armWaveNeg = wave;
         }
     }
 

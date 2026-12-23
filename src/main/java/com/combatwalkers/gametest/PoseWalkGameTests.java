@@ -138,9 +138,99 @@ public final class PoseWalkGameTests {
                         + " off=" + offStride);
                 return;
             }
-            if (offLean < 0.08 || offLean < onLean + 0.05) {
+            if (offLean < 0.04 || offLean < onLean + 0.03) {
                 h.fail("high-speed forward torso lean missing with stabilization off: on=" + onLean
                         + " off=" + offLean);
+                return;
+            }
+            if (offLean > 0.08) {
+                h.fail("high-speed forward torso lean excessive with stabilization off: on=" + onLean
+                        + " off=" + offLean);
+                return;
+            }
+            if (off.maxFootAhead < on.maxFootAhead * 1.15) {
+                h.fail("gear 5 forward foot reach did not grow with stabilization off: on="
+                        + on.maxFootAhead + " off=" + off.maxFootAhead);
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void bipedGear4StrideAndLean(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos onPad = flatPad(level, 73);
+        BlockPos offPad = flatPad(level, 74);
+        String onBuild = DemoWalkers.build(level, onPad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_BIPED, onPad.getY() + 1).getString();
+        String offBuild = DemoWalkers.build(level, offPad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_BIPED, offPad.getY() + 1).getString();
+        WalkerRun on = new WalkerRun(onPad);
+        WalkerRun off = new WalkerRun(offPad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            on.bind(level, h);
+            off.bind(level, h);
+            if (on.core == null || off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, on.core);
+            startMotor(level, off.core);
+            on.begin(level);
+            off.begin(level);
+        }).thenExecuteFor(DRIVE_TICKS, () -> {
+            driveTick[0]++;
+            on.drive(level, 769, driveTick[0]); // forward + displayed gear 4
+            off.drive(level, 769, driveTick[0]);
+        }).thenIdle(20).thenExecute(() -> {
+            forceChunks(level, onPad, false);
+            forceChunks(level, offPad, false);
+            if (on.core == null || off.core == null || on.walker == null || off.walker == null) {
+                h.fail("gear 4 biped walker missing: on=" + onBuild + " off=" + offBuild);
+                return;
+            }
+            on.end(level);
+            off.end(level);
+            double onLean = on.avgLean();
+            double offLean = off.avgLean();
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-gear4] on: moved=%.2f steps=%d stride=%.2f lean=%+.1f reach=%.2f healthy=%s; off: moved=%.2f steps=%d stride=%.2f lean=%+.1f reach=%.2f healthy=%s",
+                            on.horizontalMoved(), on.steps(), on.movedPerStep(),
+                            onLean * 57.2958, on.maxFootAhead, on.healthy,
+                            off.horizontalMoved(), off.steps(), off.movedPerStep(),
+                            offLean * 57.2958, off.maxFootAhead, off.healthy)), false);
+            if (!on.healthy || !off.healthy) {
+                h.fail("gear 4 biped fell/tipped: on=" + on.healthy + " off=" + off.healthy);
+                return;
+            }
+            if (on.horizontalMoved() < 4.0 || off.horizontalMoved() < 4.0) {
+                h.fail("gear 4 biped did not walk: on=" + on.horizontalMoved()
+                        + " off=" + off.horizontalMoved());
+                return;
+            }
+            if (off.movedPerStep() < on.movedPerStep() * 1.3) {
+                h.fail("gear 4 stride did not grow with stabilization off: on="
+                        + on.movedPerStep() + " off=" + off.movedPerStep());
+                return;
+            }
+            if (off.steps() >= on.steps()) {
+                h.fail("gear 4 cadence did not drop with stabilization off: on=" + on.steps()
+                        + " off=" + off.steps());
+                return;
+            }
+            if (offLean < 0.04 || offLean < onLean + 0.03 || offLean > 0.08) {
+                h.fail("gear 4 forward torso lean out of range with stabilization off: on=" + onLean
+                        + " off=" + offLean);
+                return;
+            }
+            if (off.maxFootAhead < on.maxFootAhead * 1.15) {
+                h.fail("gear 4 forward foot reach did not grow with stabilization off: on="
+                        + on.maxFootAhead + " off=" + off.maxFootAhead);
                 return;
             }
             h.succeed();
@@ -478,6 +568,7 @@ public final class PoseWalkGameTests {
         private double maxUrgency;
         private double maxYawFast;
         private int minSwingTicks = Integer.MAX_VALUE;
+        private double maxFootAhead = -Double.MAX_VALUE;
         private double armLegDot;
         private double armSqSum;
         private double legSqSum;
@@ -529,6 +620,7 @@ public final class PoseWalkGameTests {
             maxUrgency = 0.0;
             maxYawFast = 0.0;
             minSwingTicks = Integer.MAX_VALUE;
+            maxFootAhead = -Double.MAX_VALUE;
             armLegDot = 0.0;
             armSqSum = 0.0;
             legSqSum = 0.0;
@@ -570,12 +662,22 @@ public final class PoseWalkGameTests {
                     maxYawFast = Math.max(maxYawFast, Math.abs(core.yawRate));
                 }
                 sampleTicks++;
+                Vec3 fwdWorldDbg = walker.logicalPose().transformNormal(
+                        Vec3.atLowerCornerOf(facing.getNormal()));
+                Vec3 flatFwdDbg = new Vec3(fwdWorldDbg.x, 0.0, fwdWorldDbg.z);
+                flatFwdDbg = flatFwdDbg.lengthSqr() > 1.0E-6 ? flatFwdDbg.normalize() : Vec3.ZERO;
+                long nowDbg = level.getGameTime();
                 for (LegRuntime leg : core.walking()) {
                     boolean swing = leg.state == LegRuntime.State.SWING;
                     Boolean wasSwing = prevSwing.put(leg, swing);
                     if (swing && (wasSwing == null || !wasSwing)) {
                         minSwingTicks = Math.min(minSwingTicks, leg.swingTicks);
                     }
+                    Vec3 neutralDbg = walker.logicalPose().transformPosition(leg.neutralLocal(core.getBlockPos()));
+                    Vec3 footDbg = leg.footWorld(nowDbg);
+                    double alongDbg = (footDbg.x - neutralDbg.x) * flatFwdDbg.x
+                            + (footDbg.z - neutralDbg.z) * flatFwdDbg.z;
+                    maxFootAhead = Math.max(maxFootAhead, alongDbg);
                 }
                 for (LegRuntime leg : core.legs) {
                     if (!leg.arm) {
@@ -678,6 +780,10 @@ public final class PoseWalkGameTests {
             return sampleTicks > 0 ? leanSum / sampleTicks : 0.0;
         }
 
+        private int steps() {
+            return core == null ? 0 : core.stepCount - stepsAtStart;
+        }
+
         private double movedPerStep() {
             return steps() > 0 ? horizontalMoved() / steps() : 0.0;
         }
@@ -694,10 +800,6 @@ public final class PoseWalkGameTests {
         private double armSameCorr() {
             double denom = Math.sqrt(armSqSum * sameLegSqSum);
             return denom > 1.0E-9 ? armSameDot / denom : 0.0;
-        }
-
-        private int steps() {
-            return core == null ? 0 : core.stepCount - stepsAtStart;
         }
 
         private int lost() {
