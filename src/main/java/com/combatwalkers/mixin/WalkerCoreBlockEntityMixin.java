@@ -74,13 +74,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private long cbw$prevDashReadyAt;
     @Unique
-    private long cbw$armLegSwingPos = Long.MIN_VALUE;
+    private long cbw$armStepStart = Long.MIN_VALUE;
     @Unique
-    private long cbw$armLegSwingNeg = Long.MIN_VALUE;
+    private double cbw$armStepPeriod = 0.0;
     @Unique
-    private double cbw$armLegCyclePos = 0.0;
+    private double cbw$armWavePhase = 0.0;
     @Unique
-    private double cbw$armLegCycleNeg = 0.0;
+    private double cbw$armWaveCorrection = 0.0;
     @Unique
     private double cbw$armWaveBlendPos = 0.0;
     @Unique
@@ -202,34 +202,50 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
-    public long getArmLegSwingStart(int side) {
-        return side > 0 ? cbw$armLegSwingPos : cbw$armLegSwingNeg;
+    public long getArmStepStart() {
+        return cbw$armStepStart;
     }
 
     @Override
     @Unique
-    public void setArmLegSwingStart(int side, long time) {
-        if (side > 0) {
-            cbw$armLegSwingPos = time;
-        } else {
-            cbw$armLegSwingNeg = time;
-        }
+    public void setArmStepStart(long time) {
+        cbw$armStepStart = time;
     }
 
     @Override
     @Unique
-    public double getArmLegCycleTicks(int side) {
-        return side > 0 ? cbw$armLegCyclePos : cbw$armLegCycleNeg;
+    public double getArmStepPeriod() {
+        return cbw$armStepPeriod;
     }
 
     @Override
     @Unique
-    public void setArmLegCycleTicks(int side, double ticks) {
-        if (side > 0) {
-            cbw$armLegCyclePos = ticks;
-        } else {
-            cbw$armLegCycleNeg = ticks;
-        }
+    public void setArmStepPeriod(double ticks) {
+        cbw$armStepPeriod = ticks;
+    }
+
+    @Override
+    @Unique
+    public double getArmWavePhase() {
+        return cbw$armWavePhase;
+    }
+
+    @Override
+    @Unique
+    public void setArmWavePhase(double phase) {
+        cbw$armWavePhase = phase;
+    }
+
+    @Override
+    @Unique
+    public double getArmWaveCorrection() {
+        return cbw$armWaveCorrection;
+    }
+
+    @Override
+    @Unique
+    public void setArmWaveCorrection(double correction) {
+        cbw$armWaveCorrection = correction;
     }
 
     @Override

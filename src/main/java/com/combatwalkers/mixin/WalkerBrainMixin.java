@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -25,7 +26,9 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Optional "walking torso height self-stabilization" off mode.
@@ -72,6 +75,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final ThreadLocal<WalkerCoreBlockEntity> CBW_PLAN_WALKER = new ThreadLocal<>();
     @Unique
+    private static final ThreadLocal<Map<LegRuntime, double[]>> CBW_ARM_SNAPSHOT =
+            ThreadLocal.withInitial(HashMap::new);
+    @Unique
     private static final ThreadLocal<double[]> CBW_FLIGHT_HEIGHT_OFFSET =
             ThreadLocal.withInitial(() -> new double[]{Double.NaN});
     @Unique
@@ -81,21 +87,116 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_BIPED_STRIDE_TRIGGER_SCALE = 1.35;
     @Unique
+    private static final double CBW_TURN_STRIDE_BLEND_RATE = 0.30;
+    @Unique
+    private static final double CBW_TURN_STRIDE_TRIGGER_SCALE = 1.083;
+    @Unique
+    private static final double CBW_TURN_HALF_STRIDE_SCALE = 0.65;
+    @Unique
+    private static final double CBW_TURN_GRIP_ACCEL = 6.5;
+    @Unique
     private static final double CBW_STOCK_MIN_RATIO = 0.85;
     @Unique
     private static final double CBW_STOCK_MAX_RATIO = 1.05;
     @Unique
     private static final double CBW_STOCK_VAULT_GAIN = 0.7;
     @Unique
-    private static final double CBW_ARM_SYNC_OMEGA = 50.0;
+    private static final double CBW_ARM_SYNC_OMEGA = 30.0;
     @Unique
     private static final double CBW_ARM_SYNC_DT = 0.05;
     @Unique
-    private static final double CBW_ARM_WAVE_FADE_STEP = 0.14;
+    private static final double CBW_ARM_MAX_VEL = 5.5;
+    @Unique
+    private static final double CBW_ARM_WAVE_FADE_STEP = 0.12;
+    @Unique
+    private static final double CBW_ARM_STEP_PERIOD_MIN = 3.0;
+    @Unique
+    private static final double CBW_ARM_STEP_PERIOD_MAX = 120.0;
+    @Unique
+    private static final double CBW_ARM_STEP_PERIOD_SMOOTH = 0.45;
+    @Unique
+    private static final double CBW_ARM_PHASE_CORRECT_GAIN = 0.25;
+    @Unique
+    private static final double CBW_ARM_MIN_SWAY_PERIOD = 12.0;
+    @Unique
+    private static final double CBW_TURN_SLIP_RATE = 0.35;
+    @Unique
+    private static final double CBW_TURN_SLIP_DAMP = 1.0;
 
     @Shadow
     private static int[] armInput(WalkerCoreBlockEntity be, LegRuntime arm) {
         throw new AssertionError();
+    }
+
+    @Shadow
+    private static Vec3 updateUrgency(WalkerCoreBlockEntity be, Pose3dc pose, Vector3d velocity,
+                                      double fallSpeed, Vec3 fwd, boolean driving) {
+        throw new AssertionError();
+    }
+
+    /**
+     * High-speed turns require more lateral friction than the legs can provide, so the hull
+     * velocity lags the rotating facing direction and every planted planar leg slides across
+     * its plane. Cap the commanded yaw rate to the traction-limited centripetal acceleration
+     * in off mode; the walker then carves a wider, grip-consistent arc with planted feet.
+     */
+    @Inject(method = "plan",
+            at = @At(value = "FIELD",
+                    target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;yawRate:D",
+                    opcode = org.objectweb.asm.Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
+    private static void cbw$limitTurnForGrip(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.parked || be.flying || !cbw$isBiped(be)) {
+            return;
+        }
+        double speed = Math.hypot(be.targetVelocity.x, be.targetVelocity.z);
+        if (speed <= 1.0 || be.yawRate == 0.0) {
+            return;
+        }
+        double grip = cbw$clamp(be.friction, 0.2, 1.5);
+        double cap = CBW_TURN_GRIP_ACCEL * grip / speed;
+        if (Math.abs(be.yawRate) > cap) {
+            double capped = Math.copySign(cap, be.yawRate);
+            be.yawRate = capped;
+            if (Math.abs(be.turnRate) > cap) {
+                be.turnRate = Math.copySign(cap, be.turnRate);
+            }
+        }
+    }
+
+    /**
+     * A high-speed turn makes the hull velocity lag behind the rotating facing direction.
+     * Stock updateUrgency treats that normal lateral velocity as an external shove, which
+     * flips the walker into scramble mode (min 2-tick swings, boosted foot speed, no pacing).
+     * In off mode, damp the lateral shove component proportionally to the turn rate so a
+     * normal turn keeps a calm, natural gait while abrupt sideways impacts still register.
+     */
+    @Redirect(method = "plan",
+            at = @At(value = "INVOKE",
+                    target = "Ldev/letitwalk/walker/WalkerBrain;updateUrgency(Ldev/letitwalk/content/WalkerCoreBlockEntity;Ldev/ryanhcode/sable/companion/math/Pose3dc;Lorg/joml/Vector3d;DLnet/minecraft/world/phys/Vec3;Z)Lnet/minecraft/world/phys/Vec3;"))
+    private static Vec3 cbw$turnAwareUrgency(WalkerCoreBlockEntity be, Pose3dc pose, Vector3d velocity,
+                                             double fallSpeed, Vec3 fwd, boolean driving) {
+        if (driving && !WalkerPoseAccess.torsoHeightStabilized(be)) {
+            double turn = Math.min(1.0, Math.abs(be.yawRate) / CBW_TURN_SLIP_RATE);
+            if (turn > 0.0) {
+                double len = Math.hypot(fwd.x, fwd.z);
+                if (len > 1.0E-6) {
+                    double fx = fwd.x / len;
+                    double fz = fwd.z / len;
+                    double rx = velocity.x - be.targetVelocity.x;
+                    double rz = velocity.z - be.targetVelocity.z;
+                    double along = rx * fx + rz * fz;
+                    double latX = rx - along * fx;
+                    double latZ = rz - along * fz;
+                    double drop = CBW_TURN_SLIP_DAMP * turn;
+                    Vector3d adjusted = new Vector3d(
+                            velocity.x - latX * drop,
+                            velocity.y,
+                            velocity.z - latZ * drop);
+                    return updateUrgency(be, pose, adjusted, fallSpeed, fwd, driving);
+                }
+            }
+        }
+        return updateUrgency(be, pose, velocity, fallSpeed, fwd, driving);
     }
 
     @Unique
@@ -192,8 +293,13 @@ public abstract class WalkerBrainMixin {
 
     @Unique
     private static boolean cbw$isBiped(WalkerCoreBlockEntity be) {
-        List<LegRuntime> legs = be.walking();
-        return !legs.isEmpty() && legs.get(0).biped();
+        int walking = 0;
+        for (LegRuntime leg : be.legs) {
+            if (!leg.arm && ++walking > 2) {
+                return false;
+            }
+        }
+        return walking > 0;
     }
 
     @Unique
@@ -303,57 +409,72 @@ public abstract class WalkerBrainMixin {
         return run;
     }
 
+    /**
+     * Tracks the latest step (swing start) across all walking legs and smooths the
+     * half-cycle duration between consecutive steps. Arms are driven from this global
+     * step anchor instead of a per-side same-side cycle, so every step re-anchors the
+     * wave and the period converges without ever wrapping past an extreme.
+     */
     @Unique
-    private static void cbw$trackArmLegCycles(WalkerPoseAccess access, List<LegRuntime> legs) {
-        boolean seenPos = false;
-        boolean seenNeg = false;
+    private static LegRuntime cbw$trackArmSteps(WalkerPoseAccess access, List<LegRuntime> legs) {
+        LegRuntime latest = null;
         for (LegRuntime leg : legs) {
-            if (leg.arm) {
+            if (leg.arm || leg.swingStart <= 0L) {
                 continue;
             }
-            if (leg.side > 0 && !seenPos) {
-                seenPos = true;
-                cbw$trackArmLegCycle(access, 1, leg.swingStart);
-            } else if (leg.side <= 0 && !seenNeg) {
-                seenNeg = true;
-                cbw$trackArmLegCycle(access, -1, leg.swingStart);
-            }
-            if (seenPos && seenNeg) {
-                break;
+            if (latest == null || leg.swingStart > latest.swingStart) {
+                latest = leg;
             }
         }
+        if (latest == null) {
+            return null;
+        }
+        long stored = access.getArmStepStart();
+        if (latest.swingStart > stored) {
+            double desiredPhase = latest.side > 0 ? 0.0 : Math.PI;
+            if (stored != Long.MIN_VALUE && stored > 0L) {
+                long interval = latest.swingStart - stored;
+                if (interval >= (long) CBW_ARM_STEP_PERIOD_MIN
+                        && interval <= (long) CBW_ARM_STEP_PERIOD_MAX) {
+                    double period = access.getArmStepPeriod();
+                    if (period < CBW_ARM_STEP_PERIOD_MIN) {
+                        period = (double) interval;
+                        access.setArmWavePhase(desiredPhase);
+                        access.setArmWaveCorrection(0.0);
+                    } else {
+                        period += ((double) interval - period) * CBW_ARM_STEP_PERIOD_SMOOTH;
+                        double phase = cbw$wrapPhase(access.getArmWavePhase());
+                        double error = cbw$wrapPi(desiredPhase - phase);
+                        access.setArmWaveCorrection(access.getArmWaveCorrection() + error);
+                    }
+                    access.setArmStepPeriod(cbw$clamp(period, CBW_ARM_STEP_PERIOD_MIN, CBW_ARM_STEP_PERIOD_MAX));
+                }
+            } else {
+                access.setArmWavePhase(desiredPhase);
+                access.setArmWaveCorrection(0.0);
+            }
+            access.setArmStepStart(latest.swingStart);
+        }
+        return latest;
     }
 
     @Unique
-    private static void cbw$trackArmLegCycle(WalkerPoseAccess access, int side, long swingStart) {
-        if (swingStart <= 0) {
-            return;
+    private static double cbw$wrapPhase(double phase) {
+        double twoPi = Math.PI * 2.0;
+        double wrapped = phase % twoPi;
+        return wrapped < 0.0 ? wrapped + twoPi : wrapped;
+    }
+
+    @Unique
+    private static double cbw$wrapPi(double angle) {
+        double twoPi = Math.PI * 2.0;
+        double wrapped = angle % twoPi;
+        if (wrapped > Math.PI) {
+            wrapped -= twoPi;
+        } else if (wrapped <= -Math.PI) {
+            wrapped += twoPi;
         }
-        long last = access.getArmLegSwingStart(side);
-        if (last != Long.MIN_VALUE && swingStart <= last) {
-            return;
-        }
-        if (last != Long.MIN_VALUE && last > 0) {
-            long interval = swingStart - last;
-            if (interval >= 4 && interval <= 160) {
-                access.setArmLegCycleTicks(side, interval);
-            } else if (interval > 160) {
-                access.setArmLegCycleTicks(side, 0.0);
-            }
-        } else if (access.getArmLegCycleTicks(side) < 4.0) {
-            long otherLast = access.getArmLegSwingStart(-side);
-            if (otherLast != Long.MIN_VALUE && otherLast > 0) {
-                long halfCycle = Math.abs(swingStart - otherLast);
-                if (halfCycle >= 2 && halfCycle <= 80) {
-                    double estimate = halfCycle * 2.0;
-                    access.setArmLegCycleTicks(side, estimate);
-                    if (access.getArmLegCycleTicks(-side) < 4.0) {
-                        access.setArmLegCycleTicks(-side, estimate);
-                    }
-                }
-            }
-        }
-        access.setArmLegSwingStart(side, swingStart);
+        return wrapped;
     }
 
     @Unique
@@ -377,12 +498,43 @@ public abstract class WalkerBrainMixin {
     }
 
     /**
+     * Stock swingArms runs its own arm spring every tick before our RETURN hook. Snapshot
+     * our arm/lower-joint spring state up front so the phase-locked driver integrates from
+     * its own previous state instead of being re-excited by stock's slower spring each tick.
+     */
+    @Inject(method = "swingArms", at = @At("HEAD"))
+    private static void cbw$captureArmState(WalkerCoreBlockEntity be, List<LegRuntime> legs,
+                                            Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
+                                            long time, double run, CallbackInfo ci) {
+        Map<LegRuntime, double[]> snapshot = CBW_ARM_SNAPSHOT.get();
+        snapshot.clear();
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2 || !cbw$isBiped(be)) {
+            return;
+        }
+        for (LegRuntime arm : be.legs) {
+            if (!arm.arm) {
+                continue;
+            }
+            double[] state = snapshot.get(arm);
+            if (state == null) {
+                state = new double[4];
+                snapshot.put(arm, state);
+            }
+            state[0] = arm.armSwing;
+            state[1] = arm.armSwingVel;
+            state[2] = arm.elbowBend;
+            state[3] = arm.elbowBendVel;
+        }
+    }
+
+    /**
      * Stock shoulder swing uses a fixed low-frequency critical spring, so at high cadence it
      * lags far behind the legs and can flip into same-side arm/leg motion. In off mode at
-     * high gears, drive the arm from the same-side leg's swing cycle through a fast critical
-     * spring so swing frequency and side phase stay locked to the gait. The target is a smooth
-     * cosine over the whole leg cycle instead of the raw foot sawtooth, so the arm does not
-     * have to snap backwards at the end of the leg swing.
+     * high gears, drive the arms from a continuous phase oscillator anchored to each step
+     * start (stepping-side arm forward at the fresh step, opposite arm back), advanced half
+     * a cycle per step period and smoothly corrected as cadence changes. The phase never
+     * wraps past an extreme, so startup or irregular cadence cannot produce high-frequency
+     * flaps or snaps, while the arms stay opposite the same-side leg.
      */
     @Inject(method = "swingArms", at = @At("RETURN"))
     private static void cbw$phaseLockHighGearArmSwing(WalkerCoreBlockEntity be, List<LegRuntime> legs,
@@ -390,6 +542,7 @@ public abstract class WalkerBrainMixin {
                                                       long time, double run, CallbackInfo ci) {
         cbw$phaseLockHighGearArmSwingInternal(be, legs, pose, core, fwd, facing, time, run);
         WalkerArmAim.apply(be, pose, core, facing, time);
+        CBW_ARM_SNAPSHOT.get().clear();
     }
 
     @Unique
@@ -397,13 +550,15 @@ public abstract class WalkerBrainMixin {
                                                               Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                               long time, double run) {
         if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
-                || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()) {
+                || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()
+                || !cbw$isBiped(be)) {
             return;
         }
         WalkerPoseAccess access = be instanceof WalkerPoseAccess a ? a : null;
-        if (access != null) {
-            cbw$trackArmLegCycles(access, legs);
+        if (access == null) {
+            return;
         }
+        LegRuntime latestStep = cbw$trackArmSteps(access, legs);
         // Turning raises the stepping cadence (turn-in-place steps are shorter and more
         // frequent). Keeping the fast phase-locked spring here would force the arms to
         // follow every turning step and flap too quickly. Fall back to stock's soft,
@@ -412,9 +567,13 @@ public abstract class WalkerBrainMixin {
         boolean turnDecoupled = turn > CBW_TURN_ARM_DECOUPLE_MIN;
         double speed = Math.hypot(be.targetVelocity.x, be.targetVelocity.z);
         if (speed < 0.5 && Math.abs(be.yawRate) < 0.1) {
-            if (access != null) {
-                access.setArmWaveBlend(1, 0.0);
-                access.setArmWaveBlend(-1, 0.0);
+            access.setArmWaveBlend(1, 0.0);
+            access.setArmWaveBlend(-1, 0.0);
+            long idleStepStart = access.getArmStepStart();
+            if (idleStepStart > 0L && time - idleStepStart > 20L) {
+                access.setArmStepPeriod(0.0);
+                access.setArmWavePhase(0.0);
+                access.setArmWaveCorrection(0.0);
             }
             return;
         }
@@ -427,10 +586,36 @@ public abstract class WalkerBrainMixin {
         double omega = CBW_ARM_SYNC_OMEGA;
         double dt = CBW_ARM_SYNC_DT;
         double decay = Math.exp(-omega * dt);
-        if (turnDecoupled && access != null) {
+        long stepStart = access.getArmStepStart();
+        double stepPeriod = access.getArmStepPeriod();
+        boolean tracking = latestStep != null
+                && stepPeriod >= CBW_ARM_STEP_PERIOD_MIN && stepStart > 0L
+                && (double) (time - stepStart) <= Math.max(30.0, stepPeriod * 2.5 + 6.0);
+        double wave = 0.0;
+        if (tracking) {
+            // Continuous oscillator: phase advances half a cycle per step period and each new
+            // step corrects the accumulated phase error gradually instead of snapping the arm.
+            double swayPeriod = Math.max(stepPeriod, CBW_ARM_MIN_SWAY_PERIOD);
+            double phase = cbw$wrapPhase(access.getArmWavePhase() + Math.PI / swayPeriod);
+            double correction = access.getArmWaveCorrection();
+            if (correction != 0.0) {
+                double adjust = correction * CBW_ARM_PHASE_CORRECT_GAIN;
+                phase = cbw$wrapPhase(phase + adjust);
+                correction -= adjust;
+                if (Math.abs(correction) < 1.0E-4) {
+                    correction = 0.0;
+                }
+                access.setArmWaveCorrection(correction);
+            }
+            access.setArmWavePhase(phase);
+            wave = Math.cos(phase);
+        }
+        boolean phaseReady = tracking && !turnDecoupled;
+        if (turnDecoupled) {
             access.setArmWaveBlend(1, 0.0);
             access.setArmWaveBlend(-1, 0.0);
         }
+        Map<LegRuntime, double[]> snapshot = CBW_ARM_SNAPSHOT.get();
         for (LegRuntime arm : be.legs) {
             if (!arm.arm || arm.armBase == null || arm.built.angles.length == 0 || arm.heldElsewhere()) {
                 continue;
@@ -438,10 +623,12 @@ public abstract class WalkerBrainMixin {
             if (armInput(be, arm) != null) {
                 continue;
             }
-            if (access == null) {
-                continue;
-            }
+            double[] saved = snapshot.get(arm);
             if (turnDecoupled) {
+                if (saved != null) {
+                    arm.elbowBend = saved[2];
+                    arm.elbowBendVel = saved[3];
+                }
                 double activity = cbw$clamp(
                         Math.abs(arm.armSwing * arm.armForwardSign) / Math.max(0.15, amp), 0.0, 1.0);
                 cbw$applyElbowSwing(arm, effectiveRun, amp,
@@ -449,12 +636,14 @@ public abstract class WalkerBrainMixin {
                         elbowScale, elbowAheadScale, omega, dt, decay);
                 continue;
             }
-            long lastSwing = access.getArmLegSwingStart(arm.side);
-            double cycleTicks = access.getArmLegCycleTicks(arm.side);
-            if (lastSwing <= 0 || cycleTicks < 4.0) {
-                // Cycle timing is not known yet (first step); leave stock's soft arm shoulder
-                // motion in place, but still suppress forearm lift for fine-tuned gears.
+            if (!phaseReady) {
+                // No fresh step timing yet (first steps or idle restart); leave stock's soft
+                // arm shoulder motion in place, but still suppress forearm lift for fine-tuned gears.
                 access.setArmWaveBlend(arm.side, 0.0);
+                if (saved != null) {
+                    arm.elbowBend = saved[2];
+                    arm.elbowBendVel = saved[3];
+                }
                 double activity = cbw$clamp(
                         Math.abs(arm.armSwing * arm.armForwardSign) / Math.max(0.15, amp), 0.0, 1.0);
                 cbw$applyElbowSwing(arm, effectiveRun, amp,
@@ -462,26 +651,31 @@ public abstract class WalkerBrainMixin {
                         elbowScale, elbowAheadScale, omega, dt, decay);
                 continue;
             }
-            double elapsed = Math.max(0.0, time - lastSwing);
-            double phase = Math.PI * 2.0 * elapsed / cycleTicks;
-            // At same-side leg swing start the arm is at its forward extreme.
-            double stride = -Math.cos(phase);
-            // stride selects the same-side leg, so negate to swing opposite that leg.
-            double targetArm = -stride * amp * arm.armForwardSign;
+            if (saved != null) {
+                arm.armSwing = saved[0];
+                arm.armSwingVel = saved[1];
+                arm.elbowBend = saved[2];
+                arm.elbowBendVel = saved[3];
+            }
+            // Phase 0 puts the positive-side arm at the forward extreme and the negative-side
+            // arm at the back extreme; half a cycle later the arms have swapped extremes.
+            double sideSign = arm.side > 0 ? 1.0 : -1.0;
+            double targetArm = sideSign * wave * amp * arm.armForwardSign;
             double blend = Math.min(1.0, access.getArmWaveBlend(arm.side) + CBW_ARM_WAVE_FADE_STEP);
             access.setArmWaveBlend(arm.side, blend);
             targetArm = arm.armSwing * (1.0 - blend) + targetArm * blend;
             double error = arm.armSwing - targetArm;
             double term = arm.armSwingVel + omega * error;
             arm.armSwing = targetArm + (error + term * dt) * decay;
-            arm.armSwingVel = (arm.armSwingVel - omega * term * dt) * decay;
+            arm.armSwingVel = cbw$clamp((arm.armSwingVel - omega * term * dt) * decay,
+                    -CBW_ARM_MAX_VEL, CBW_ARM_MAX_VEL);
             int shoulder = arm.shoulder;
             if (shoulder >= 0 && shoulder < arm.built.angles.length && shoulder < arm.armBase.length
                     && !(arm.stillJoints != null && shoulder < arm.stillJoints.length && arm.stillJoints[shoulder])) {
                 arm.built.angles[shoulder] = arm.armBase[shoulder] + arm.armSwing;
             }
             cbw$applyElbowSwing(arm, effectiveRun, amp,
-                    Math.abs(stride) * blend * 3.0 + effectiveRun,
+                    Math.abs(wave) * blend * 3.0 + effectiveRun,
                     elbowScale, elbowAheadScale, omega, dt, decay);
         }
     }
@@ -510,11 +704,7 @@ public abstract class WalkerBrainMixin {
         double stride = gait.stride();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && cbw$isBiped(be)) {
-            double scale = CBW_BIPED_STRIDE_TRIGGER_SCALE;
-            if (be.gear >= 4) {
-                scale *= CBW_GEAR5_STRIDE_TRIGGER_SCALE;
-            }
-            return stride * scale;
+            return stride * cbw$strideTriggerScale(be);
         }
         return stride;
     }
@@ -527,11 +717,7 @@ public abstract class WalkerBrainMixin {
         double stride = leg.maxHalfStride();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && leg.biped() && cbw$isBiped(be)) {
-            double scale = CBW_BIPED_STRIDE_SCALE;
-            if (be.gear >= 4) {
-                scale *= CBW_GEAR5_HALF_STRIDE_SCALE;
-            }
-            return stride * scale;
+            return stride * cbw$halfStrideScale(be);
         }
         return stride;
     }
@@ -544,12 +730,40 @@ public abstract class WalkerBrainMixin {
         double stride = leg.maxHalfStride();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && leg.biped() && cbw$isBiped(be)) {
-            double scale = CBW_BIPED_STRIDE_SCALE;
-            if (be.gear >= 4) {
-                scale *= CBW_GEAR5_HALF_STRIDE_SCALE;
-            }
-            return stride * scale;
+            return stride * cbw$halfStrideScale(be);
         }
         return stride;
+    }
+
+    /**
+     * Off-mode normally lengthens biped strides, which works while walking straight but
+     * makes a turning walker swing huge arcs with planar legs; the planted foot drifts far
+     * out of its leg plane and is dragged around. During turns, shorten both the stride
+     * trigger and half-stride lead toward stock-like values so the legs take compact,
+     * rhythmic steps around the curve instead of long scraping ones.
+     */
+    @Unique
+    private static double cbw$turnStrideBlend(WalkerCoreBlockEntity be) {
+        return cbw$clamp(Math.abs(be.yawRate) / CBW_TURN_STRIDE_BLEND_RATE, 0.0, 1.0);
+    }
+
+    @Unique
+    private static double cbw$strideTriggerScale(WalkerCoreBlockEntity be) {
+        double scale = CBW_BIPED_STRIDE_TRIGGER_SCALE;
+        if (be.gear >= 4) {
+            scale *= CBW_GEAR5_STRIDE_TRIGGER_SCALE;
+        }
+        double turn = cbw$turnStrideBlend(be);
+        return scale + (CBW_TURN_STRIDE_TRIGGER_SCALE - scale) * turn;
+    }
+
+    @Unique
+    private static double cbw$halfStrideScale(WalkerCoreBlockEntity be) {
+        double scale = CBW_BIPED_STRIDE_SCALE;
+        if (be.gear >= 4) {
+            scale *= CBW_GEAR5_HALF_STRIDE_SCALE;
+        }
+        double turn = cbw$turnStrideBlend(be);
+        return scale + (CBW_TURN_HALF_STRIDE_SCALE - scale) * turn;
     }
 }

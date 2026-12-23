@@ -313,6 +313,141 @@ public final class PoseWalkGameTests {
         });
     }
 
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void giantGear5ArmStartupSmooth(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 69);
+        String build = DemoWalkers.build(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1).getString();
+        WalkerRun off = new WalkerRun(pad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            off.bind(level, h);
+            if (off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, off.core);
+            off.sampleFrom = 1;
+            off.begin(level);
+        }).thenExecuteFor(100, () -> {
+            driveTick[0]++;
+            off.drive(level, WALK_KEYS, driveTick[0]);
+        }).thenIdle(15).thenExecute(() -> {
+            forceChunks(level, pad, false);
+            if (off.core == null || off.walker == null) {
+                h.fail("startup giant missing: " + build);
+                return;
+            }
+            off.end(level);
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-startup] moved=%.2f armMax=%.1f velMax=%.2f velJump=%.2f reversals=%d healthy=%s",
+                            off.horizontalMoved(), off.maxArmSwing * 57.2958, off.maxArmVel,
+                            off.maxArmVelJump, off.armReversals, off.healthy)), false);
+            if (!off.healthy) {
+                h.fail("startup giant fell/tipped");
+                return;
+            }
+            if (off.horizontalMoved() < 4.0) {
+                h.fail("startup giant did not walk: moved=" + off.horizontalMoved());
+                return;
+            }
+            if (off.armSamples == 0) {
+                h.fail("startup giant arms missing");
+                return;
+            }
+            if (off.maxArmVel > 5.6) {
+                h.fail("startup arm swing velocity spiked: velMax=" + off.maxArmVel);
+                return;
+            }
+            if (off.maxArmVelJump > 5.5) {
+                h.fail("startup arm swing twitched: velJump=" + off.maxArmVelJump);
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void giantGear5TurnCalmLegs(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos onPad = turnPad(level, 71);
+        BlockPos offPad = turnPad(level, 72);
+        String onBuild = DemoWalkers.build(level, onPad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, onPad.getY() + 1).getString();
+        String offBuild = DemoWalkers.build(level, offPad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, offPad.getY() + 1).getString();
+        WalkerRun on = new WalkerRun(onPad);
+        WalkerRun off = new WalkerRun(offPad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            on.bind(level, h);
+            off.bind(level, h);
+            if (on.core == null || off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, on.core);
+            startMotor(level, off.core);
+            on.sampleFrom = 5;
+            off.sampleFrom = 5;
+            on.begin(level);
+            off.begin(level);
+        }).thenExecuteFor(60, () -> {
+            driveTick[0]++;
+            on.drive(level, 1029, driveTick[0]); // forward + left + displayed gear 5
+            off.drive(level, 1029, driveTick[0]);
+        }).thenIdle(15).thenExecute(() -> {
+            forceChunks(level, onPad, false);
+            forceChunks(level, offPad, false);
+            if (on.core == null || off.core == null || on.walker == null || off.walker == null) {
+                h.fail("turning giant missing: on=" + onBuild + " off=" + offBuild);
+                return;
+            }
+            on.end(level);
+            off.end(level);
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-turn-fast] on: moved=%.2f urgMax=%.2f yawFast=%.2f swingMin=%d steps=%d healthy=%s; off: moved=%.2f urgMax=%.2f yawFast=%.2f swingMin=%d steps=%d healthy=%s",
+                            on.horizontalMoved(), on.maxUrgency, on.maxYawFast, on.minSwingTicks,
+                            on.steps(), on.healthy, off.horizontalMoved(), off.maxUrgency,
+                            off.maxYawFast, off.minSwingTicks, off.steps(), off.healthy)), false);
+            if (!on.healthy || !off.healthy) {
+                h.fail("turning giant fell/tipped: on=" + on.healthy + " off=" + off.healthy);
+                return;
+            }
+            if (on.horizontalMoved() < 4.0 || off.horizontalMoved() < 4.0) {
+                h.fail("turning giant did not walk: on=" + on.horizontalMoved()
+                        + " off=" + off.horizontalMoved());
+                return;
+            }
+            if (off.maxUrgency >= 0.5) {
+                h.fail("off-mode turn slipped into scramble urgency: " + off.maxUrgency);
+                return;
+            }
+            if (off.minSwingTicks < 3) {
+                h.fail("off-mode turn had a panic-short leg swing: " + off.minSwingTicks);
+                return;
+            }
+            if (off.maxYawFast > 0.5 || off.maxYawFast > on.maxYawFast * 0.85) {
+                h.fail("off-mode high-speed turn rate was not traction-limited: on=" + on.maxYawFast
+                        + " off=" + off.maxYawFast);
+                return;
+            }
+            if (off.steps() >= on.steps()) {
+                h.fail("off-mode turn kept stock frantic cadence: on=" + on.steps()
+                        + " off=" + off.steps());
+                return;
+            }
+            h.succeed();
+        });
+    }
+
     private static final class WalkerRun {
         private final BlockPos pad;
         @Nullable
@@ -327,6 +462,7 @@ public final class PoseWalkGameTests {
         private double maxHeight = -Double.MAX_VALUE;
         private boolean healthy = true;
         private int ticks;
+        private int sampleFrom = 20;
         private int sampleTicks;
         private double lagSum;
         private double speedSum;
@@ -335,9 +471,13 @@ public final class PoseWalkGameTests {
         private double armSwingAbsSum;
         private double maxArmSwing;
         private double maxArmVel;
+        private double maxArmVelJump;
         private double maxElbowBend;
         private double maxMotionYaw;
         private double maxMotionRoll;
+        private double maxUrgency;
+        private double maxYawFast;
+        private int minSwingTicks = Integer.MAX_VALUE;
         private double armLegDot;
         private double armSqSum;
         private double legSqSum;
@@ -347,6 +487,8 @@ public final class PoseWalkGameTests {
         private int armSamples;
         private int armReversals;
         private final Map<LegRuntime, double[]> armTrack = new HashMap<>();
+        private final Map<LegRuntime, Double> prevArmVel = new HashMap<>();
+        private final Map<LegRuntime, Boolean> prevSwing = new HashMap<>();
         private int stepsAtStart;
         private int lostAtStart;
         private int blockedAtStart;
@@ -380,9 +522,13 @@ public final class PoseWalkGameTests {
             armSwingAbsSum = 0.0;
             maxArmSwing = 0.0;
             maxArmVel = 0.0;
+            maxArmVelJump = 0.0;
             maxElbowBend = 0.0;
             maxMotionYaw = 0.0;
             maxMotionRoll = 0.0;
+            maxUrgency = 0.0;
+            maxYawFast = 0.0;
+            minSwingTicks = Integer.MAX_VALUE;
             armLegDot = 0.0;
             armSqSum = 0.0;
             legSqSum = 0.0;
@@ -392,6 +538,8 @@ public final class PoseWalkGameTests {
             armSamples = 0;
             armReversals = 0;
             armTrack.clear();
+            prevArmVel.clear();
+            prevSwing.clear();
             stepsAtStart = core.stepCount;
             lostAtStart = core.lostFooting;
             blockedAtStart = core.blockedTotal;
@@ -408,7 +556,7 @@ public final class PoseWalkGameTests {
             Vector3d up = walker.logicalPose().orientation().transform(new Vector3d(0.0, 1.0, 0.0));
             Direction facing = core.getBlockState().getValue(SimpleFacingBlock.FACING);
             double fwdDot = up.x * facing.getStepX() + up.z * facing.getStepZ();
-            if (ticks >= 20) {
+            if (ticks >= sampleFrom) {
                 minHeight = Math.min(minHeight, pos.y);
                 maxHeight = Math.max(maxHeight, pos.y);
                 lagSum += core.gaitLag;
@@ -417,7 +565,18 @@ public final class PoseWalkGameTests {
                 maxLean = Math.max(maxLean, fwdDot);
                 maxMotionYaw = Math.max(maxMotionYaw, Math.abs(core.motionYaw));
                 maxMotionRoll = Math.max(maxMotionRoll, Math.abs(core.motionRoll));
+                maxUrgency = Math.max(maxUrgency, core.urgency);
+                if (core.targetVelocity.length() > 18.0) {
+                    maxYawFast = Math.max(maxYawFast, Math.abs(core.yawRate));
+                }
                 sampleTicks++;
+                for (LegRuntime leg : core.walking()) {
+                    boolean swing = leg.state == LegRuntime.State.SWING;
+                    Boolean wasSwing = prevSwing.put(leg, swing);
+                    if (swing && (wasSwing == null || !wasSwing)) {
+                        minSwingTicks = Math.min(minSwingTicks, leg.swingTicks);
+                    }
+                }
                 for (LegRuntime leg : core.legs) {
                     if (!leg.arm) {
                         continue;
@@ -426,6 +585,10 @@ public final class PoseWalkGameTests {
                     armSwingAbsSum += swing;
                     maxArmSwing = Math.max(maxArmSwing, swing);
                     maxArmVel = Math.max(maxArmVel, Math.abs(leg.armSwingVel));
+                    Double lastVel = prevArmVel.put(leg, leg.armSwingVel);
+                    if (lastVel != null) {
+                        maxArmVelJump = Math.max(maxArmVelJump, Math.abs(leg.armSwingVel - lastVel));
+                    }
                     maxElbowBend = Math.max(maxElbowBend, Math.abs(leg.elbowBend));
                     armSamples++;
                     double[] track = armTrack.computeIfAbsent(leg, k -> new double[2]);
@@ -565,6 +728,20 @@ public final class PoseWalkGameTests {
         forceChunks(level, pad, true);
         for (int x = -20; x < 20; x++) {
             for (int z = -20; z < 160; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y < 42; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        return pad;
+    }
+
+    private static BlockPos turnPad(ServerLevel level, int slot) {
+        BlockPos pad = new BlockPos(slot * 96, 100, 0);
+        forceChunks(level, pad, true);
+        for (int x = -40; x < 40; x++) {
+            for (int z = -20; z < 100; z++) {
                 level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
                 for (int y = 1; y < 42; y++) {
                     level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
