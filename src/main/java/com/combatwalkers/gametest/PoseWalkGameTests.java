@@ -218,7 +218,7 @@ public final class PoseWalkGameTests {
                         + on.movedPerStep() + " off=" + off.movedPerStep());
                 return;
             }
-            if (off.movedPerStep() < 7.4 || off.movedPerStep() > 8.6) {
+            if (off.movedPerStep() < 6.4 || off.movedPerStep() > 7.6) {
                 h.fail("gear 4 stride outside target range: " + off.movedPerStep());
                 return;
             }
@@ -334,10 +334,11 @@ public final class PoseWalkGameTests {
             off.end(level);
             h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
                     Component.literal(String.format(Locale.ROOT,
-                            "[pose-arm] on: moved=%.2f armAvg=%.1f armMax=%.1f elbowMax=%.1f velMax=%.1f corr=%+.2f same=%+.2f healthy=%s; off: moved=%.2f armAvg=%.1f armMax=%.1f elbowMax=%.1f velMax=%.1f corr=%+.2f same=%+.2f healthy=%s",
-                            on.horizontalMoved(), on.avgArmSwing() * 57.2958, on.maxArmSwing * 57.2958,
+                            "[pose-arm] on: moved=%.2f armAvg=%.1f armBias=%+.1f armMax=%.1f elbowMax=%.1f velMax=%.1f corr=%+.2f same=%+.2f healthy=%s; off: moved=%.2f armAvg=%.1f armBias=%+.1f armMax=%.1f elbowMax=%.1f velMax=%.1f corr=%+.2f same=%+.2f healthy=%s",
+                            on.horizontalMoved(), on.avgArmSwing() * 57.2958, on.avgArmForward() * 57.2958,
+                            on.maxArmSwing * 57.2958,
                             on.maxElbowBend * 57.2958, on.maxArmVel, on.armLegCorr(), on.armSameCorr(), on.healthy,
-                            off.horizontalMoved(), off.avgArmSwing() * 57.2958,
+                            off.horizontalMoved(), off.avgArmSwing() * 57.2958, off.avgArmForward() * 57.2958,
                             off.maxArmSwing * 57.2958, off.maxElbowBend * 57.2958, off.maxArmVel,
                             off.armLegCorr(), off.armSameCorr(), off.healthy)), false);
             if (!on.healthy || !off.healthy) {
@@ -354,9 +355,9 @@ public final class PoseWalkGameTests {
                         + " off=" + off.horizontalMoved());
                 return;
             }
-            if (off.maxArmSwing < on.maxArmSwing * 1.25) {
+            if (off.avgArmSwing() < on.avgArmSwing() * 1.25) {
                 h.fail("gear 5 arm swing did not increase enough with stabilization off: on="
-                        + on.maxArmSwing + " off=" + off.maxArmSwing);
+                        + on.avgArmSwing() + " off=" + off.avgArmSwing());
                 return;
             }
             if (off.maxArmSwing > on.maxArmSwing * 1.75) {
@@ -616,6 +617,7 @@ public final class PoseWalkGameTests {
         private double leanSum;
         private double maxLean = -Double.MAX_VALUE;
         private double armSwingAbsSum;
+        private double armForwardSum;
         private double maxArmSwing;
         private double maxArmVel;
         private double maxArmVelJump;
@@ -668,6 +670,7 @@ public final class PoseWalkGameTests {
             leanSum = 0.0;
             maxLean = -Double.MAX_VALUE;
             armSwingAbsSum = 0.0;
+            armForwardSum = 0.0;
             maxArmSwing = 0.0;
             maxArmVel = 0.0;
             maxArmVelJump = 0.0;
@@ -752,6 +755,7 @@ public final class PoseWalkGameTests {
                     armSamples++;
                     double[] track = armTrack.computeIfAbsent(leg, k -> new double[2]);
                     double armForwardRaw = leg.armSwing * leg.armForwardSign;
+                    armForwardSum += armForwardRaw;
                     if (track[0] != 0.0) {
                         double slope = armForwardRaw - track[0];
                         if (Math.abs(slope) > 1.0E-4) {
@@ -847,6 +851,10 @@ public final class PoseWalkGameTests {
 
         private double avgArmSwing() {
             return armSamples > 0 ? armSwingAbsSum / armSamples : 0.0;
+        }
+
+        private double avgArmForward() {
+            return armSamples > 0 ? armForwardSum / armSamples : 0.0;
         }
 
         private double armLegCorr() {

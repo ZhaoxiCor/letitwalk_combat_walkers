@@ -67,7 +67,7 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_GEAR3_HALF_STRIDE_SCALE = 0.82;
     @Unique
-    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 2.5;
+    private static final double CBW_GEAR4_STRIDE_TRIGGER_SCALE = 1.8;
     @Unique
     private static final double CBW_GEAR4_HALF_STRIDE_SCALE = 1.26;
     @Unique
@@ -130,6 +130,8 @@ public abstract class WalkerBrainMixin {
     private static final double CBW_ARM_WAVE_FADE_STEP = 0.12;
     @Unique
     private static final double CBW_ARM_WAVE_SMOOTH = 0.35;
+    @Unique
+    private static final double CBW_ARM_BACK_BIAS = Math.toRadians(6.0);
     @Unique
     private static final double CBW_TURN_SLIP_RATE = 0.35;
     @Unique
@@ -579,8 +581,9 @@ public abstract class WalkerBrainMixin {
                 arm.elbowBendVel = saved[3];
             }
             // Same-side foot ahead puts its arm back, matching natural opposite arm/leg swing
-            // without depending on step timing or estimated leg cycles.
-            double targetArm = -wave * amp * arm.armForwardSign;
+            // without depending on step timing or estimated leg cycles. Gears 3-5 sit slightly
+            // behind the neutral center so the arm swing reads more pulled back.
+            double targetArm = (-wave * amp - CBW_ARM_BACK_BIAS) * arm.armForwardSign;
             double blend = Math.min(1.0, access.getArmWaveBlend(arm.side) + CBW_ARM_WAVE_FADE_STEP);
             access.setArmWaveBlend(arm.side, blend);
             targetArm = arm.armSwing * (1.0 - blend) + targetArm * blend;
