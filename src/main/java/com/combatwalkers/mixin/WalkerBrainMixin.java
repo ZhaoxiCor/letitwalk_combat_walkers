@@ -3,6 +3,7 @@ package com.combatwalkers.mixin;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.FlightControlFlags;
+import com.combatwalkers.content.StructuralGait;
 import com.combatwalkers.content.WalkerArmAim;
 import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
@@ -38,8 +39,10 @@ import java.util.Map;
  * When off, the torso height target follows each planted leg's geometric vault more
  * freely and the footfall body bob is amplified, so the torso rises at mid-stance and
  * dips between steps like an inverted pendulum. Biped legs also get longer, slower
- * strides and a modest gait speed boost; gears 4-5 extend both stride spacing and the
- * forward half-stride lead so planted feet reach farther ahead instead of trailing.
+ * strides and a modest gait speed boost. The per-gear stride targets remain tuning
+ * wishes, but the lead and trigger travel of every walking leg are capped by the
+ * reachable forward/rear envelope of that leg's real joint chain (see
+ * {@link StructuralGait}). Torso vault/drop and forward lean are unchanged.
  * High-gear arm swing is driven from same-side foot position through a responsive
  * wave and fast, acceleration-limited spring so arms stay opposite their own leg
  * without startup twitches; turns damp the swing amplitude instead of falling back
@@ -143,6 +146,8 @@ public abstract class WalkerBrainMixin {
     private static final double CBW_TURN_SLIP_RATE = 0.35;
     @Unique
     private static final double CBW_TURN_SLIP_DAMP = 1.0;
+    @Unique
+    private static final double CBW_STOCK_TRIGGER_FACTOR = 0.7;
 
     @Shadow
     private static int[] armInput(WalkerCoreBlockEntity be, LegRuntime arm) {
@@ -575,7 +580,10 @@ public abstract class WalkerBrainMixin {
                 Vec3 neutral = pose.transformPosition(leg.neutralLocal(core));
                 Vec3 foot = leg.footWorld((double) time);
                 double along = (foot.x - neutral.x) * fwd.x + (foot.z - neutral.z) * fwd.z;
-                double half = Math.max(0.15, leg.maxHalfStride() * cbw$halfStrideScale(be));
+                // Arm phase follows the same foot position relative to the actual
+                // structure-bounded lead. Normalizing by the old, larger wish would
+                // silently shrink the swing whenever the structural cap is active.
+                double half = Math.max(0.15, cbw$structuralHalfStride(leg));
                 sum += cbw$clamp(along / half, -1.0, 1.0);
                 count++;
             }
@@ -661,7 +669,9 @@ public abstract class WalkerBrainMixin {
         double stride = gait.stride();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && cbw$isBiped(be)) {
-            return stride * cbw$strideTriggerScale(be);
+            double desired = stride * cbw$strideTriggerScale(be) * CBW_STOCK_TRIGGER_FACTOR;
+            double effective = Math.min(desired, cbw$structuralTriggerCap(be));
+            return effective / CBW_STOCK_TRIGGER_FACTOR;
         }
         return stride;
     }
@@ -671,12 +681,7 @@ public abstract class WalkerBrainMixin {
                     target = "Ldev/letitwalk/walker/LegRuntime;maxHalfStride()D",
                     ordinal = 0))
     private static double cbw$bipedHalfStrideFirst(LegRuntime leg) {
-        double stride = leg.maxHalfStride();
-        WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
-        if (be != null && leg.biped() && cbw$isBiped(be)) {
-            return stride * cbw$halfStrideScale(be);
-        }
-        return stride;
+        return cbw$structuralHalfStride(leg);
     }
 
     @Redirect(method = "plan",
@@ -684,20 +689,65 @@ public abstract class WalkerBrainMixin {
                     target = "Ldev/letitwalk/walker/LegRuntime;maxHalfStride()D",
                     ordinal = 1))
     private static double cbw$bipedHalfStrideAhead(LegRuntime leg) {
-        double stride = leg.maxHalfStride();
-        WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
-        if (be != null && leg.biped() && cbw$isBiped(be)) {
-            return stride * cbw$halfStrideScale(be);
-        }
-        return stride;
+        return cbw$structuralHalfStride(leg);
     }
 
     /**
-     * Off-mode normally lengthens biped strides, which works while walking straight but
-     * makes a turning walker swing huge arcs with planar legs; the planted foot drifts far
-     * out of its leg plane and is dragged around. During turns, shorten both the stride
-     * trigger and half-stride lead toward stock-like values so the legs take compact,
-     * rhythmic steps around the curve instead of long scraping ones.
+     * The gear-tuned half stride is a wish, not a reach guarantee. Clamp it to
+     * the envelope of the actual joint chain measured by the real IK solver.
+     * Invalid/unsupported chains retain the previous value rather than making
+     * an arbitrary limb unable to walk.
+     */
+    @Unique
+    private static double cbw$structuralHalfStride(LegRuntime leg) {
+        double stock = leg.maxHalfStride();
+        WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
+        if (be != null && leg.biped() && cbw$isBiped(be)) {
+            double wish = stock * cbw$halfStrideScale(be);
+            StructuralGait.Envelope envelope = StructuralGait.measure(be, leg);
+            if (!envelope.valid()) {
+                return wish;
+            }
+            // The stock planner asks for at least 1.5 * lead of ground travel.
+            // Do not accept a lead whose rear budget cannot fund that travel.
+            double limit = Math.min(envelope.forward(), 2.0 * envelope.rear());
+            return Math.max(0.4, Math.min(wish, limit));
+        }
+        return stock;
+    }
+
+    /**
+     * Maximum ground travel a planted foot can absorb while remaining inside
+     * the forward/rear workspace of every walking leg.
+     *
+     * <p>A leg lands with its foot {@code lead} ahead of neutral. If the stock
+     * trigger distance is {@code travel}, lift-off occurs at
+     * {@code lead - travel} relative to neutral, so the rear budget requires
+     * {@code travel <= lead + rear}.</p>
+     */
+    @Unique
+    private static double cbw$structuralTriggerCap(WalkerCoreBlockEntity be) {
+        double cap = Double.POSITIVE_INFINITY;
+        for (LegRuntime leg : be.walking()) {
+            if (!leg.biped()) {
+                continue;
+            }
+            StructuralGait.Envelope envelope = StructuralGait.measure(be, leg);
+            if (!envelope.valid()) {
+                continue;
+            }
+            double wish = leg.maxHalfStride() * cbw$halfStrideScale(be);
+            double leadLimit = Math.min(envelope.forward(), 2.0 * envelope.rear());
+            double lead = Math.max(0.4, Math.min(wish, leadLimit));
+            cap = Math.min(cap, lead + envelope.rear());
+        }
+        return cap;
+    }
+
+    /**
+     * Desired turn tuning. The structural caps in {@link #cbw$structuralHalfStride} and
+     * {@link #cbw$structuralTriggerCap} still apply afterwards, so these smaller wishes
+     * cannot bypass joint reach either.
      */
     @Unique
     private static double cbw$turnStrideBlend(WalkerCoreBlockEntity be) {
