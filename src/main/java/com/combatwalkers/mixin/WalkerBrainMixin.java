@@ -47,6 +47,8 @@ import java.util.Map;
  * wave and fast, acceleration-limited spring so arms stay opposite their own leg
  * without startup twitches; turns damp the swing amplitude instead of falling back
  * to the slow stock spring, whose phase lag could flip the arms into same-side motion.
+ * Gear 3 uses a slightly tighter shoulder sweep shifted a little further behind
+ * neutral, without changing the other gears.
  */
 @Mixin(WalkerBrain.class)
 public abstract class WalkerBrainMixin {
@@ -65,7 +67,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_HIGH_GEAR_ARM_AMP_SCALE = 0.85;
     @Unique
-    private static final double CBW_GEAR35_ARM_AMP_TRIM = 0.95;
+    private static final double CBW_GEAR3_ARM_AMP_TRIM = 0.90;
+    @Unique
+    private static final double CBW_GEAR5_ARM_AMP_TRIM = 0.95;
     @Unique
     private static final double CBW_GEAR35_ELBOW_SCALE = 0.82;
     @Unique
@@ -142,6 +146,8 @@ public abstract class WalkerBrainMixin {
     private static final double CBW_ARM_WAVE_SMOOTH = 0.70;
     @Unique
     private static final double CBW_ARM_BACK_BIAS = Math.toRadians(6.0);
+    @Unique
+    private static final double CBW_GEAR3_ARM_BACK_BIAS = Math.toRadians(9.0);
     @Unique
     private static final double CBW_TURN_SLIP_RATE = 0.35;
     @Unique
@@ -431,15 +437,18 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static double cbw$highGearArmAmpScale(WalkerCoreBlockEntity be) {
         double scale = CBW_HIGH_GEAR_ARM_AMP_SCALE;
-        if (cbw$isGear3Or5ArmTuning(be)) {
-            scale *= CBW_GEAR35_ARM_AMP_TRIM;
+        if (be.gear == 2) {
+            scale *= CBW_GEAR3_ARM_AMP_TRIM;
+        } else if (be.gear >= 4) {
+            scale *= CBW_GEAR5_ARM_AMP_TRIM;
         }
         return scale;
     }
 
     /**
      * Gears 3-5 (gear index 2-4) run a slightly tighter arm swing than stock; gear 5 also
-     * gets its own stride-scaled target before the common high-gear reduction. Gears 3 and 5
+     * gets its own stride-scaled target before the common high-gear reduction. Gear 3 trims
+     * the shoulder run a little further than the shared high-gear scale. Gears 3 and 5 also
      * take a small extra trim focused on reducing forearm lift.
      */
     @ModifyVariable(method = "swingArms", at = @At("HEAD"), argsOnly = true, ordinal = 0)
@@ -602,8 +611,10 @@ public abstract class WalkerBrainMixin {
             }
             // Same-side foot ahead puts its arm back, matching natural opposite arm/leg swing
             // without depending on step timing or estimated leg cycles. Gears 3-5 sit slightly
-            // behind the neutral center so the arm swing reads more pulled back.
-            double targetArm = (-wave * amp * turnAmp - CBW_ARM_BACK_BIAS) * arm.armForwardSign;
+            // behind the neutral center so the arm swing reads more pulled back; gear 3 adds
+            // another 3 degrees behind neutral while sharing the same phase and smoothing.
+            double backBias = be.gear == 2 ? CBW_GEAR3_ARM_BACK_BIAS : CBW_ARM_BACK_BIAS;
+            double targetArm = (-wave * amp * turnAmp - backBias) * arm.armForwardSign;
             double blend = Math.min(1.0, access.getArmWaveBlend(arm.side) + CBW_ARM_WAVE_FADE_STEP);
             access.setArmWaveBlend(arm.side, blend);
             targetArm = arm.armSwing * (1.0 - blend) + targetArm * blend;

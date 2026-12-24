@@ -27,7 +27,7 @@
   "gui.letitwalk_combat_walkers.pose.toggle.on": "开启",
   "gui.letitwalk_combat_walkers.pose.toggle.off": "关闭",
   "gui.letitwalk_combat_walkers.pose.toggle_hint": "点击切换",
-  "gui.letitwalk_combat_walkers.pose.gait.desc.on": "开启：使用模组修改的步态。允许躯干随腿部运动升降，高速时躯干适当前倾，1~3档躯干下降更柔和；双足步行机的落脚前伸与摆动距离会按实际腿链的关节可达范围计算并保留伸展余量，档位步幅或步频愿望超过腿部几何能力时会被限制，以减少碎步、拖脚和失足；高档摆臂幅度适度收敛，3、5档进一步抑制小臂上扬；直行时摆臂仍由同侧脚位置反向驱动，转向时收敛摆幅并减小小臂横向摆动。",
+  "gui.letitwalk_combat_walkers.pose.gait.desc.on": "开启：使用模组修改的步态。允许躯干随腿部运动升降，高速时躯干适当前倾，1~3档躯干下降更柔和；双足步行机的落脚前伸与摆动距离会按实际腿链的关节可达范围计算并保留伸展余量，档位步幅或步频愿望超过腿部几何能力时会被限制，以减少碎步、拖脚和失足；高档摆臂幅度适度收敛，3档摆臂再略微收紧并略向后偏，3、5档进一步抑制小臂上扬；直行时摆臂仍由同侧脚位置反向驱动，转向时收敛摆幅并减小小臂横向摆动。",
   "gui.letitwalk_combat_walkers.pose.gait.desc.off": "关闭：沿用 Let it Walk 原版步态，躯干高度主动自稳。",
   "gui.letitwalk_combat_walkers.controller.destroyed": "已损毁",
   "gui.letitwalk_combat_walkers.tab.attributes": "步行机属性",
