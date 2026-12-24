@@ -1,5 +1,6 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.content.CombatWalkerGear;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -34,6 +35,7 @@ public final class CombatWalkerPilotHud {
     private static double maxCapacitance = 1.0D;
     private static double heat;
     private static double maxHeat = 1.0D;
+    private static int maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
 
     private static float altitudeY;
     private static float footClearance = -1.0F;
@@ -70,7 +72,7 @@ public final class CombatWalkerPilotHud {
     public static void apply(boolean active, double armor, double maxArmor,
                              double shield, double maxShield,
                              double capacitance, double maxCapacitance,
-                             double heat, double maxHeat) {
+                             double heat, double maxHeat, int maxSpeedGear) {
         CombatWalkerPilotHud.active = active;
         if (!active) {
             return;
@@ -83,6 +85,14 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.maxCapacitance = maxCapacitance;
         CombatWalkerPilotHud.heat = heat;
         CombatWalkerPilotHud.maxHeat = maxHeat;
+        CombatWalkerPilotHud.maxSpeedGear = CombatWalkerGear.sanitizeMaxSpeedGear(maxSpeedGear);
+    }
+
+    /**
+     * Highest displayed speed gear allowed by the active combat walker's core.
+     */
+    public static int maxSpeedGear() {
+        return maxSpeedGear;
     }
 
     public static void applyTelemetry(float altitudeY, float footClearance,
@@ -123,6 +133,7 @@ public final class CombatWalkerPilotHud {
         active = false;
         flying = false;
         fireControlUnlocked = false;
+        maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
         footClearance = -1.0F;
         leftWeaponId = "";
         leftAmmo = 0;

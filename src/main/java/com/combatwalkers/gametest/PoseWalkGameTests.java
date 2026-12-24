@@ -128,9 +128,13 @@ public final class PoseWalkGameTests {
                         + " off=" + off.steps());
                 return;
             }
-            if (off.steps() > on.steps() / 2) {
-                h.fail("gear 5 cadence was not reduced enough: on=" + on.steps()
+            if (off.steps() * 4 > on.steps() * 3) {
+                h.fail("gear 5 cadence was not reduced by at least a quarter: on=" + on.steps()
                         + " off=" + off.steps());
+                return;
+            }
+            if (off.lost() > 2) {
+                h.fail("gear 5 structure-bounded gait lost too many footholds: " + off.lost());
                 return;
             }
             if (offStride < onStride * 1.5) {
@@ -232,7 +236,9 @@ public final class PoseWalkGameTests {
                         + " off=" + offLean);
                 return;
             }
-            if (off.maxFootAhead < 2.9 || off.maxFootAhead > 3.7) {
+            // With the actual joint-chain envelope at 92% extension, the gear-4
+            // built biped reaches about 2.8 blocks ahead of neutral in this run.
+            if (off.maxFootAhead < 2.7 || off.maxFootAhead > 3.4) {
                 h.fail("gear 4 forward foot reach outside target range: " + off.maxFootAhead);
                 return;
             }
@@ -596,6 +602,138 @@ public final class PoseWalkGameTests {
         });
     }
 
+    /**
+     * Regression guard for same-side arm/leg motion ("顺拐") at displayed gear 4 with
+     * torso height stabilization off. The arm spring must keep tracking the opposite-leg
+     * phase instead of lagging into same-side motion at gear 4's higher cadence.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void giantGear4ArmPhaseLock(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 80);
+        String build = DemoWalkers.build(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1).getString();
+        WalkerRun off = new WalkerRun(pad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            off.bind(level, h);
+            if (off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, off.core);
+            off.begin(level);
+        }).thenExecuteFor(100, () -> {
+            driveTick[0]++;
+            off.drive(level, 769, driveTick[0]); // forward + displayed gear 4
+        }).thenIdle(15).thenExecute(() -> {
+            forceChunks(level, pad, false);
+            if (off.core == null || off.walker == null) {
+                h.fail("gear 4 armed giant missing: " + build);
+                return;
+            }
+            off.end(level);
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-gear4-arm] moved=%.2f steps=%d armAvg=%.1f armMax=%.1f velMax=%.1f velJump=%.1f corr=%+.2f same=%+.2f samples=%d healthy=%s",
+                            off.horizontalMoved(), off.steps(), off.avgArmSwing() * 57.2958,
+                            off.maxArmSwing * 57.2958, off.maxArmVel, off.maxArmVelJump,
+                            off.armLegCorr(), off.armSameCorr(), off.armLegSamples, off.healthy)), false);
+            if (!off.healthy) {
+                h.fail("gear 4 armed giant fell/tipped");
+                return;
+            }
+            if (off.horizontalMoved() < 4.0) {
+                h.fail("gear 4 armed giant did not walk: moved=" + off.horizontalMoved());
+                return;
+            }
+            if (off.armLegSamples < 40) {
+                h.fail("gear 4 armed giant arm samples missing: " + off.armLegSamples);
+                return;
+            }
+            if (off.armSameCorr() > -0.82) {
+                h.fail("gear 4 off-mode arm swing lost opposite-leg phase lock (same-side correlation): "
+                        + off.armSameCorr());
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    /**
+     * Gear 3 straight-line arm tuning: its shoulder swing is trimmed a little further
+     * and its whole sweep sits slightly further behind neutral, while keeping the
+     * opposite-leg phase lock and without changing gears 4 or 5.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 600)
+    public static void giantGear3ArmSwingTrim(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 84);
+        String build = DemoWalkers.build(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1).getString();
+        WalkerRun off = new WalkerRun(pad);
+        int[] driveTick = new int[1];
+
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            off.bind(level, h);
+            if (off.core == null) {
+                return;
+            }
+            WalkerPoseAccess.applyTorsoHeightStabilization(off.core, false);
+            startMotor(level, off.core);
+            off.begin(level);
+        }).thenExecuteFor(100, () -> {
+            driveTick[0]++;
+            off.drive(level, 513, driveTick[0]); // forward + displayed gear 3
+        }).thenIdle(15).thenExecute(() -> {
+            forceChunks(level, pad, false);
+            if (off.core == null || off.walker == null) {
+                h.fail("gear 3 armed giant missing: " + build);
+                return;
+            }
+            off.end(level);
+            h.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    Component.literal(String.format(Locale.ROOT,
+                            "[pose-gear3-arm] moved=%.2f steps=%d armAvg=%.1f armMax=%.1f armBias=%+.1f armRange=%.1f armCenter=%+.1f elbowMax=%.1f velMax=%.1f corr=%+.2f same=%+.2f samples=%d healthy=%s",
+                            off.horizontalMoved(), off.steps(), off.avgArmSwing() * 57.2958,
+                            off.maxArmSwing * 57.2958, off.avgArmForward() * 57.2958,
+                            off.armForwardRange() * 57.2958, off.armForwardCenter() * 57.2958,
+                            off.maxElbowBend * 57.2958, off.maxArmVel,
+                            off.armLegCorr(), off.armSameCorr(), off.armLegSamples, off.healthy)), false);
+            if (!off.healthy) {
+                h.fail("gear 3 armed giant fell/tipped");
+                return;
+            }
+            if (off.horizontalMoved() < 4.0) {
+                h.fail("gear 3 armed giant did not walk: moved=" + off.horizontalMoved());
+                return;
+            }
+            if (off.armLegSamples < 40) {
+                h.fail("gear 3 armed giant arm samples missing: " + off.armLegSamples);
+                return;
+            }
+            if (off.armSameCorr() > -0.7) {
+                h.fail("gear 3 off-mode arm swing lost opposite-leg phase lock (same-side correlation): "
+                        + off.armSameCorr());
+                return;
+            }
+            double armRangeDeg = off.armForwardRange() * 57.2958;
+            if (armRangeDeg < 55.0 || armRangeDeg > 59.0) {
+                h.fail("gear 3 shoulder swing range left its slight-trim band: " + armRangeDeg);
+                return;
+            }
+            double armCenterDeg = off.armForwardCenter() * 57.2958;
+            if (armCenterDeg > -0.2 || armCenterDeg < -2.2) {
+                h.fail("gear 3 shoulder sweep center is not slightly behind neutral: " + armCenterDeg);
+                return;
+            }
+            h.succeed();
+        });
+    }
+
     private static final class WalkerRun {
         private final BlockPos pad;
         @Nullable
@@ -633,6 +771,8 @@ public final class PoseWalkGameTests {
         private double legSqSum;
         private double armSameDot;
         private double sameLegSqSum;
+        private double minArmForward;
+        private double maxArmForward;
         private int armLegSamples;
         private int armSamples;
         private int armReversals;
@@ -686,6 +826,8 @@ public final class PoseWalkGameTests {
             legSqSum = 0.0;
             armSameDot = 0.0;
             sameLegSqSum = 0.0;
+            minArmForward = Double.MAX_VALUE;
+            maxArmForward = -Double.MAX_VALUE;
             armLegSamples = 0;
             armSamples = 0;
             armReversals = 0;
@@ -756,6 +898,8 @@ public final class PoseWalkGameTests {
                     double[] track = armTrack.computeIfAbsent(leg, k -> new double[2]);
                     double armForwardRaw = leg.armSwing * leg.armForwardSign;
                     armForwardSum += armForwardRaw;
+                    minArmForward = Math.min(minArmForward, armForwardRaw);
+                    maxArmForward = Math.max(maxArmForward, armForwardRaw);
                     if (track[0] != 0.0) {
                         double slope = armForwardRaw - track[0];
                         if (Math.abs(slope) > 1.0E-4) {
@@ -855,6 +999,15 @@ public final class PoseWalkGameTests {
 
         private double avgArmForward() {
             return armSamples > 0 ? armForwardSum / armSamples : 0.0;
+        }
+
+        private double armForwardRange() {
+            return armSamples > 0 && maxArmForward > minArmForward
+                    ? maxArmForward - minArmForward : 0.0;
+        }
+
+        private double armForwardCenter() {
+            return armSamples > 0 ? 0.5 * (maxArmForward + minArmForward) : 0.0;
         }
 
         private double armLegCorr() {

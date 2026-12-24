@@ -13,15 +13,18 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 /**
  * Server -> client: pushes the live combat walker state to an open Combat
  * Walker Controller screen whenever armor, shield, flags or mode change.
+ * {@code gaitOptimization == true} means the mod's optimized gait is enabled;
+ * false means stock Let it Walk gait.
  */
 public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean constructionMode,
-                                                 boolean torsoHeightStabilization, boolean destroyed,
+                                                 boolean gaitOptimization, boolean destroyed,
                                                  double armor, double maxArmor,
                                                  double shield, double maxShield,
                                                  double capacitance, double maxCapacitance,
                                                  double cpu, double maxCpu,
                                                  double powerGrid, double maxPowerGrid,
-                                                 double heat, double maxHeat) implements CustomPacketPayload {
+                                                 double heat, double maxHeat,
+                                                 int maxSpeedGear) implements CustomPacketPayload {
     public static final Type<CombatWalkerControllerSyncPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_controller_sync"));
 
@@ -31,7 +34,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
     private static void encode(ByteBuf buf, CombatWalkerControllerSyncPayload payload) {
         BlockPos.STREAM_CODEC.encode(buf, payload.controllerPos());
         buf.writeBoolean(payload.constructionMode());
-        buf.writeBoolean(payload.torsoHeightStabilization());
+        buf.writeBoolean(payload.gaitOptimization());
         buf.writeBoolean(payload.destroyed());
         buf.writeDouble(payload.armor());
         buf.writeDouble(payload.maxArmor());
@@ -45,6 +48,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         buf.writeDouble(payload.maxPowerGrid());
         buf.writeDouble(payload.heat());
         buf.writeDouble(payload.maxHeat());
+        buf.writeInt(payload.maxSpeedGear());
     }
 
     private static CombatWalkerControllerSyncPayload decode(ByteBuf buf) {
@@ -53,7 +57,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
+                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                buf.readInt());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -65,11 +70,11 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         context.enqueueWork(() -> {
             if (context.player().containerMenu instanceof CombatWalkerControllerMenu menu
                     && menu.controllerPos().equals(payload.controllerPos())) {
-                menu.applySyncedState(payload.constructionMode(), payload.torsoHeightStabilization(),
+                menu.applySyncedState(payload.constructionMode(), payload.gaitOptimization(),
                         payload.destroyed(), payload.armor(), payload.maxArmor(),
                         payload.shield(), payload.maxShield(), payload.capacitance(), payload.maxCapacitance(),
                         payload.cpu(), payload.maxCpu(), payload.powerGrid(), payload.maxPowerGrid(),
-                        payload.heat(), payload.maxHeat());
+                        payload.heat(), payload.maxHeat(), payload.maxSpeedGear());
             }
         });
     }

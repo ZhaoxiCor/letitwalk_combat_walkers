@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerControllerBlock;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
@@ -73,18 +74,22 @@ public final class CombatWalkerGameTests {
             h.fail("combat state missing after conversion");
             return;
         }
-        checkStat(h, "armor", state.armor(), 20.0);
-        checkStat(h, "maxArmor", state.maxArmor(), 20.0);
-        checkStat(h, "shield", state.shield(), 20.0);
-        checkStat(h, "maxShield", state.maxShield(), 20.0);
-        checkStat(h, "capacitance", state.capacitance(), 20.0);
-        checkStat(h, "maxCapacitance", state.maxCapacitance(), 20.0);
-        checkStat(h, "cpu", state.cpu(), 20.0);
-        checkStat(h, "maxCpu", state.maxCpu(), 20.0);
-        checkStat(h, "powerGrid", state.powerGrid(), 20.0);
-        checkStat(h, "maxPowerGrid", state.maxPowerGrid(), 20.0);
+        checkStat(h, "armor", state.armor(), 10.0);
+        checkStat(h, "maxArmor", state.maxArmor(), 10.0);
+        checkStat(h, "shield", state.shield(), 10.0);
+        checkStat(h, "maxShield", state.maxShield(), 10.0);
+        checkStat(h, "capacitance", state.capacitance(), 10.0);
+        checkStat(h, "maxCapacitance", state.maxCapacitance(), 10.0);
+        checkStat(h, "cpu", state.cpu(), 0.0);
+        checkStat(h, "maxCpu", state.maxCpu(), 10.0);
+        checkStat(h, "powerGrid", state.powerGrid(), 0.0);
+        checkStat(h, "maxPowerGrid", state.maxPowerGrid(), 10.0);
         checkStat(h, "heat", state.heat(), 0.0);
-        checkStat(h, "maxHeat", state.maxHeat(), 20.0);
+        checkStat(h, "maxHeat", state.maxHeat(), 10.0);
+        if (state.maxSpeedGear() != 1) {
+            h.fail("fresh controller max speed gear must be 1, got " + state.maxSpeedGear());
+            return;
+        }
         if (CombatWalkerPilotHudPayload.forState(null).active()
                 || !CombatWalkerPilotHudPayload.forState(state).active()) {
             h.fail("pilot HUD payload active flag mismatch");
@@ -95,7 +100,7 @@ public final class CombatWalkerGameTests {
             return;
         }
         state.addHeat(100.0D);
-        checkStat(h, "heat clamped", state.heat(), 20.0);
+        checkStat(h, "heat clamped", state.heat(), 10.0);
         state.setHeat(10.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
             state.tickHeat(false);
@@ -105,12 +110,12 @@ public final class CombatWalkerGameTests {
             state.tickHeat(true);
         }
         checkStat(h, "heat after 1s gallop", state.heat(), 9.75);
-        state.setHeat(10.0D);
+        state.setHeat(5.0D);
         state.addBurstHeat(0.5D);
-        checkStat(h, "heat after half-charge burst", state.heat(), 12.0);
-        state.setHeat(19.0D);
+        checkStat(h, "heat after half-charge burst", state.heat(), 6.0);
+        state.setHeat(9.0D);
         state.addBurstHeat(1.0D);
-        checkStat(h, "heat after full burst clamped", state.heat(), 20.0);
+        checkStat(h, "heat after full burst clamped", state.heat(), 10.0);
         state.setHeat(0.0D);
         if (state.isDestroyed()) {
             h.fail("fresh combat walker must not be destroyed");
@@ -124,8 +129,8 @@ public final class CombatWalkerGameTests {
             h.fail("construction mode ON must block all damage");
             return;
         }
-        checkStat(h, "shield after blocked damage", state.shield(), 20.0);
-        checkStat(h, "armor after blocked damage", state.armor(), 20.0);
+        checkStat(h, "shield after blocked damage", state.shield(), 10.0);
+        checkStat(h, "armor after blocked damage", state.armor(), 10.0);
 
         access.setConstructionMode(false);
         if (state.isConstructionMode()) {
@@ -150,37 +155,37 @@ public final class CombatWalkerGameTests {
             h.fail("generic damage must not be immune");
             return;
         }
-        checkStat(h, "shield after immune damage", state.shield(), 20.0);
-        checkStat(h, "armor after immune damage", state.armor(), 20.0);
+        checkStat(h, "shield after immune damage", state.shield(), 10.0);
+        checkStat(h, "armor after immune damage", state.armor(), 10.0);
 
         if (!access.damageCombatWalker(5.0F)) {
             h.fail("damage was not applied");
             return;
         }
-        checkStat(h, "shield after 5 damage", state.shield(), 15.0);
-        checkStat(h, "armor after 5 damage", state.armor(), 20.0);
+        checkStat(h, "shield after 5 damage", state.shield(), 5.0);
+        checkStat(h, "armor after 5 damage", state.armor(), 10.0);
 
-        // 15 shield absorbed, 3 overflows into armor.
-        access.damageCombatWalker(18.0F);
-        checkStat(h, "shield after 18 damage", state.shield(), 0.0);
-        checkStat(h, "armor after 18 damage", state.armor(), 17.0);
+        // 5 shield absorbed, 3 overflows into armor.
+        access.damageCombatWalker(8.0F);
+        checkStat(h, "shield after 8 damage", state.shield(), 0.0);
+        checkStat(h, "armor after 8 damage", state.armor(), 7.0);
 
         // Shield regenerates 0.2 per second (20 ticks); armor never regenerates.
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
             state.tickRegen();
         }
         checkStat(h, "shield after 1s regen", state.shield(), 0.2);
-        checkStat(h, "armor after 1s regen", state.armor(), 17.0);
+        checkStat(h, "armor after 1s regen", state.armor(), 7.0);
 
         // While shield is present armor is untouched; overflow only applies once shield is gone.
         access.damageCombatWalker(0.1F);
         checkStat(h, "shield after 0.1 damage", state.shield(), 0.1);
-        checkStat(h, "armor after 0.1 damage", state.armor(), 17.0);
+        checkStat(h, "armor after 0.1 damage", state.armor(), 7.0);
         access.damageCombatWalker(0.1F);
         checkStat(h, "shield after shield break", state.shield(), 0.0);
-        checkStat(h, "armor after shield break", state.armor(), 17.0);
+        checkStat(h, "armor after shield break", state.armor(), 7.0);
 
-        access.damageCombatWalker(15.0F);
+        access.damageCombatWalker(5.0F);
         checkStat(h, "armor before death", state.armor(), 2.0);
         if (state.isDestroyed()) {
             h.fail("walker destroyed while armor remained");
@@ -225,13 +230,19 @@ public final class CombatWalkerGameTests {
             return;
         }
         CombatWalkerState loadedState = loadedAccess.getCombatWalkerState();
-        checkStat(h, "loaded shield", loadedState.shield(), 13.0);
-        checkStat(h, "loaded armor", loadedState.armor(), 20.0);
-        checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 20.0);
-        checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 20.0);
-        checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 20.0);
+        checkStat(h, "loaded shield", loadedState.shield(), 3.0);
+        checkStat(h, "loaded armor", loadedState.armor(), 10.0);
+        checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 10.0);
+        checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 10.0);
+        checkStat(h, "loaded cpu load", loadedState.cpu(), 0.0);
+        checkStat(h, "loaded powerGrid load", loadedState.powerGrid(), 0.0);
+        checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 10.0);
         checkStat(h, "loaded heat", loadedState.heat(), 7.5);
-        checkStat(h, "loaded maxHeat", loadedState.maxHeat(), 20.0);
+        checkStat(h, "loaded maxHeat", loadedState.maxHeat(), 10.0);
+        if (loadedState.maxSpeedGear() != 1) {
+            h.fail("controller max speed gear did not persist: " + loadedState.maxSpeedGear());
+            return;
+        }
         if (loadedState.isConstructionMode()) {
             h.fail("construction mode OFF did not persist");
             return;
@@ -240,12 +251,65 @@ public final class CombatWalkerGameTests {
             h.fail("construction mode must default to ON when tag is missing");
             return;
         }
+        // Pre-version-3 saves used the old 20-point baseline and overwrote current
+        // values on core install. They migrate to the new controller defaults.
+        CompoundTag legacyTag = new CompoundTag();
+        legacyTag.putInt("StatModelVersion", 2);
+        legacyTag.putDouble("Armor", 17.0D);
+        legacyTag.putDouble("MaxArmor", 20.0D);
+        legacyTag.putDouble("Shield", 7.5D);
+        legacyTag.putDouble("MaxShield", 20.0D);
+        legacyTag.putDouble("Capacitance", 20.0D);
+        legacyTag.putDouble("MaxCapacitance", 20.0D);
+        legacyTag.putDouble("Heat", 11.0D);
+        legacyTag.putDouble("MaxHeat", 20.0D);
+        legacyTag.putDouble("PowerGrid", 20.0D);
+        legacyTag.putDouble("Cpu", 20.0D);
+        legacyTag.putDouble("MaxPowerGrid", 24.0D);
+        legacyTag.putDouble("MaxCpu", 26.0D);
+        legacyTag.putBoolean("ConstructionMode", false);
+        CombatWalkerState migrated = CombatWalkerState.load(legacyTag);
+        checkStat(h, "legacy armor reset", migrated.armor(), 10.0);
+        checkStat(h, "legacy maxArmor reset", migrated.maxArmor(), 10.0);
+        checkStat(h, "legacy shield reset", migrated.shield(), 10.0);
+        checkStat(h, "legacy heat reset", migrated.heat(), 0.0);
+        checkStat(h, "legacy powerGrid load reset", migrated.powerGrid(), 0.0);
+        checkStat(h, "legacy cpu load reset", migrated.cpu(), 0.0);
+        checkStat(h, "legacy maxPowerGrid reset", migrated.maxPowerGrid(), 10.0);
+        checkStat(h, "legacy maxCpu reset", migrated.maxCpu(), 10.0);
+        checkStat(h, "legacy maxHeat reset", migrated.maxHeat(), 10.0);
+        if (migrated.maxSpeedGear() != 1) {
+            h.fail("legacy migration did not restore gear limit 1: " + migrated.maxSpeedGear());
+            return;
+        }
+        if (migrated.isConstructionMode()) {
+            h.fail("legacy migration must keep construction mode OFF");
+            return;
+        }
+        // Version 3 saves keep real current values, capacities and gear ceilings.
+        CompoundTag loadedTag = new CompoundTag();
+        loadedTag.putInt("StatModelVersion", CombatWalkerState.STAT_MODEL_VERSION);
+        loadedTag.putDouble("PowerGrid", 7.5D);
+        loadedTag.putDouble("MaxPowerGrid", 24.0D);
+        loadedTag.putDouble("Cpu", 3.25D);
+        loadedTag.putDouble("MaxCpu", 26.0D);
+        loadedTag.putInt("MaxSpeedGear", 4);
+        CombatWalkerState loadRoundTrip = CombatWalkerState.load(
+                CombatWalkerState.load(loadedTag).save(new CompoundTag()));
+        checkStat(h, "versioned powerGrid load kept", loadRoundTrip.powerGrid(), 7.5);
+        checkStat(h, "versioned cpu load kept", loadRoundTrip.cpu(), 3.25);
+        checkStat(h, "versioned maxPowerGrid kept", loadRoundTrip.maxPowerGrid(), 24.0);
+        checkStat(h, "versioned maxCpu kept", loadRoundTrip.maxCpu(), 26.0);
+        if (loadRoundTrip.maxSpeedGear() != 4) {
+            h.fail("versioned speed gear ceiling was not preserved: " + loadRoundTrip.maxSpeedGear());
+            return;
+        }
 
         // Controller menu carries the walker's state and toggles.
         Player menuPlayer = h.makeMockPlayer(GameType.SURVIVAL);
         CombatWalkerControllerMenu menu = new CombatWalkerControllerMenu(1, menuPlayer.getInventory(),
                 pos, state, false);
-        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.torsoHeightStabilization()) {
+        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.gaitOptimization()) {
             h.fail("controller menu flags mismatch");
             return;
         }
@@ -261,23 +325,30 @@ public final class CombatWalkerGameTests {
                 liveState.isDestroyed(),
                 liveState.armor(), liveState.maxArmor(), liveState.shield(), liveState.maxShield(),
                 liveState.capacitance(), liveState.maxCapacitance(), liveState.cpu(), liveState.maxCpu(),
-                liveState.powerGrid(), liveState.maxPowerGrid(), liveState.heat(), liveState.maxHeat());
-        checkStat(h, "live menu shield", liveMenu.shield(), 13.0);
-        checkStat(h, "live menu armor", liveMenu.armor(), 20.0);
+                liveState.powerGrid(), liveState.maxPowerGrid(), liveState.heat(), liveState.maxHeat(),
+                liveState.maxSpeedGear());
+        checkStat(h, "live menu shield", liveMenu.shield(), 3.0);
+        checkStat(h, "live menu armor", liveMenu.armor(), 10.0);
         checkStat(h, "live menu heat", liveMenu.heat(), 4.5);
-        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.torsoHeightStabilization()) {
+        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.gaitOptimization()) {
             h.fail("live menu flags were not updated by sync");
             return;
         }
-        if (Double.compare(liveMenu.syncPayload().shield(), 13.0) != 0
+        if (Double.compare(liveMenu.syncPayload().shield(), 3.0) != 0
                 || Double.compare(liveMenu.syncPayload().heat(), 4.5) != 0) {
             h.fail("sync payload did not carry the live shield/heat values");
             return;
         }
         CombatWalkerPilotHudPayload pilotPayload = CombatWalkerPilotHudPayload.forState(liveState);
-        if (!pilotPayload.active() || Double.compare(pilotPayload.shield(), 13.0) != 0
+        if (!pilotPayload.active() || Double.compare(pilotPayload.shield(), 3.0) != 0
                 || Double.compare(pilotPayload.heat(), 4.5) != 0 || pilotPayload.fireControlUnlocked()) {
             h.fail("pilot HUD payload did not carry live combat stats or fire control state");
+            return;
+        }
+        if (liveMenu.maxSpeedGear() != liveState.maxSpeedGear()
+                || liveMenu.syncPayload().maxSpeedGear() != liveState.maxSpeedGear()
+                || pilotPayload.maxSpeedGear() != liveState.maxSpeedGear()) {
+            h.fail("speed gear ceiling was not carried by controller/HUD sync");
             return;
         }
 
@@ -344,6 +415,233 @@ public final class CombatWalkerGameTests {
         plain.read(new CompoundTag(), h.getLevel().registryAccess(), false);
         if (((CombatWalkerAccess) plain).isCombatWalker()) {
             h.fail("unconverted walker became combat after reading empty tag");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "combat_walker")
+    public static void combatWalkerCoreCapacityRules(GameTestHelper h) {
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(pos);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        access.convertToCombatWalker();
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (state == null) {
+            h.fail("combat state missing after conversion");
+            return;
+        }
+        if (!access.getInstalledCore().isEmpty()) {
+            h.fail("fresh combat walker must not have an installed core");
+            return;
+        }
+
+        // No core: only displayed speed gear 1 (stock index 0) may be requested.
+        if (core.gear != 0) {
+            h.fail("conversion did not clamp stock gear to index 0: " + core.gear);
+            return;
+        }
+        core.receiveInput(1025, 100L); // forward + requested displayed gear 5
+        if (core.input != (1 | (0 << 8))) {
+            h.fail("no-core input was not capped to gear 1: " + core.input);
+            return;
+        }
+
+        // Installing the heavy core raises only ceilings: damage, heat and loads stay.
+        state.hurt(7.0D);
+        state.setHeat(5.0D);
+        core.gear = 4; // pretend the walker was physically in gear 5 before installing
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get()));
+        if (!access.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get())) {
+            h.fail("heavy core was not stored in the core slot");
+            return;
+        }
+        checkStat(h, "heavy retained damaged shield", state.shield(), 3.0);
+        checkStat(h, "heavy maxHealth", state.maxShield(), 32.0);
+        checkStat(h, "heavy retained armor", state.armor(), 10.0);
+        checkStat(h, "heavy maxArmor", state.maxArmor(), 40.0);
+        checkStat(h, "heavy retained capacitance", state.capacitance(), 10.0);
+        checkStat(h, "heavy maxCapacitance", state.maxCapacitance(), 16.0);
+        checkStat(h, "heavy retained heat", state.heat(), 5.0);
+        checkStat(h, "heavy maxHeat", state.maxHeat(), 30.0);
+        checkStat(h, "heavy powerGrid load", state.powerGrid(), 0.0);
+        checkStat(h, "heavy maxPowerGrid", state.maxPowerGrid(), 24.0);
+        checkStat(h, "heavy cpu load", state.cpu(), 0.0);
+        checkStat(h, "heavy maxCpu", state.maxCpu(), 14.0);
+        if (state.maxSpeedGear() != 2 || core.gear != 1) {
+            h.fail("heavy core gear limit/current gear wrong: max=" + state.maxSpeedGear()
+                    + " gearIndex=" + core.gear);
+            return;
+        }
+        core.receiveInput(1025, 101L);
+        if (core.input != (1 | (1 << 8))) {
+            h.fail("heavy core input was not capped to displayed gear 2: " + core.input);
+            return;
+        }
+
+        // Swapping cores changes ceilings again, never refilling current values.
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get()));
+        if (!access.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get())) {
+            h.fail("experimental core did not replace the heavy core");
+            return;
+        }
+        checkStat(h, "experimental retained shield", state.shield(), 3.0);
+        checkStat(h, "experimental maxHealth", state.maxShield(), 14.0);
+        checkStat(h, "experimental armor", state.armor(), 10.0);
+        checkStat(h, "experimental maxArmor", state.maxArmor(), 10.0);
+        checkStat(h, "experimental retained capacitance", state.capacitance(), 10.0);
+        checkStat(h, "experimental maxCapacitance", state.maxCapacitance(), 42.0);
+        checkStat(h, "experimental retained heat", state.heat(), 5.0);
+        checkStat(h, "experimental maxHeat", state.maxHeat(), 36.0);
+        checkStat(h, "experimental powerGrid load", state.powerGrid(), 0.0);
+        checkStat(h, "experimental maxPowerGrid", state.maxPowerGrid(), 38.0);
+        checkStat(h, "experimental cpu load", state.cpu(), 0.0);
+        checkStat(h, "experimental maxCpu", state.maxCpu(), 44.0);
+        if (state.maxSpeedGear() != 5) {
+            h.fail("experimental core must allow gear 5, got " + state.maxSpeedGear());
+            return;
+        }
+        core.gear = 4;
+        core.receiveInput(1025, 102L);
+        if (core.input != 1025) {
+            h.fail("experimental core should allow requested gear 5 bits: " + core.input);
+            return;
+        }
+
+        // Removing the core restores every numeric value and gear to controller defaults.
+        state.hurt(5.0D);
+        state.setHeat(9.0D);
+        access.setInstalledCore(ItemStack.EMPTY);
+        if (!access.getInstalledCore().isEmpty()) {
+            h.fail("removing the core did not clear the slot");
+            return;
+        }
+        checkStat(h, "shield after core removal", state.shield(), 10.0);
+        checkStat(h, "maxShield after core removal", state.maxShield(), 10.0);
+        checkStat(h, "armor after core removal", state.armor(), 10.0);
+        checkStat(h, "maxArmor after core removal", state.maxArmor(), 10.0);
+        checkStat(h, "capacitance after core removal", state.capacitance(), 10.0);
+        checkStat(h, "maxCapacitance after core removal", state.maxCapacitance(), 10.0);
+        checkStat(h, "heat after core removal", state.heat(), 0.0);
+        checkStat(h, "maxHeat after core removal", state.maxHeat(), 10.0);
+        checkStat(h, "powerGrid after core removal", state.powerGrid(), 0.0);
+        checkStat(h, "maxPowerGrid after core removal", state.maxPowerGrid(), 10.0);
+        checkStat(h, "cpu after core removal", state.cpu(), 0.0);
+        checkStat(h, "maxCpu after core removal", state.maxCpu(), 10.0);
+        if (state.maxSpeedGear() != 1 || core.gear != 0 || core.input != (1 | (0 << 8))) {
+            h.fail("core removal did not reset gear ceilings/input: max=" + state.maxSpeedGear()
+                    + " gearIndex=" + core.gear + " input=" + core.input);
+            return;
+        }
+        if (state.isDestroyed()) {
+            h.fail("core removal did not restore a live walker");
+            return;
+        }
+
+        // Installing after removal starts from baseline currents again; the installed
+        // core, capped gear ceiling and damaged values all persist on the walker.
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get()));
+        state.hurt(3.0D);
+        CompoundTag tag = new CompoundTag();
+        core.write(tag, h.getLevel().registryAccess(), false);
+        TestWalkerCore reloaded = new TestWalkerCore(pos);
+        reloaded.read(tag, h.getLevel().registryAccess(), false);
+        CombatWalkerAccess reloadedAccess = (CombatWalkerAccess) reloaded;
+        if (!reloadedAccess.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get())) {
+            h.fail("installed core did not persist");
+            return;
+        }
+        CombatWalkerState reloadedState = reloadedAccess.getCombatWalkerState();
+        if (reloadedState == null) {
+            h.fail("combat state missing after reload");
+            return;
+        }
+        checkStat(h, "light health after reload", reloadedState.shield(), 7.0);
+        checkStat(h, "light maxHealth after reload", reloadedState.maxShield(), 16.0);
+        checkStat(h, "light armor after reload", reloadedState.armor(), 10.0);
+        checkStat(h, "light maxArmor after reload", reloadedState.maxArmor(), 12.0);
+        checkStat(h, "light capacitance after reload", reloadedState.capacitance(), 10.0);
+        checkStat(h, "light maxCapacitance after reload", reloadedState.maxCapacitance(), 24.0);
+        checkStat(h, "light maxHeat after reload", reloadedState.maxHeat(), 16.0);
+        checkStat(h, "light powerGrid load after reload", reloadedState.powerGrid(), 0.0);
+        checkStat(h, "light maxPowerGrid after reload", reloadedState.maxPowerGrid(), 16.0);
+        checkStat(h, "light cpu load after reload", reloadedState.cpu(), 0.0);
+        checkStat(h, "light maxCpu after reload", reloadedState.maxCpu(), 26.0);
+        if (reloadedState.maxSpeedGear() != 4) {
+            h.fail("light core gear ceiling did not persist: max=" + reloadedState.maxSpeedGear());
+            return;
+        }
+
+        // A lower-cap core clamps only values that exceed its new ceilings; all
+        // other currents stay exactly as they were.
+        CombatWalkerCoreItem heavyItem = (CombatWalkerCoreItem) ModRegistry.COMBAT_WALKER_CORE_HEAVY.get();
+        CombatWalkerCoreItem lightItem = (CombatWalkerCoreItem) ModRegistry.COMBAT_WALKER_CORE_LIGHT.get();
+        CombatWalkerState high = new CombatWalkerState();
+        high.installCoreProfile(heavyItem.profile());
+        CompoundTag highTag = high.save(new CompoundTag());
+        highTag.putDouble("Shield", 32.0D);
+        highTag.putDouble("Armor", 40.0D);
+        highTag.putDouble("Capacitance", 16.0D);
+        highTag.putDouble("Heat", 25.0D);
+        highTag.putDouble("PowerGrid", 24.0D);
+        highTag.putDouble("Cpu", 14.0D);
+        CombatWalkerState highLoaded = CombatWalkerState.load(highTag);
+        highLoaded.installCoreProfile(lightItem.profile());
+        checkStat(h, "clamped shield", highLoaded.shield(), 16.0);
+        checkStat(h, "clamped armor", highLoaded.armor(), 12.0);
+        checkStat(h, "unchanged capacitance", highLoaded.capacitance(), 16.0);
+        checkStat(h, "clamped heat", highLoaded.heat(), 16.0);
+        checkStat(h, "clamped powerGrid", highLoaded.powerGrid(), 16.0);
+        checkStat(h, "unchanged cpu", highLoaded.cpu(), 14.0);
+        checkStat(h, "light maxCapacitance", highLoaded.maxCapacitance(), 24.0);
+        if (highLoaded.maxSpeedGear() != 4) {
+            h.fail("light core capacity profile must allow gear 4, got " + highLoaded.maxSpeedGear());
+            return;
+        }
+
+        // An upgraded walker that already had a core installed is migrated as if
+        // that core had been installed under the new capacity-only rules.
+        CompoundTag oldStateTag = new CompoundTag();
+        oldStateTag.putInt("StatModelVersion", 2);
+        oldStateTag.putDouble("Armor", 40.0D);
+        oldStateTag.putDouble("MaxArmor", 40.0D);
+        oldStateTag.putDouble("Shield", 32.0D);
+        oldStateTag.putDouble("MaxShield", 32.0D);
+        oldStateTag.putDouble("Capacitance", 16.0D);
+        oldStateTag.putDouble("MaxCapacitance", 16.0D);
+        oldStateTag.putDouble("Heat", 12.0D);
+        oldStateTag.putDouble("MaxHeat", 30.0D);
+        oldStateTag.putDouble("PowerGrid", 8.0D);
+        oldStateTag.putDouble("MaxPowerGrid", 24.0D);
+        oldStateTag.putDouble("Cpu", 6.0D);
+        oldStateTag.putDouble("MaxCpu", 14.0D);
+        CompoundTag legacyWalkerTag = new CompoundTag();
+        legacyWalkerTag.put("cbwCombatState", oldStateTag);
+        legacyWalkerTag.put("cbwInstalledCore",
+                new ItemStack(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get()).save(h.getLevel().registryAccess()));
+        TestWalkerCore migratedCore = new TestWalkerCore(pos);
+        migratedCore.read(legacyWalkerTag, h.getLevel().registryAccess(), false);
+        CombatWalkerAccess migratedAccess = (CombatWalkerAccess) migratedCore;
+        CombatWalkerState migratedState = migratedAccess.getCombatWalkerState();
+        if (migratedState == null || !migratedAccess.getInstalledCore()
+                .is(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get())) {
+            h.fail("legacy walker with installed core did not migrate its core");
+            return;
+        }
+        checkStat(h, "migrated heavy current shield", migratedState.shield(), 10.0);
+        checkStat(h, "migrated heavy current armor", migratedState.armor(), 10.0);
+        checkStat(h, "migrated heavy current heat", migratedState.heat(), 0.0);
+        checkStat(h, "migrated heavy current powerGrid", migratedState.powerGrid(), 0.0);
+        checkStat(h, "migrated heavy current cpu", migratedState.cpu(), 0.0);
+        checkStat(h, "migrated heavy maxShield", migratedState.maxShield(), 32.0);
+        checkStat(h, "migrated heavy maxArmor", migratedState.maxArmor(), 40.0);
+        checkStat(h, "migrated heavy maxCapacitance", migratedState.maxCapacitance(), 16.0);
+        checkStat(h, "migrated heavy maxHeat", migratedState.maxHeat(), 30.0);
+        checkStat(h, "migrated heavy maxPowerGrid", migratedState.maxPowerGrid(), 24.0);
+        checkStat(h, "migrated heavy maxCpu", migratedState.maxCpu(), 14.0);
+        if (migratedState.maxSpeedGear() != 2 || migratedCore.gear > 1) {
+            h.fail("migrated heavy gear ceiling/physical gear wrong: max=" + migratedState.maxSpeedGear()
+                    + " gearIndex=" + migratedCore.gear);
             return;
         }
         h.succeed();
@@ -424,18 +722,24 @@ public final class CombatWalkerGameTests {
             }
             level.setBlockAndUpdate(chairPos, ModRegistry.CONTROL_CHAIR.get().defaultBlockState());
             CombatWalkerPilotHudPayload hud = CombatWalkerPilotHudPayload.forChair(level, chairPos);
-            if (!hud.active() || Double.compare(hud.armor(), 20.0) != 0
-                    || Double.compare(hud.shield(), 20.0) != 0
-                    || Double.compare(hud.capacitance(), 20.0) != 0
+            if (!hud.active() || Double.compare(hud.armor(), 10.0) != 0
+                    || Double.compare(hud.shield(), 10.0) != 0
+                    || Double.compare(hud.capacitance(), 10.0) != 0
                     || Double.compare(hud.heat(), 0.0) != 0) {
                 h.fail("pilot HUD payload for chair did not match combat walker state");
                 return;
             }
-            checkStat(h, "converted armor", state.armor(), 20.0);
-            checkStat(h, "converted shield", state.shield(), 20.0);
-            checkStat(h, "converted capacitance", state.capacitance(), 20.0);
-            checkStat(h, "converted cpu", state.cpu(), 20.0);
-            checkStat(h, "converted powerGrid", state.powerGrid(), 20.0);
+            checkStat(h, "converted armor", state.armor(), 10.0);
+            checkStat(h, "converted shield", state.shield(), 10.0);
+            checkStat(h, "converted capacitance", state.capacitance(), 10.0);
+        checkStat(h, "converted cpu load", state.cpu(), 0.0);
+        checkStat(h, "converted maxCpu", state.maxCpu(), 10.0);
+        checkStat(h, "converted powerGrid load", state.powerGrid(), 0.0);
+        checkStat(h, "converted maxPowerGrid", state.maxPowerGrid(), 10.0);
+        if (state.maxSpeedGear() != 1) {
+            h.fail("converted controller max gear must be 1, got " + state.maxSpeedGear());
+            return;
+        }
 
             // Construction mode defaults ON: no protection, no armor/shield loss.
             if (!state.isConstructionMode() || CombatWalkerProtection.isProtected(level, core.getBlockPos())) {
@@ -446,8 +750,8 @@ public final class CombatWalkerGameTests {
                 h.fail("construction mode ON must not reduce armor/shield");
                 return;
             }
-            checkStat(h, "shield in construction mode", state.shield(), 20.0);
-            checkStat(h, "armor in construction mode", state.armor(), 20.0);
+            checkStat(h, "shield in construction mode", state.shield(), 10.0);
+            checkStat(h, "armor in construction mode", state.armor(), 10.0);
 
             access.setConstructionMode(false);
             if (state.isConstructionMode() || !CombatWalkerProtection.isProtected(level, core.getBlockPos())) {
@@ -484,8 +788,8 @@ public final class CombatWalkerGameTests {
 
             // Shield takes damage first; armor stays intact.
             access.damageCombatWalker(10.0F);
-            checkStat(h, "shield after 10 damage", state.shield(), 10.0);
-            checkStat(h, "armor after 10 damage", state.armor(), 20.0);
+            checkStat(h, "shield after 10 damage", state.shield(), 0.0);
+            checkStat(h, "armor after 10 damage", state.armor(), 10.0);
         }).thenExecuteFor(20, () -> {
         }).thenExecute(() -> {
             SubLevel sub = find(h, pad);
@@ -499,14 +803,14 @@ public final class CombatWalkerGameTests {
                 return;
             }
             CombatWalkerState state = access.getCombatWalkerState();
-            // 20 ticks of regeneration (0.2/s); armor must stay at 20.
-            double expectedShield = 10.2;
+            // 20 ticks of regeneration from zero (0.2/s); armor must stay at 10.
+            double expectedShield = 0.2;
             if (Math.abs(state.shield() - expectedShield) > 0.06) {
                 h.fail("shield regeneration wrong after 1s: expected ~" + expectedShield
                         + " got " + state.shield());
                 return;
             }
-            checkStat(h, "armor after regen", state.armor(), 20.0);
+            checkStat(h, "armor after regen", state.armor(), 10.0);
 
             // Depleting armor destroys the walker and removes its Sable structure.
             access.damageCombatWalker(1000.0F);

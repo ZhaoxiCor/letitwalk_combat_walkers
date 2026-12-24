@@ -1,6 +1,8 @@
 package com.combatwalkers.mixin;
 
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerCoreItem;
+import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
@@ -19,6 +21,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -49,9 +52,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private static final String CBW_WEAPON_STATE_TAG = "cbwWeaponState";
     @Unique
+    private static final String CBW_INSTALLED_CORE_TAG = "cbwInstalledCore";
+    @Unique
     private CombatWalkerState cbw$combatState;
     @Unique
     private WalkerWeaponState cbw$weaponState;
+    @Unique
+    private ItemStack cbw$installedCore = ItemStack.EMPTY;
     @Unique
     private int cbw$combatSyncTicks;
     @Unique
@@ -134,8 +141,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "receiveInput", at = @At("HEAD"), cancellable = true)
     private void cbw$receiveInput(int keys, long time, CallbackInfo ci) {
         boolean latched = (keys & CBW_LATCH_BIT) != 0;
-        latchedInput = latched ? keys & CBW_LATCH_MASK : 0;
-        int effective = latched ? latchedInput : keys;
+        int effective = cbw$clampRequestedGear(latched ? keys & CBW_LATCH_MASK : keys);
+        latchedInput = latched ? effective : 0;
         if (cbw$inAnalogCall) {
             cbw$analogKeys = effective;
             cbw$analogTime = time;
@@ -178,7 +185,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         } else {
             gearBits = analog & CBW_GEAR_BITS;
         }
-        input = merged | gearBits;
+        input = cbw$clampRequestedGear(merged | gearBits);
         analogDrive = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogDrive : 0.0);
         analogTurn = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogTurn : 0.0);
         lastInputTime = now;
@@ -248,8 +255,34 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
         cbw$combatState = new CombatWalkerState();
         cbw$combatSyncTicks = 0;
-        ((WalkerCoreBlockEntity) (Object) this).syncToClients();
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        cbw$clampStoredGear(self);
+        self.syncToClients();
         return true;
+    }
+
+    @Unique
+    private int cbw$clampRequestedGear(int keys) {
+        return cbw$combatState == null
+                ? keys
+                : CombatWalkerGear.clampRequestedGear(keys, cbw$combatState.maxSpeedGear());
+    }
+
+    /**
+     * Re-applies an installed core's ceilings to already stored input and the
+     * current physical gear, so replacing or removing a core takes effect at once.
+     */
+    @Unique
+    private void cbw$clampStoredGear(WalkerCoreBlockEntity self) {
+        if (cbw$combatState == null) {
+            return;
+        }
+        int maxSpeedGear = cbw$combatState.maxSpeedGear();
+        self.gear = CombatWalkerGear.clampGearIndex(self.gear, maxSpeedGear);
+        self.input = CombatWalkerGear.clampRequestedGear(self.input, maxSpeedGear);
+        self.latchedInput = CombatWalkerGear.clampRequestedGear(self.latchedInput, maxSpeedGear);
+        cbw$directKeys = CombatWalkerGear.clampRequestedGear(cbw$directKeys, maxSpeedGear);
+        cbw$analogKeys = CombatWalkerGear.clampRequestedGear(cbw$analogKeys, maxSpeedGear);
     }
 
     @Override
@@ -259,6 +292,35 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             return;
         }
         ((WalkerCoreBlockEntity) (Object) this).syncToClients();
+    }
+
+    @Override
+    @Unique
+    public ItemStack getInstalledCore() {
+        return cbw$installedCore.isEmpty() ? ItemStack.EMPTY : cbw$installedCore.copy();
+    }
+
+    @Override
+    @Unique
+    public void setInstalledCore(ItemStack stack) {
+        ItemStack normalized = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        if (ItemStack.matches(cbw$installedCore, normalized)) {
+            return;
+        }
+        cbw$installedCore = normalized;
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        if (cbw$combatState != null) {
+            if (normalized.isEmpty()) {
+                cbw$combatState.resetToControllerDefaults();
+                cbw$combatSyncTicks = 0;
+            } else if (normalized.getItem() instanceof CombatWalkerCoreItem coreItem) {
+                cbw$combatState.installCoreProfile(coreItem.profile());
+                cbw$combatSyncTicks = 0;
+            }
+            cbw$clampStoredGear(self);
+        }
+        self.setChanged();
+        self.syncToClients();
     }
 
     @Override
@@ -451,6 +513,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         } else {
             tag.remove(CBW_WEAPON_STATE_TAG);
         }
+        if (!cbw$installedCore.isEmpty()) {
+            tag.put(CBW_INSTALLED_CORE_TAG, cbw$installedCore.save(registries));
+        } else {
+            tag.remove(CBW_INSTALLED_CORE_TAG);
+        }
     }
 
     @Inject(method = "read", at = @At("TAIL"))
@@ -463,6 +530,22 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$weaponState = tag.contains(CBW_WEAPON_STATE_TAG, 10)
                 ? WalkerWeaponState.load(tag.getCompound(CBW_WEAPON_STATE_TAG), registries)
                 : null;
+        cbw$installedCore = tag.contains(CBW_INSTALLED_CORE_TAG, 10)
+                ? ItemStack.parseOptional(registries, tag.getCompound(CBW_INSTALLED_CORE_TAG))
+                : ItemStack.EMPTY;
+        if (cbw$combatState != null) {
+            // Version 3 introduced the 10-point baseline and capacity-only cores.
+            // Old saves reset to that baseline; if they had a core installed, its
+            // capacities are applied again without inheriting old full current values.
+            boolean legacyState = tag.contains(CBW_COMBAT_STATE_TAG, 10)
+                    && tag.getCompound(CBW_COMBAT_STATE_TAG).getInt("StatModelVersion")
+                    < CombatWalkerState.STAT_MODEL_VERSION;
+            if (legacyState && !cbw$installedCore.isEmpty()
+                    && cbw$installedCore.getItem() instanceof CombatWalkerCoreItem coreItem) {
+                cbw$combatState.installCoreProfile(coreItem.profile());
+            }
+            cbw$clampStoredGear((WalkerCoreBlockEntity) (Object) this);
+        }
         cbw$combatSyncTicks = 0;
     }
 }
