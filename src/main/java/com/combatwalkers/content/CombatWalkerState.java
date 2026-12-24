@@ -188,6 +188,31 @@ public final class CombatWalkerState {
     }
 
     /**
+     * Replaces every attribute of this walker with the values specified by a
+     * combat walker core. Current values are taken from the profile as-is, so
+     * the display's current/max pairs become exactly the core's numbers.
+     */
+    public void applyProfile(CombatWalkerCoreProfile profile) {
+        this.maxShield = profile.maxHealth();
+        this.shield = profile.health();
+        this.maxArmor = profile.maxArmor();
+        this.armor = profile.armor();
+        this.maxCapacitance = profile.maxCapacitance();
+        this.capacitance = profile.capacitance();
+        this.maxHeat = profile.maxHeat();
+        this.heat = profile.heat();
+        this.maxPowerGrid = profile.maxPowerGrid();
+        this.powerGrid = profile.powerGrid();
+        this.maxCpu = profile.maxCpu();
+        this.cpu = profile.cpu();
+        this.destroyed = this.armor <= 0.0D;
+        if (this.destroyed) {
+            this.armor = 0.0D;
+            this.shield = 0.0D;
+        }
+    }
+
+    /**
      * Advances one server tick of shield regeneration (0.2 per second).
      */
     public void tickRegen() {

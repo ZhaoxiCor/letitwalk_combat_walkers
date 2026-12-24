@@ -71,6 +71,10 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.WALKER_HAND_ITEM.get());
             event.accept(ModRegistry.TRAINING_SMG.get());
             event.accept(ModRegistry.TRAINING_AUTOCANNON.get());
+            event.accept(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get());
+            event.accept(ModRegistry.COMBAT_WALKER_CORE_STANDARD.get());
+            event.accept(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get());
+            event.accept(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get());
         }
     }
 

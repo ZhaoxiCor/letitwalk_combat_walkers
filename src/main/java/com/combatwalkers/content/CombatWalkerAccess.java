@@ -1,5 +1,6 @@
 package com.combatwalkers.content;
 
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -24,6 +25,19 @@ public interface CombatWalkerAccess {
     boolean convertToCombatWalker();
 
     void setConstructionMode(boolean value);
+
+    /**
+     * The combat walker core currently installed in the controller's core slot,
+     * or an empty stack when no core is installed. Persisted on the walker.
+     */
+    ItemStack getInstalledCore();
+
+    /**
+     * Replaces the installed core. A non-empty core item immediately overwrites
+     * every attribute of this walker with the core's specified profile; removing
+     * the core leaves the attributes as they are. Always stores at most one item.
+     */
+    void setInstalledCore(ItemStack stack);
 
     /**
      * Stores the latest pilot crosshair target in world space.

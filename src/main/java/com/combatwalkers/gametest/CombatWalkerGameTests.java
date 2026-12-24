@@ -349,6 +349,99 @@ public final class CombatWalkerGameTests {
         h.succeed();
     }
 
+    @GameTest(template = "chair_test", batch = "combat_walker")
+    public static void combatWalkerCoreReplacesAttributes(GameTestHelper h) {
+        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(pos);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        access.convertToCombatWalker();
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (state == null) {
+            h.fail("combat state missing after conversion");
+            return;
+        }
+        if (!access.getInstalledCore().isEmpty()) {
+            h.fail("fresh combat walker must not have an installed core");
+            return;
+        }
+
+        // Inserting the heavy core overwrites damaged attributes with the core's values.
+        state.hurt(7.0D);
+        state.setHeat(5.0D);
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get()));
+        if (!access.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get())) {
+            h.fail("heavy core was not stored in the core slot");
+            return;
+        }
+        checkStat(h, "heavy health", state.shield(), 32.0);
+        checkStat(h, "heavy maxHealth", state.maxShield(), 32.0);
+        checkStat(h, "heavy armor", state.armor(), 40.0);
+        checkStat(h, "heavy maxArmor", state.maxArmor(), 40.0);
+        checkStat(h, "heavy capacitance", state.capacitance(), 16.0);
+        checkStat(h, "heavy maxCapacitance", state.maxCapacitance(), 16.0);
+        checkStat(h, "heavy heat", state.heat(), 0.0);
+        checkStat(h, "heavy maxHeat", state.maxHeat(), 30.0);
+        checkStat(h, "heavy powerGrid", state.powerGrid(), 24.0);
+        checkStat(h, "heavy maxPowerGrid", state.maxPowerGrid(), 24.0);
+        checkStat(h, "heavy cpu", state.cpu(), 14.0);
+        checkStat(h, "heavy maxCpu", state.maxCpu(), 14.0);
+
+        // Swapping in another core replaces every attribute again.
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get()));
+        if (!access.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get())) {
+            h.fail("experimental core did not replace the heavy core");
+            return;
+        }
+        checkStat(h, "experimental health", state.shield(), 14.0);
+        checkStat(h, "experimental maxHealth", state.maxShield(), 14.0);
+        checkStat(h, "experimental armor", state.armor(), 10.0);
+        checkStat(h, "experimental maxArmor", state.maxArmor(), 10.0);
+        checkStat(h, "experimental capacitance", state.capacitance(), 42.0);
+        checkStat(h, "experimental maxCapacitance", state.maxCapacitance(), 42.0);
+        checkStat(h, "experimental heat", state.heat(), 0.0);
+        checkStat(h, "experimental maxHeat", state.maxHeat(), 36.0);
+        checkStat(h, "experimental powerGrid", state.powerGrid(), 38.0);
+        checkStat(h, "experimental maxPowerGrid", state.maxPowerGrid(), 38.0);
+        checkStat(h, "experimental cpu", state.cpu(), 44.0);
+        checkStat(h, "experimental maxCpu", state.maxCpu(), 44.0);
+
+        // Removing the core clears the slot but keeps the current attributes.
+        state.hurt(5.0D);
+        access.setInstalledCore(ItemStack.EMPTY);
+        if (!access.getInstalledCore().isEmpty()) {
+            h.fail("removing the core did not clear the slot");
+            return;
+        }
+        checkStat(h, "health after core removal", state.shield(), 9.0);
+        checkStat(h, "maxHealth after core removal", state.maxShield(), 14.0);
+
+        // The installed core and the damaged attributes both persist on the walker.
+        access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get()));
+        state.hurt(3.0D);
+        CompoundTag tag = new CompoundTag();
+        core.write(tag, h.getLevel().registryAccess(), false);
+        TestWalkerCore reloaded = new TestWalkerCore(pos);
+        reloaded.read(tag, h.getLevel().registryAccess(), false);
+        CombatWalkerAccess reloadedAccess = (CombatWalkerAccess) reloaded;
+        if (!reloadedAccess.getInstalledCore().is(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get())) {
+            h.fail("installed core did not persist");
+            return;
+        }
+        CombatWalkerState reloadedState = reloadedAccess.getCombatWalkerState();
+        if (reloadedState == null) {
+            h.fail("combat state missing after reload");
+            return;
+        }
+        checkStat(h, "light health after reload", reloadedState.shield(), 13.0);
+        checkStat(h, "light maxHealth after reload", reloadedState.maxShield(), 16.0);
+        checkStat(h, "light armor after reload", reloadedState.armor(), 12.0);
+        checkStat(h, "light maxArmor after reload", reloadedState.maxArmor(), 12.0);
+        checkStat(h, "light maxHeat after reload", reloadedState.maxHeat(), 16.0);
+        checkStat(h, "light powerGrid after reload", reloadedState.powerGrid(), 16.0);
+        checkStat(h, "light cpu after reload", reloadedState.cpu(), 26.0);
+        h.succeed();
+    }
+
     @GameTest(template = "walker_arena", timeoutTicks = 600, batch = "combat_walker")
     public static void combatWalkerControllerPlacementAndDeath(GameTestHelper h) {
         ServerLevel level = h.getLevel();

@@ -1,6 +1,7 @@
 package com.combatwalkers.mixin;
 
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
@@ -19,6 +20,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -49,9 +51,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private static final String CBW_WEAPON_STATE_TAG = "cbwWeaponState";
     @Unique
+    private static final String CBW_INSTALLED_CORE_TAG = "cbwInstalledCore";
+    @Unique
     private CombatWalkerState cbw$combatState;
     @Unique
     private WalkerWeaponState cbw$weaponState;
+    @Unique
+    private ItemStack cbw$installedCore = ItemStack.EMPTY;
     @Unique
     private int cbw$combatSyncTicks;
     @Unique
@@ -263,6 +269,30 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
+    public ItemStack getInstalledCore() {
+        return cbw$installedCore.isEmpty() ? ItemStack.EMPTY : cbw$installedCore.copy();
+    }
+
+    @Override
+    @Unique
+    public void setInstalledCore(ItemStack stack) {
+        ItemStack normalized = stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1);
+        if (ItemStack.matches(cbw$installedCore, normalized)) {
+            return;
+        }
+        cbw$installedCore = normalized;
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        if (cbw$combatState != null && !normalized.isEmpty()
+                && normalized.getItem() instanceof CombatWalkerCoreItem coreItem) {
+            cbw$combatState.applyProfile(coreItem.profile());
+            cbw$combatSyncTicks = 0;
+        }
+        self.setChanged();
+        self.syncToClients();
+    }
+
+    @Override
+    @Unique
     public void setAimTarget(@Nullable Vec3 target, long gameTime) {
         cbw$aimTarget = target;
         cbw$aimTime = target == null ? Long.MIN_VALUE : gameTime;
@@ -451,6 +481,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         } else {
             tag.remove(CBW_WEAPON_STATE_TAG);
         }
+        if (!cbw$installedCore.isEmpty()) {
+            tag.put(CBW_INSTALLED_CORE_TAG, cbw$installedCore.save(registries));
+        } else {
+            tag.remove(CBW_INSTALLED_CORE_TAG);
+        }
     }
 
     @Inject(method = "read", at = @At("TAIL"))
@@ -463,6 +498,9 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$weaponState = tag.contains(CBW_WEAPON_STATE_TAG, 10)
                 ? WalkerWeaponState.load(tag.getCompound(CBW_WEAPON_STATE_TAG), registries)
                 : null;
+        cbw$installedCore = tag.contains(CBW_INSTALLED_CORE_TAG, 10)
+                ? ItemStack.parseOptional(registries, tag.getCompound(CBW_INSTALLED_CORE_TAG))
+                : ItemStack.EMPTY;
         cbw$combatSyncTicks = 0;
     }
 }

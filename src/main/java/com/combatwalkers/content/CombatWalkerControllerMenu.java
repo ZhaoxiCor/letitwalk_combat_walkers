@@ -8,10 +8,13 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -23,8 +26,25 @@ import org.jetbrains.annotations.Nullable;
  * Container menu for the Combat Walker Controller GUI. Carries the walker's
  * live combat stats plus construction-mode and pose-config flags. The server
  * refreshes these fields every tick and pushes changes to the client menu.
+ *
+ * <p>Slot 0 is the walker core storage slot used by the "Walker Core" page; it
+ * is backed by the installed core persisted on the walker itself. Slots 1..36
+ * are the player's main inventory and hotbar.</p>
  */
 public class CombatWalkerControllerMenu extends AbstractContainerMenu {
+    public static final int CORE_SLOT = 0;
+    public static final int PLAYER_SLOT_START = 1;
+    public static final int PLAYER_MAIN_COUNT = 27;
+    public static final int PLAYER_HOTBAR_COUNT = 9;
+    public static final int TOTAL_SLOTS = PLAYER_SLOT_START + PLAYER_MAIN_COUNT + PLAYER_HOTBAR_COUNT;
+
+    // Logical GUI coordinates shared with CombatWalkerControllerScreen.
+    public static final int CORE_SLOT_X = 48;
+    public static final int CORE_SLOT_Y = 100;
+    public static final int PLAYER_SLOT_X = 179;
+    public static final int PLAYER_MAIN_Y = 140;
+    public static final int PLAYER_HOTBAR_Y = 198;
+
     private final BlockPos pos;
     @Nullable
     private WalkerCoreBlockEntity cachedCore;
@@ -87,6 +107,23 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         this.maxPowerGrid = maxPowerGrid;
         this.heat = heat;
         this.maxHeat = maxHeat;
+        addSlots(inv);
+    }
+
+    private void addSlots(Inventory inv) {
+        Container coreContainer = inv.player.level().isClientSide
+                ? new SimpleContainer(1)
+                : new InstalledCoreContainer();
+        addSlot(new CoreSlot(coreContainer, CORE_SLOT_X, CORE_SLOT_Y));
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 9; col++) {
+                addSlot(new Slot(inv, 9 + row * 9 + col,
+                        PLAYER_SLOT_X + col * 18, PLAYER_MAIN_Y + row * 18));
+            }
+        }
+        for (int col = 0; col < 9; col++) {
+            addSlot(new Slot(inv, col, PLAYER_SLOT_X + col * 18, PLAYER_HOTBAR_Y));
+        }
     }
 
     public static void open(ServerLevel level, ServerPlayer player, BlockPos pos) {
@@ -295,6 +332,148 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
 
     @Override
     public ItemStack quickMoveStack(Player player, int index) {
-        return ItemStack.EMPTY;
+        if (index < 0 || index >= this.slots.size()) {
+            return ItemStack.EMPTY;
+        }
+        Slot slot = this.slots.get(index);
+        if (slot == null || !slot.hasItem()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack stack = slot.getItem();
+        ItemStack copy = stack.copy();
+        if (index == CORE_SLOT) {
+            if (!moveItemStackTo(stack, PLAYER_SLOT_START, TOTAL_SLOTS, true)) {
+                return ItemStack.EMPTY;
+            }
+        } else {
+            boolean movedToCore = false;
+            if (stack.getItem() instanceof CombatWalkerCoreItem && !this.slots.get(CORE_SLOT).hasItem()) {
+                movedToCore = moveItemStackTo(stack, CORE_SLOT, CORE_SLOT + 1, false);
+            }
+            if (!movedToCore) {
+                int mainEnd = PLAYER_SLOT_START + PLAYER_MAIN_COUNT;
+                if (index < mainEnd) {
+                    if (!moveItemStackTo(stack, mainEnd, TOTAL_SLOTS, false)) {
+                        return ItemStack.EMPTY;
+                    }
+                } else if (!moveItemStackTo(stack, PLAYER_SLOT_START, mainEnd, false)) {
+                    return ItemStack.EMPTY;
+                }
+            }
+        }
+        if (stack.isEmpty()) {
+            slot.setByPlayer(ItemStack.EMPTY);
+        } else {
+            slot.setChanged();
+        }
+        if (stack.getCount() == copy.getCount()) {
+            return ItemStack.EMPTY;
+        }
+        slot.onTake(player, stack);
+        return copy;
+    }
+
+    @Nullable
+    private CombatWalkerAccess installedCoreAccess() {
+        return cachedCore instanceof CombatWalkerAccess access && access.isCombatWalker() ? access : null;
+    }
+
+    /**
+     * Server-side storage slot for the installed walker core. The item stack is
+     * kept on the walker itself so it survives closing the GUI and world reloads.
+     */
+    private class CoreSlot extends Slot {
+        private CoreSlot(Container container, int x, int y) {
+            super(container, 0, x, y);
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return stack.getItem() instanceof CombatWalkerCoreItem;
+        }
+
+        @Override
+        public int getMaxStackSize() {
+            return 1;
+        }
+    }
+
+    private class InstalledCoreContainer implements Container {
+        @Override
+        public int getContainerSize() {
+            return 1;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            CombatWalkerAccess access = installedCoreAccess();
+            return access == null || access.getInstalledCore().isEmpty();
+        }
+
+        @Override
+        public ItemStack getItem(int slot) {
+            CombatWalkerAccess access = installedCoreAccess();
+            return access == null ? ItemStack.EMPTY : access.getInstalledCore();
+        }
+
+        @Override
+        public ItemStack removeItem(int slot, int amount) {
+            CombatWalkerAccess access = installedCoreAccess();
+            if (access == null || amount <= 0) {
+                return ItemStack.EMPTY;
+            }
+            ItemStack current = access.getInstalledCore();
+            if (current.isEmpty()) {
+                return ItemStack.EMPTY;
+            }
+            ItemStack taken = current.split(Math.min(amount, current.getCount()));
+            access.setInstalledCore(current);
+            return taken;
+        }
+
+        @Override
+        public ItemStack removeItemNoUpdate(int slot) {
+            CombatWalkerAccess access = installedCoreAccess();
+            if (access == null) {
+                return ItemStack.EMPTY;
+            }
+            ItemStack current = access.getInstalledCore();
+            if (!current.isEmpty()) {
+                access.setInstalledCore(ItemStack.EMPTY);
+            }
+            return current;
+        }
+
+        @Override
+        public void setItem(int slot, ItemStack stack) {
+            CombatWalkerAccess access = installedCoreAccess();
+            if (access == null) {
+                return;
+            }
+            if (!stack.isEmpty() && !(stack.getItem() instanceof CombatWalkerCoreItem)) {
+                return;
+            }
+            access.setInstalledCore(stack);
+        }
+
+        @Override
+        public void setChanged() {
+            if (cachedCore != null) {
+                cachedCore.setChanged();
+            }
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return true;
+        }
+
+        @Override
+        public void clearContent() {
+            CombatWalkerAccess access = installedCoreAccess();
+            if (access != null && !access.getInstalledCore().isEmpty()) {
+                access.setInstalledCore(ItemStack.EMPTY);
+            }
+        }
     }
 }
