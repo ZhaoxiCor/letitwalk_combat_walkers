@@ -77,18 +77,18 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
 
     private Page page = Page.ATTRIBUTES;
     private boolean constructionMode;
-    private boolean torsoHeightStabilization;
+    private boolean gaitOptimization;
     private boolean lastMenuConstructionMode;
-    private boolean lastMenuTorsoHeightStabilization;
+    private boolean lastMenuGaitOptimization;
 
     public CombatWalkerControllerScreen(CombatWalkerControllerMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = GUI_W;
         this.imageHeight = GUI_H;
         this.constructionMode = menu.constructionMode();
-        this.torsoHeightStabilization = menu.torsoHeightStabilization();
+        this.gaitOptimization = menu.gaitOptimization();
         this.lastMenuConstructionMode = this.constructionMode;
-        this.lastMenuTorsoHeightStabilization = this.torsoHeightStabilization;
+        this.lastMenuGaitOptimization = this.gaitOptimization;
     }
 
     @Override
@@ -138,9 +138,9 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
             this.lastMenuConstructionMode = this.menu.constructionMode();
             this.constructionMode = this.lastMenuConstructionMode;
         }
-        if (this.menu.torsoHeightStabilization() != this.lastMenuTorsoHeightStabilization) {
-            this.lastMenuTorsoHeightStabilization = this.menu.torsoHeightStabilization();
-            this.torsoHeightStabilization = this.lastMenuTorsoHeightStabilization;
+        if (this.menu.gaitOptimization() != this.lastMenuGaitOptimization) {
+            this.lastMenuGaitOptimization = this.menu.gaitOptimization();
+            this.gaitOptimization = this.lastMenuGaitOptimization;
         }
     }
 
@@ -281,11 +281,11 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 this.constructionMode, CONSTRUCTION_TOGGLE_Y,
                 constructionToggleHit(uiMouseX, uiMouseY));
         renderToggleRow(graphics, POSE_Y,
-                Component.translatable("gui.letitwalk_combat_walkers.pose.torso_height_stabilization"),
-                Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.torsoHeightStabilization
-                        ? "torso_height.desc.on"
-                        : "torso_height.desc.off")),
-                this.torsoHeightStabilization, POSE_TOGGLE_Y,
+                Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"),
+                Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.gaitOptimization
+                        ? "gait.desc.on"
+                        : "gait.desc.off")),
+                this.gaitOptimization, POSE_TOGGLE_Y,
                 poseToggleHit(uiMouseX, uiMouseY));
     }
 
@@ -397,10 +397,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         }
         if (poseToggleHit(uiMouseX, uiMouseY)) {
             List<Component> lines = new ArrayList<>();
-            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.torso_height_stabilization"));
-            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.torsoHeightStabilization
-                    ? "torso_height.desc.on"
-                    : "torso_height.desc.off")));
+            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"));
+            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.gaitOptimization
+                    ? "gait.desc.on"
+                    : "gait.desc.off")));
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
             graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
         }
@@ -429,7 +429,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                     return true;
                 }
                 if (poseToggleHit(uiMouseX, uiMouseY)) {
-                    setTorsoHeightStabilization(!this.torsoHeightStabilization);
+                    setGaitOptimization(!this.gaitOptimization);
                     return true;
                 }
             }
@@ -486,17 +486,17 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         sendConfig();
     }
 
-    private void setTorsoHeightStabilization(boolean value) {
-        if (this.torsoHeightStabilization == value) {
+    private void setGaitOptimization(boolean value) {
+        if (this.gaitOptimization == value) {
             return;
         }
-        this.torsoHeightStabilization = value;
+        this.gaitOptimization = value;
         sendConfig();
     }
 
     private void sendConfig() {
         PacketDistributor.sendToServer(new CombatWalkerControllerConfigPayload(
-                this.menu.controllerPos(), this.constructionMode, this.torsoHeightStabilization));
+                this.menu.controllerPos(), this.constructionMode, this.gaitOptimization));
     }
 
     private static int tabX(int index) {

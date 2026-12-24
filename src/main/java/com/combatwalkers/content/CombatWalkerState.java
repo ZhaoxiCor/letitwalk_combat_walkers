@@ -5,10 +5,11 @@ import net.minecraft.nbt.CompoundTag;
 /**
  * Persistent combat stats of a combat walker.
  *
- * Armor and shield are the walker's health. Shield absorbs damage first and
- * regenerates on its own; armor only takes damage once the shield is gone and
- * never regenerates. Capacitance, CPU and power grid are reserved for future
- * walker armaments and currently have no gameplay effect.
+ * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
+ * on its own; armor takes the overflow and never regenerates. Capacitance is
+ * reserved for future walker armaments. Power grid and CPU are load resources
+ * for future installed walker equipment: their current load starts at zero,
+ * while the maximum is the capacity supplied by the walker or its core.
  */
 public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 20.0D;
@@ -17,6 +18,13 @@ public final class CombatWalkerState {
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
+    /**
+     * Version 2 changed power grid and CPU from static stats to load resources
+     * whose current value starts at zero. Tags saved before version 2 are migrated
+     * by discarding their placeholder load values while keeping their capacities.
+     */
+    public static final int STAT_MODEL_VERSION = 2;
+    private static final String STAT_MODEL_TAG = "StatModelVersion";
     private static final double SHIELD_REGEN_PER_TICK = SHIELD_REGEN_PER_SECOND / TICKS_PER_SECOND;
     private static final double EPSILON = 1.0E-9D;
 
@@ -26,9 +34,9 @@ public final class CombatWalkerState {
     private double maxShield = DEFAULT_MAX_STAT;
     private double capacitance = DEFAULT_MAX_STAT;
     private double maxCapacitance = DEFAULT_MAX_STAT;
-    private double cpu = DEFAULT_MAX_STAT;
+    private double cpu = 0.0D;
     private double maxCpu = DEFAULT_MAX_STAT;
-    private double powerGrid = DEFAULT_MAX_STAT;
+    private double powerGrid = 0.0D;
     private double maxPowerGrid = DEFAULT_MAX_STAT;
     private double heat = 0.0D;
     private double maxHeat = DEFAULT_MAX_STAT;
@@ -240,6 +248,7 @@ public final class CombatWalkerState {
         tag.putDouble("MaxHeat", maxHeat);
         tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
+        tag.putInt(STAT_MODEL_TAG, STAT_MODEL_VERSION);
         return tag;
     }
 
@@ -254,8 +263,9 @@ public final class CombatWalkerState {
         state.armor = readClamped(tag, "Armor", state.maxArmor, state.maxArmor);
         state.shield = readClamped(tag, "Shield", state.maxShield, state.maxShield);
         state.capacitance = readClamped(tag, "Capacitance", state.maxCapacitance, state.maxCapacitance);
-        state.cpu = readClamped(tag, "Cpu", state.maxCpu, state.maxCpu);
-        state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, state.maxPowerGrid);
+        boolean tracksLoad = tag.getInt(STAT_MODEL_TAG) >= STAT_MODEL_VERSION;
+        state.cpu = tracksLoad ? readClamped(tag, "Cpu", state.maxCpu, 0.0D) : 0.0D;
+        state.powerGrid = tracksLoad ? readClamped(tag, "PowerGrid", state.maxPowerGrid, 0.0D) : 0.0D;
         state.heat = readClamped(tag, "Heat", state.maxHeat, 0.0D);
         state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;

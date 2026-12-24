@@ -6,8 +6,8 @@ package com.combatwalkers.content;
  * <p>The six attributes are, in display order:
  * health (stored as the walker's shield pool, the first layer that absorbs damage),
  * armor (the hull pool that is destroyed at zero), capacitance, heat, power grid and CPU.
- * Every attribute has a current value and a maximum; heat starts at its current value
- * (normally zero for a freshly built core).</p>
+ * Every attribute has a current value and a maximum. For a freshly built core, heat,
+ * power grid load and CPU load start at zero; the core supplies the capacities.</p>
  */
 public record CombatWalkerCoreProfile(
         double health, double maxHealth,
@@ -33,13 +33,14 @@ public record CombatWalkerCoreProfile(
     }
 
     /**
-     * Builds a full core profile: health, armor, capacitance, power grid and CPU start
-     * at their maximum, heat starts empty at zero.
+     * Builds a fresh core profile: health, armor and capacitance start full at their
+     * maximum, while heat, power grid load and CPU load start at zero. Power grid
+     * and CPU arguments are the capacities installed equipment may load onto.
      */
     public static CombatWalkerCoreProfile fresh(double health, double armor, double capacitance,
-                                                double maxHeat, double powerGrid, double cpu) {
+                                                double maxHeat, double maxPowerGrid, double maxCpu) {
         return new CombatWalkerCoreProfile(health, health, armor, armor, capacitance, capacitance,
-                0.0D, maxHeat, powerGrid, powerGrid, cpu, cpu);
+                0.0D, maxHeat, 0.0D, maxPowerGrid, 0.0D, maxCpu);
     }
 
     private static double requireMax(double value, String name) {

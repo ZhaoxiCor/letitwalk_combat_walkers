@@ -20,10 +20,11 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
  * Client -> server: the combat walker controller GUI changed the construction
- * mode and/or pose setting.
+ * mode and/or the gait optimization switch. {@code gaitOptimization == true}
+ * selects the mod's optimized gait; false selects stock Let it Walk gait.
  */
 public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolean constructionMode,
-                                                  boolean torsoHeightStabilization) implements CustomPacketPayload {
+                                                  boolean gaitOptimization) implements CustomPacketPayload {
     public static final Type<CombatWalkerControllerConfigPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_controller_config"));
 
@@ -31,7 +32,7 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
             StreamCodec.composite(
                     BlockPos.STREAM_CODEC, CombatWalkerControllerConfigPayload::controllerPos,
                     ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::constructionMode,
-                    ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::torsoHeightStabilization,
+                    ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::gaitOptimization,
                     CombatWalkerControllerConfigPayload::new);
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -55,7 +56,7 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
             WalkerCoreBlockEntity core = CombatWalkerControllerBlock.findWalkerCore(level, payload.controllerPos());
             if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
                 access.setConstructionMode(payload.constructionMode());
-                WalkerPoseAccess.applyTorsoHeightStabilization(core, payload.torsoHeightStabilization());
+                WalkerPoseAccess.applyGaitOptimization(core, payload.gaitOptimization());
             }
         });
     }

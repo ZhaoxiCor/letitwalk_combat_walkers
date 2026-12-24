@@ -23,6 +23,19 @@ public interface WalkerPoseAccess {
         }
     }
 
+    /**
+     * Controller-facing "步态优化 / Gait Optimization" switch: true means the
+     * mod's optimized gait (torso height stabilization off), false means stock
+     * Let it Walk gait (torso height stabilization on).
+     */
+    static boolean gaitOptimization(@Nullable WalkerCoreBlockEntity core) {
+        return !torsoHeightStabilized(core);
+    }
+
+    static void applyGaitOptimization(@Nullable WalkerCoreBlockEntity core, boolean enabled) {
+        applyTorsoHeightStabilization(core, !enabled);
+    }
+
     double getArmWaveBlend(int side);
 
     void setArmWaveBlend(int side, double blend);

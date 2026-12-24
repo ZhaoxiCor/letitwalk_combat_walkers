@@ -79,9 +79,9 @@ public final class CombatWalkerGameTests {
         checkStat(h, "maxShield", state.maxShield(), 20.0);
         checkStat(h, "capacitance", state.capacitance(), 20.0);
         checkStat(h, "maxCapacitance", state.maxCapacitance(), 20.0);
-        checkStat(h, "cpu", state.cpu(), 20.0);
+        checkStat(h, "cpu", state.cpu(), 0.0);
         checkStat(h, "maxCpu", state.maxCpu(), 20.0);
-        checkStat(h, "powerGrid", state.powerGrid(), 20.0);
+        checkStat(h, "powerGrid", state.powerGrid(), 0.0);
         checkStat(h, "maxPowerGrid", state.maxPowerGrid(), 20.0);
         checkStat(h, "heat", state.heat(), 0.0);
         checkStat(h, "maxHeat", state.maxHeat(), 20.0);
@@ -229,6 +229,8 @@ public final class CombatWalkerGameTests {
         checkStat(h, "loaded armor", loadedState.armor(), 20.0);
         checkStat(h, "loaded maxCpu", loadedState.maxCpu(), 20.0);
         checkStat(h, "loaded maxPowerGrid", loadedState.maxPowerGrid(), 20.0);
+        checkStat(h, "loaded cpu load", loadedState.cpu(), 0.0);
+        checkStat(h, "loaded powerGrid load", loadedState.powerGrid(), 0.0);
         checkStat(h, "loaded maxCapacitance", loadedState.maxCapacitance(), 20.0);
         checkStat(h, "loaded heat", loadedState.heat(), 7.5);
         checkStat(h, "loaded maxHeat", loadedState.maxHeat(), 20.0);
@@ -240,12 +242,35 @@ public final class CombatWalkerGameTests {
             h.fail("construction mode must default to ON when tag is missing");
             return;
         }
+        // Pre-0.0.9 saves stored placeholder loads of 20 for CPU and power grid. Loading
+        // them must start the loads at zero while keeping the saved capacities.
+        CompoundTag legacyTag = new CompoundTag();
+        legacyTag.putDouble("PowerGrid", 20.0D);
+        legacyTag.putDouble("Cpu", 20.0D);
+        legacyTag.putDouble("MaxPowerGrid", 24.0D);
+        legacyTag.putDouble("MaxCpu", 26.0D);
+        CombatWalkerState migrated = CombatWalkerState.load(legacyTag);
+        checkStat(h, "legacy powerGrid load reset", migrated.powerGrid(), 0.0);
+        checkStat(h, "legacy cpu load reset", migrated.cpu(), 0.0);
+        checkStat(h, "legacy maxPowerGrid kept", migrated.maxPowerGrid(), 24.0);
+        checkStat(h, "legacy maxCpu kept", migrated.maxCpu(), 26.0);
+        // Versioned saves keep real load values instead of resetting them again.
+        CompoundTag loadedTag = new CompoundTag();
+        loadedTag.putInt("StatModelVersion", CombatWalkerState.STAT_MODEL_VERSION);
+        loadedTag.putDouble("PowerGrid", 7.5D);
+        loadedTag.putDouble("MaxPowerGrid", 24.0D);
+        loadedTag.putDouble("Cpu", 3.25D);
+        loadedTag.putDouble("MaxCpu", 26.0D);
+        CombatWalkerState loadRoundTrip = CombatWalkerState.load(
+                CombatWalkerState.load(loadedTag).save(new CompoundTag()));
+        checkStat(h, "versioned powerGrid load kept", loadRoundTrip.powerGrid(), 7.5);
+        checkStat(h, "versioned cpu load kept", loadRoundTrip.cpu(), 3.25);
 
         // Controller menu carries the walker's state and toggles.
         Player menuPlayer = h.makeMockPlayer(GameType.SURVIVAL);
         CombatWalkerControllerMenu menu = new CombatWalkerControllerMenu(1, menuPlayer.getInventory(),
                 pos, state, false);
-        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.torsoHeightStabilization()) {
+        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.gaitOptimization()) {
             h.fail("controller menu flags mismatch");
             return;
         }
@@ -265,7 +290,7 @@ public final class CombatWalkerGameTests {
         checkStat(h, "live menu shield", liveMenu.shield(), 13.0);
         checkStat(h, "live menu armor", liveMenu.armor(), 20.0);
         checkStat(h, "live menu heat", liveMenu.heat(), 4.5);
-        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.torsoHeightStabilization()) {
+        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.gaitOptimization()) {
             h.fail("live menu flags were not updated by sync");
             return;
         }
@@ -381,9 +406,9 @@ public final class CombatWalkerGameTests {
         checkStat(h, "heavy maxCapacitance", state.maxCapacitance(), 16.0);
         checkStat(h, "heavy heat", state.heat(), 0.0);
         checkStat(h, "heavy maxHeat", state.maxHeat(), 30.0);
-        checkStat(h, "heavy powerGrid", state.powerGrid(), 24.0);
+        checkStat(h, "heavy powerGrid load", state.powerGrid(), 0.0);
         checkStat(h, "heavy maxPowerGrid", state.maxPowerGrid(), 24.0);
-        checkStat(h, "heavy cpu", state.cpu(), 14.0);
+        checkStat(h, "heavy cpu load", state.cpu(), 0.0);
         checkStat(h, "heavy maxCpu", state.maxCpu(), 14.0);
 
         // Swapping in another core replaces every attribute again.
@@ -400,9 +425,9 @@ public final class CombatWalkerGameTests {
         checkStat(h, "experimental maxCapacitance", state.maxCapacitance(), 42.0);
         checkStat(h, "experimental heat", state.heat(), 0.0);
         checkStat(h, "experimental maxHeat", state.maxHeat(), 36.0);
-        checkStat(h, "experimental powerGrid", state.powerGrid(), 38.0);
+        checkStat(h, "experimental powerGrid load", state.powerGrid(), 0.0);
         checkStat(h, "experimental maxPowerGrid", state.maxPowerGrid(), 38.0);
-        checkStat(h, "experimental cpu", state.cpu(), 44.0);
+        checkStat(h, "experimental cpu load", state.cpu(), 0.0);
         checkStat(h, "experimental maxCpu", state.maxCpu(), 44.0);
 
         // Removing the core clears the slot but keeps the current attributes.
@@ -437,8 +462,10 @@ public final class CombatWalkerGameTests {
         checkStat(h, "light armor after reload", reloadedState.armor(), 12.0);
         checkStat(h, "light maxArmor after reload", reloadedState.maxArmor(), 12.0);
         checkStat(h, "light maxHeat after reload", reloadedState.maxHeat(), 16.0);
-        checkStat(h, "light powerGrid after reload", reloadedState.powerGrid(), 16.0);
-        checkStat(h, "light cpu after reload", reloadedState.cpu(), 26.0);
+        checkStat(h, "light powerGrid load after reload", reloadedState.powerGrid(), 0.0);
+        checkStat(h, "light maxPowerGrid after reload", reloadedState.maxPowerGrid(), 16.0);
+        checkStat(h, "light cpu load after reload", reloadedState.cpu(), 0.0);
+        checkStat(h, "light maxCpu after reload", reloadedState.maxCpu(), 26.0);
         h.succeed();
     }
 
@@ -527,8 +554,10 @@ public final class CombatWalkerGameTests {
             checkStat(h, "converted armor", state.armor(), 20.0);
             checkStat(h, "converted shield", state.shield(), 20.0);
             checkStat(h, "converted capacitance", state.capacitance(), 20.0);
-            checkStat(h, "converted cpu", state.cpu(), 20.0);
-            checkStat(h, "converted powerGrid", state.powerGrid(), 20.0);
+        checkStat(h, "converted cpu load", state.cpu(), 0.0);
+        checkStat(h, "converted maxCpu", state.maxCpu(), 20.0);
+        checkStat(h, "converted powerGrid load", state.powerGrid(), 0.0);
+        checkStat(h, "converted maxPowerGrid", state.maxPowerGrid(), 20.0);
 
             // Construction mode defaults ON: no protection, no armor/shield loss.
             if (!state.isConstructionMode() || CombatWalkerProtection.isProtected(level, core.getBlockPos())) {
