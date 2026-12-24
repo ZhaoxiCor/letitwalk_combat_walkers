@@ -39,8 +39,10 @@ import java.util.Map;
  * dips between steps like an inverted pendulum. Biped legs also get longer, slower
  * strides and a modest gait speed boost; gears 4-5 extend both stride spacing and the
  * forward half-stride lead so planted feet reach farther ahead instead of trailing.
- * High-gear arm swing is driven from same-side foot position through a fast, smoothed
- * spring so arms stay opposite their own leg without startup twitches.
+ * High-gear arm swing is driven from same-side foot position through a responsive
+ * wave and fast, acceleration-limited spring so arms stay opposite their own leg
+ * without startup twitches; turns damp the swing amplitude instead of falling back
+ * to the slow stock spring, whose phase lag could flip the arms into same-side motion.
  */
 @Mixin(WalkerBrain.class)
 public abstract class WalkerBrainMixin {
@@ -81,9 +83,9 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_GEAR5_FOOT_SPEED_SCALE = 1.0;
     @Unique
-    private static final double CBW_TURN_ARM_DECOUPLE_RATE = 0.35;
+    private static final double CBW_TURN_ARM_DAMP_RATE = 0.35;
     @Unique
-    private static final double CBW_TURN_ARM_DECOUPLE_MIN = 0.12;
+    private static final double CBW_TURN_ARM_AMP_DAMP = 0.55;
     @Unique
     private static final ThreadLocal<WalkerCoreBlockEntity> CBW_PLAN_WALKER = new ThreadLocal<>();
     @Unique
@@ -127,9 +129,11 @@ public abstract class WalkerBrainMixin {
     @Unique
     private static final double CBW_ARM_MAX_VEL = 5.5;
     @Unique
+    private static final double CBW_ARM_MAX_ACCEL = 4.0;
+    @Unique
     private static final double CBW_ARM_WAVE_FADE_STEP = 0.12;
     @Unique
-    private static final double CBW_ARM_WAVE_SMOOTH = 0.35;
+    private static final double CBW_ARM_WAVE_SMOOTH = 0.70;
     @Unique
     private static final double CBW_ARM_BACK_BIAS = Math.toRadians(6.0);
     @Unique
@@ -505,11 +509,12 @@ public abstract class WalkerBrainMixin {
             return;
         }
         // Turning raises the stepping cadence (turn-in-place steps are shorter and more
-        // frequent). Keeping the fast foot-driven spring here would force the arms to
-        // follow every turning step and flap too quickly. Fall back to stock's soft,
-        // low-frequency arm spring during turns so arm cadence may lag the legs.
-        double turn = Math.min(1.0, Math.abs(be.yawRate) / CBW_TURN_ARM_DECOUPLE_RATE);
-        boolean turnDecoupled = turn > CBW_TURN_ARM_DECOUPLE_MIN;
+        // frequent). Never hand the shoulders back to stock's slow spring here: its phase
+        // lag is exactly what flips high-cadence arm swing into same-side motion. Keep the
+        // fast, phase-correct foot-driven spring and fade the swing amplitude during turns
+        // instead, so the arms calm down without losing their opposite-leg phase.
+        double turn = Math.min(1.0, Math.abs(be.yawRate) / CBW_TURN_ARM_DAMP_RATE);
+        double turnAmp = 1.0 - CBW_TURN_ARM_AMP_DAMP * turn;
         double speed = Math.hypot(be.targetVelocity.x, be.targetVelocity.z);
         if (speed < 0.5 && Math.abs(be.yawRate) < 0.1) {
             access.setArmWaveBlend(1, 0.0);
@@ -527,12 +532,6 @@ public abstract class WalkerBrainMixin {
         double omega = CBW_ARM_SYNC_OMEGA;
         double dt = CBW_ARM_SYNC_DT;
         double decay = Math.exp(-omega * dt);
-        if (turnDecoupled) {
-            access.setArmWaveBlend(1, 0.0);
-            access.setArmWaveBlend(-1, 0.0);
-            access.setArmWave(1, 0.0);
-            access.setArmWave(-1, 0.0);
-        }
         Map<LegRuntime, double[]> snapshot = CBW_ARM_SNAPSHOT.get();
         for (LegRuntime arm : be.legs) {
             if (!arm.arm || arm.armBase == null || arm.built.angles.length == 0 || arm.heldElsewhere()) {
@@ -542,18 +541,6 @@ public abstract class WalkerBrainMixin {
                 continue;
             }
             double[] saved = snapshot.get(arm);
-            if (turnDecoupled) {
-                if (saved != null) {
-                    arm.elbowBend = saved[2];
-                    arm.elbowBendVel = saved[3];
-                }
-                double activity = cbw$clamp(
-                        Math.abs(arm.armSwing * arm.armForwardSign) / Math.max(0.15, amp), 0.0, 1.0);
-                cbw$applyElbowSwing(arm, effectiveRun, amp,
-                        cbw$clamp(effectiveRun + activity * 0.5, 0.0, 1.0),
-                        elbowScale, elbowAheadScale, omega, dt, decay);
-                continue;
-            }
             double sum = 0.0;
             int count = 0;
             for (LegRuntime leg : legs) {
@@ -583,22 +570,25 @@ public abstract class WalkerBrainMixin {
             // Same-side foot ahead puts its arm back, matching natural opposite arm/leg swing
             // without depending on step timing or estimated leg cycles. Gears 3-5 sit slightly
             // behind the neutral center so the arm swing reads more pulled back.
-            double targetArm = (-wave * amp - CBW_ARM_BACK_BIAS) * arm.armForwardSign;
+            double targetArm = (-wave * amp * turnAmp - CBW_ARM_BACK_BIAS) * arm.armForwardSign;
             double blend = Math.min(1.0, access.getArmWaveBlend(arm.side) + CBW_ARM_WAVE_FADE_STEP);
             access.setArmWaveBlend(arm.side, blend);
             targetArm = arm.armSwing * (1.0 - blend) + targetArm * blend;
             double error = arm.armSwing - targetArm;
             double term = arm.armSwingVel + omega * error;
             arm.armSwing = targetArm + (error + term * dt) * decay;
-            arm.armSwingVel = cbw$clamp((arm.armSwingVel - omega * term * dt) * decay,
+            double previousVel = arm.armSwingVel;
+            double nextVel = cbw$clamp((arm.armSwingVel - omega * term * dt) * decay,
                     -CBW_ARM_MAX_VEL, CBW_ARM_MAX_VEL);
+            arm.armSwingVel = cbw$clamp(nextVel, previousVel - CBW_ARM_MAX_ACCEL,
+                    previousVel + CBW_ARM_MAX_ACCEL);
             int shoulder = arm.shoulder;
             if (shoulder >= 0 && shoulder < arm.built.angles.length && shoulder < arm.armBase.length
                     && !(arm.stillJoints != null && shoulder < arm.stillJoints.length && arm.stillJoints[shoulder])) {
                 arm.built.angles[shoulder] = arm.armBase[shoulder] + arm.armSwing;
             }
             cbw$applyElbowSwing(arm, effectiveRun, amp,
-                    Math.abs(wave) * blend * 3.0 + effectiveRun,
+                    Math.abs(wave) * blend * 3.0 * turnAmp + effectiveRun,
                     elbowScale, elbowAheadScale, omega, dt, decay);
         }
     }
