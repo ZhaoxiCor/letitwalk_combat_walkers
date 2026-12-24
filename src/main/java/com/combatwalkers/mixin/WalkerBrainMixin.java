@@ -32,21 +32,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Gait optimization mode (the controller flag "Gait Optimization", stored as
- * torso-height stabilization OFF).
+ * Optional "walking torso height self-stabilization" off mode.
  *
- * <p>Straight-line biped locomotion deliberately keeps stock Let It Walk stride,
- * cadence, foot speed, trigger, whole-body speed and stabilized torso height. Earlier
- * experiments enlarged stride/trigger beyond leg reach and changed torso loading;
- * feet then overshot or lost ground, producing repeated same-side steps followed by
- * long dragging pauses. Those changes are not used.</p>
- *
- * <p>The optimized part is arm coordination: all gears drive each shoulder from the
- * fore/aft phase difference between its own-side foot and the opposite foot, through
- * a responsive smoothed wave and fast acceleration-limited spring. A right arm thus
- * follows right-minus-left, the left arm left-minus-right; when both feet are together
- * both arms return to neutral instead of both sweeping the same direction. Turns damp
- * amplitude rather than reverting to the slow stock spring.</p>
+ * When on (default), every injection is a no-op and let_it_walk's logic is untouched.
+ * When off, the torso height target follows each planted leg's geometric vault more
+ * freely and the footfall body bob is amplified, so the torso rises at mid-stance and
+ * dips between steps like an inverted pendulum. Biped legs also get longer, slower
+ * strides and a modest gait speed boost; gears 4-5 extend both stride spacing and the
+ * forward half-stride lead so planted feet reach farther ahead instead of trailing.
+ * High-gear arm swing is driven from same-side foot position through a responsive
+ * wave and fast, acceleration-limited spring so arms stay opposite their own leg
+ * without startup twitches; turns damp the swing amplitude instead of falling back
+ * to the slow stock spring, whose phase lag could flip the arms into same-side motion.
  */
 @Mixin(WalkerBrain.class)
 public abstract class WalkerBrainMixin {
@@ -101,11 +98,11 @@ public abstract class WalkerBrainMixin {
     private static final ThreadLocal<double[]> CBW_FLIGHT_HEIGHT_OFFSET =
             ThreadLocal.withInitial(() -> new double[]{Double.NaN});
     @Unique
-    private static final double CBW_BIPED_SPEED_SCALE = 1.0;
+    private static final double CBW_BIPED_SPEED_SCALE = 1.12;
     @Unique
-    private static final double CBW_BIPED_STRIDE_SCALE = 1.0;
+    private static final double CBW_BIPED_STRIDE_SCALE = 1.2;
     @Unique
-    private static final double CBW_BIPED_STRIDE_TRIGGER_SCALE = 1.0;
+    private static final double CBW_BIPED_STRIDE_TRIGGER_SCALE = 1.35;
     @Unique
     private static final double CBW_TURN_STRIDE_BLEND_RATE = 0.30;
     @Unique
@@ -320,6 +317,23 @@ public abstract class WalkerBrainMixin {
         return configured;
     }
 
+    /**
+     * Runs right after the stock base heightError assignment and before the stock reachCap
+     * and hull-clearance clamps, so those safety limits still apply to the modified target.
+     */
+    @Inject(method = "plan",
+            at = @At(value = "FIELD",
+                    target = "Ldev/letitwalk/content/WalkerCoreBlockEntity;heightError:D",
+                    opcode = org.objectweb.asm.Opcodes.PUTFIELD,
+                    ordinal = 0,
+                    shift = At.Shift.AFTER))
+    private static void cbw$unstableTorsoHeight(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be)) {
+            return;
+        }
+        cbw$modifyHeightError(be, pose);
+    }
+
     @Unique
     private static boolean cbw$isBiped(WalkerCoreBlockEntity be) {
         int walking = 0;
@@ -469,7 +483,7 @@ public abstract class WalkerBrainMixin {
                                             long time, double run, CallbackInfo ci) {
         Map<LegRuntime, double[]> snapshot = CBW_ARM_SNAPSHOT.get();
         snapshot.clear();
-        if (WalkerPoseAccess.torsoHeightStabilized(be) || !cbw$isBiped(be)) {
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2 || !cbw$isBiped(be)) {
             return;
         }
         for (LegRuntime arm : be.legs) {
@@ -510,7 +524,7 @@ public abstract class WalkerBrainMixin {
     private static void cbw$phaseLockHighGearArmSwingInternal(WalkerCoreBlockEntity be, List<LegRuntime> legs,
                                                               Pose3dc pose, BlockPos core, Vec3 fwd, Direction facing,
                                                               long time, double run) {
-        if (WalkerPoseAccess.torsoHeightStabilized(be)
+        if (WalkerPoseAccess.torsoHeightStabilized(be) || be.gear < 2
                 || be.parked || WalkerJetEnhancements.isFlying(be) || !be.upright()
                 || !cbw$isBiped(be)) {
             return;
@@ -552,40 +566,23 @@ public abstract class WalkerBrainMixin {
                 continue;
             }
             double[] saved = snapshot.get(arm);
-            double sameSum = 0.0;
-            double oppositeSum = 0.0;
-            int sameCount = 0;
-            int oppositeCount = 0;
+            double sum = 0.0;
+            int count = 0;
             for (LegRuntime leg : legs) {
-                if (leg.arm) {
+                if (leg.arm || leg.side != arm.side) {
                     continue;
                 }
                 Vec3 neutral = pose.transformPosition(leg.neutralLocal(core));
                 Vec3 foot = leg.footWorld((double) time);
                 double along = (foot.x - neutral.x) * fwd.x + (foot.z - neutral.z) * fwd.z;
                 double half = Math.max(0.15, leg.maxHalfStride() * cbw$halfStrideScale(be));
-                double footWave = cbw$clamp(along / half, -1.0, 1.0);
-                if (leg.side == arm.side) {
-                    sameSum += footWave;
-                    sameCount++;
-                } else {
-                    oppositeSum += footWave;
-                    oppositeCount++;
-                }
+                sum += cbw$clamp(along / half, -1.0, 1.0);
+                count++;
             }
-            if (sameCount == 0) {
+            if (count == 0) {
                 continue;
             }
-            // Differential leg phase: a right arm responds to right foot minus left
-            // foot, and the left arm to the opposite. When one foot is ahead and the
-            // other behind, the two arms get equal and opposite targets. If both feet
-            // are momentarily together (mid-step or a stock pause), the difference is
-            // zero and both arms return to neutral instead of both swinging the same
-            // way, which is what makes one of them look same-side ("顺拐").
-            double sameAverage = sameSum / (double) sameCount;
-            double rawWave = oppositeCount > 0
-                    ? cbw$clamp((sameAverage - oppositeSum / (double) oppositeCount) * 0.5D, -1.0D, 1.0D)
-                    : sameAverage;
+            double rawWave = sum / (double) count;
             double wave = access.getArmWave(arm.side);
             wave += (rawWave - wave) * CBW_ARM_WAVE_SMOOTH;
             access.setArmWave(arm.side, wave);
@@ -595,8 +592,9 @@ public abstract class WalkerBrainMixin {
                 arm.elbowBend = saved[2];
                 arm.elbowBendVel = saved[3];
             }
-            // Same-side foot ahead of the other foot puts its arm back, matching natural
-            // opposite arm/leg swing without depending on estimated step cycles.
+            // Same-side foot ahead puts its arm back, matching natural opposite arm/leg swing
+            // without depending on step timing or estimated leg cycles. Gears 3-5 sit slightly
+            // behind the neutral center so the arm swing reads more pulled back.
             double targetArm = (-wave * amp * turnAmp - CBW_ARM_BACK_BIAS) * arm.armForwardSign;
             double blend = Math.min(1.0, access.getArmWaveBlend(arm.side) + CBW_ARM_WAVE_FADE_STEP);
             access.setArmWaveBlend(arm.side, blend);
@@ -628,7 +626,11 @@ public abstract class WalkerBrainMixin {
         double speed = gait.speed();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && cbw$isBiped(be)) {
-            return speed;
+            double scale = CBW_BIPED_SPEED_SCALE;
+            if (be.gear >= 4) {
+                scale *= CBW_GEAR5_SPEED_TRIM;
+            }
+            return speed * scale;
         }
         return speed;
     }
@@ -641,7 +643,13 @@ public abstract class WalkerBrainMixin {
         double speed = gait.speed();
         WalkerCoreBlockEntity be = CBW_PLAN_WALKER.get();
         if (be != null && cbw$isBiped(be)) {
-            return speed;
+            double scale = 1.0;
+            if (be.gear >= 4) {
+                scale = CBW_GEAR5_FOOT_SPEED_SCALE;
+            } else if (be.gear >= 3) {
+                scale = CBW_GEAR4_FOOT_SPEED_SCALE;
+            }
+            return speed * scale;
         }
         return speed;
     }
@@ -700,6 +708,13 @@ public abstract class WalkerBrainMixin {
     private static double cbw$strideTriggerScale(WalkerCoreBlockEntity be) {
         double scale = CBW_BIPED_STRIDE_TRIGGER_SCALE;
         double turnFloor = CBW_TURN_STRIDE_TRIGGER_SCALE;
+        if (be.gear >= 4) {
+            scale *= CBW_GEAR5_STRIDE_TRIGGER_SCALE;
+            turnFloor = CBW_GEAR5_TURN_STRIDE_TRIGGER_SCALE;
+        } else if (be.gear >= 3) {
+            scale *= CBW_GEAR4_STRIDE_TRIGGER_SCALE;
+            turnFloor = CBW_GEAR4_TURN_STRIDE_TRIGGER_SCALE;
+        }
         double turn = cbw$turnStrideBlend(be);
         return scale + (turnFloor - scale) * turn;
     }
@@ -708,6 +723,15 @@ public abstract class WalkerBrainMixin {
     private static double cbw$halfStrideScale(WalkerCoreBlockEntity be) {
         double scale = CBW_BIPED_STRIDE_SCALE;
         double turnFloor = CBW_TURN_HALF_STRIDE_SCALE;
+        if (be.gear >= 4) {
+            scale *= CBW_GEAR5_HALF_STRIDE_SCALE;
+            turnFloor = CBW_GEAR5_TURN_HALF_STRIDE_SCALE;
+        } else if (be.gear >= 3) {
+            scale *= CBW_GEAR4_HALF_STRIDE_SCALE;
+            turnFloor = CBW_GEAR4_TURN_HALF_STRIDE_SCALE;
+        } else if (be.gear == 2) {
+            scale *= CBW_GEAR3_HALF_STRIDE_SCALE;
+        }
         double turn = cbw$turnStrideBlend(be);
         return scale + (turnFloor - scale) * turn;
     }
