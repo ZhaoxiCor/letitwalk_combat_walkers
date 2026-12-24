@@ -11,9 +11,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * A combat walker core item. Each core carries a fixed {@link CombatWalkerCoreProfile};
- * inserting it into the controller's "Walker Core" page replaces the current combat
- * walker's attributes with the profile's values.
+ * A combat walker core item. Each core carries a capacity-only
+ * {@link CombatWalkerCoreProfile}; inserting it into the controller's
+ * "Walker Core" page raises stat maxima and unlocks speed gears without
+ * refilling or replacing the walker's current numeric values.
  */
 public class CombatWalkerCoreItem extends Item {
     public static final String TOOLTIP_PREFIX = "tooltip.letitwalk_combat_walkers.combat_walker_core.";
@@ -34,17 +35,19 @@ public class CombatWalkerCoreItem extends Item {
         super.appendHoverText(stack, context, tooltip, flag);
         CombatWalkerCoreProfile p = this.profile;
         tooltip.add(Component.translatable(TOOLTIP_PREFIX + "summary").withStyle(ChatFormatting.GRAY));
-        tooltip.add(statLine("health", p.health(), p.maxHealth(), 0xE05A6B));
-        tooltip.add(statLine("armor", p.armor(), p.maxArmor(), 0x6FA8FF));
-        tooltip.add(statLine("capacitance", p.capacitance(), p.maxCapacitance(), 0x4FD6E8));
-        tooltip.add(statLine("heat", p.heat(), p.maxHeat(), 0xFF9A4D));
-        tooltip.add(statLine("power_grid", p.powerGrid(), p.maxPowerGrid(), 0xFFD166));
-        tooltip.add(statLine("cpu", p.cpu(), p.maxCpu(), 0x7BE38B));
+        tooltip.add(capacityLine("health", p.maxHealth(), 0xE05A6B));
+        tooltip.add(capacityLine("armor", p.maxArmor(), 0x6FA8FF));
+        tooltip.add(capacityLine("capacitance", p.maxCapacitance(), 0x4FD6E8));
+        tooltip.add(capacityLine("heat", p.maxHeat(), 0xFF9A4D));
+        tooltip.add(capacityLine("power_grid", p.maxPowerGrid(), 0xFFD166));
+        tooltip.add(capacityLine("cpu", p.maxCpu(), 0x7BE38B));
+        tooltip.add(Component.translatable(TOOLTIP_PREFIX + "speed_gear", p.maxSpeedGear())
+                .withStyle(ChatFormatting.GOLD));
         tooltip.add(Component.translatable(TOOLTIP_PREFIX + "hint").withStyle(ChatFormatting.DARK_GRAY));
     }
 
-    private static Component statLine(String key, double current, double max, int color) {
-        return Component.translatable(TOOLTIP_PREFIX + "stat." + key, fmt(current), fmt(max))
+    private static Component capacityLine(String key, double max, int color) {
+        return Component.translatable(TOOLTIP_PREFIX + "capacity." + key, fmt(max))
                 .withStyle(style -> style.withColor(TextColor.fromRgb(color)));
     }
 

@@ -63,12 +63,13 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     private double maxPowerGrid;
     private double heat;
     private double maxHeat;
+    private int maxSpeedGear;
 
     public CombatWalkerControllerMenu(int id, Inventory inv, RegistryFriendlyByteBuf buf) {
         this(id, inv, buf.readBlockPos(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readDouble(), buf.readDouble());
+                buf.readDouble(), buf.readDouble(), buf.readInt());
     }
 
     public CombatWalkerControllerMenu(int id, Inventory inv, BlockPos pos, CombatWalkerState state,
@@ -81,7 +82,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         this(id, inv, pos, state.isConstructionMode(), gaitOptimization, state.isDestroyed(),
                 state.armor(), state.maxArmor(), state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(), state.cpu(), state.maxCpu(),
-                state.powerGrid(), state.maxPowerGrid(), state.heat(), state.maxHeat());
+                state.powerGrid(), state.maxPowerGrid(), state.heat(), state.maxHeat(),
+                state.maxSpeedGear());
         this.cachedCore = core;
     }
 
@@ -89,7 +91,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                                        boolean gaitOptimization, boolean destroyed,
                                        double armor, double maxArmor, double shield, double maxShield,
                                        double capacitance, double maxCapacitance, double cpu, double maxCpu,
-                                       double powerGrid, double maxPowerGrid, double heat, double maxHeat) {
+                                       double powerGrid, double maxPowerGrid, double heat, double maxHeat,
+                                       int maxSpeedGear) {
         super(ModRegistry.COMBAT_WALKER_CONTROLLER_MENU.get(), id);
         this.pos = pos;
         this.constructionMode = constructionMode;
@@ -107,6 +110,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         this.maxPowerGrid = maxPowerGrid;
         this.heat = heat;
         this.maxHeat = maxHeat;
+        this.maxSpeedGear = maxSpeedGear;
         addSlots(inv);
     }
 
@@ -156,6 +160,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                     buf.writeDouble(state.maxPowerGrid());
                     buf.writeDouble(state.heat());
                     buf.writeDouble(state.maxHeat());
+                    buf.writeInt(state.maxSpeedGear());
                 });
     }
 
@@ -198,7 +203,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         return applyState(state.isConstructionMode(), gaitOptimization, state.isDestroyed(),
                 state.armor(), state.maxArmor(), state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(), state.cpu(), state.maxCpu(),
-                state.powerGrid(), state.maxPowerGrid(), state.heat(), state.maxHeat());
+                state.powerGrid(), state.maxPowerGrid(), state.heat(), state.maxHeat(),
+                state.maxSpeedGear());
     }
 
     /**
@@ -208,17 +214,19 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                                  boolean destroyed,
                                  double armor, double maxArmor, double shield, double maxShield,
                                  double capacitance, double maxCapacitance, double cpu, double maxCpu,
-                                 double powerGrid, double maxPowerGrid, double heat, double maxHeat) {
+                                 double powerGrid, double maxPowerGrid, double heat, double maxHeat,
+                                 int maxSpeedGear) {
         applyState(constructionMode, gaitOptimization, destroyed,
                 armor, maxArmor, shield, maxShield, capacitance, maxCapacitance,
-                cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat);
+                cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat, maxSpeedGear);
     }
 
     private boolean applyState(boolean constructionMode, boolean gaitOptimization,
                                boolean destroyed,
                                double armor, double maxArmor, double shield, double maxShield,
                                double capacitance, double maxCapacitance, double cpu, double maxCpu,
-                               double powerGrid, double maxPowerGrid, double heat, double maxHeat) {
+                               double powerGrid, double maxPowerGrid, double heat, double maxHeat,
+                               int maxSpeedGear) {
         boolean changed = this.constructionMode != constructionMode
                 || this.gaitOptimization != gaitOptimization
                 || this.destroyed != destroyed
@@ -233,7 +241,8 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
                 || Double.compare(this.powerGrid, powerGrid) != 0
                 || Double.compare(this.maxPowerGrid, maxPowerGrid) != 0
                 || Double.compare(this.heat, heat) != 0
-                || Double.compare(this.maxHeat, maxHeat) != 0;
+                || Double.compare(this.maxHeat, maxHeat) != 0
+                || this.maxSpeedGear != maxSpeedGear;
         this.constructionMode = constructionMode;
         this.gaitOptimization = gaitOptimization;
         this.destroyed = destroyed;
@@ -249,6 +258,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         this.maxPowerGrid = maxPowerGrid;
         this.heat = heat;
         this.maxHeat = maxHeat;
+        this.maxSpeedGear = maxSpeedGear;
         return changed;
     }
 
@@ -256,7 +266,7 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         return new CombatWalkerControllerSyncPayload(pos, constructionMode, gaitOptimization,
                 destroyed,
                 armor, maxArmor, shield, maxShield, capacitance, maxCapacitance,
-                cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat);
+                cpu, maxCpu, powerGrid, maxPowerGrid, heat, maxHeat, maxSpeedGear);
     }
 
     public BlockPos controllerPos() {
@@ -321,6 +331,13 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
 
     public double maxHeat() {
         return maxHeat;
+    }
+
+    /**
+     * Highest displayed speed gear allowed by the installed core (or 1 without one).
+     */
+    public int maxSpeedGear() {
+        return maxSpeedGear;
     }
 
     @Override

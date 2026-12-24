@@ -33,9 +33,11 @@ public interface CombatWalkerAccess {
     ItemStack getInstalledCore();
 
     /**
-     * Replaces the installed core. A non-empty core item immediately overwrites
-     * every attribute of this walker with the core's specified profile; removing
-     * the core leaves the attributes as they are. Always stores at most one item.
+     * Replaces the installed core. Installing a core raises only stat maxima and
+     * the allowed speed-gear ceiling; current values are kept (clamped if they
+     * exceed a newly lowered ceiling). Removing the core resets every numeric
+     * value and the gear ceiling to the controller's initial defaults.
+     * Always stores at most one item.
      */
     void setInstalledCore(ItemStack stack);
 

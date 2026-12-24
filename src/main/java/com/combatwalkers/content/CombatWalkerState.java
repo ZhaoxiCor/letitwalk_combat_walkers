@@ -10,20 +10,27 @@ import net.minecraft.nbt.CompoundTag;
  * reserved for future walker armaments. Power grid and CPU are load resources
  * for future installed walker equipment: their current load starts at zero,
  * while the maximum is the capacity supplied by the walker or its core.
+ *
+ * <p>A controller without a core starts at 10.0 for every maximum, with shield,
+ * armor and capacitance full (10.0), heat and loads at zero, and a maximum speed
+ * gear of 1. Installing a core only changes the maxima and gear ceiling, leaving
+ * current values untouched (over-cap values are clamped). Removing the core
+ * resets every numeric value to these controller defaults.</p>
  */
 public final class CombatWalkerState {
-    public static final double DEFAULT_MAX_STAT = 20.0D;
+    public static final double DEFAULT_MAX_STAT = 10.0D;
     public static final double SHIELD_REGEN_PER_SECOND = 0.2D;
     public static final double HEAT_COOL_PER_SECOND = 1.0D;
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
     /**
-     * Version 2 changed power grid and CPU from static stats to load resources
-     * whose current value starts at zero. Tags saved before version 2 are migrated
-     * by discarding their placeholder load values while keeping their capacities.
+     * Version 2 changed power grid and CPU from static stats to load resources.
+     * Version 3 introduced the 10-point controller baseline, capacity-only cores
+     * and per-core speed-gear ceilings. Pre-version-3 saves migrate to the new
+     * baseline; the walker core read hook re-applies an installed core's capacities.
      */
-    public static final int STAT_MODEL_VERSION = 2;
+    public static final int STAT_MODEL_VERSION = 3;
     private static final String STAT_MODEL_TAG = "StatModelVersion";
     private static final double SHIELD_REGEN_PER_TICK = SHIELD_REGEN_PER_SECOND / TICKS_PER_SECOND;
     private static final double EPSILON = 1.0E-9D;
@@ -40,6 +47,7 @@ public final class CombatWalkerState {
     private double maxPowerGrid = DEFAULT_MAX_STAT;
     private double heat = 0.0D;
     private double maxHeat = DEFAULT_MAX_STAT;
+    private int maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
     private boolean constructionMode = true;
     private boolean destroyed;
 
@@ -89,6 +97,13 @@ public final class CombatWalkerState {
 
     public double maxHeat() {
         return maxHeat;
+    }
+
+    /**
+     * Highest allowed displayed speed gear (one-based, 1..5).
+     */
+    public int maxSpeedGear() {
+        return maxSpeedGear;
     }
 
     /**
@@ -196,24 +211,47 @@ public final class CombatWalkerState {
     }
 
     /**
-     * Replaces every attribute of this walker with the values specified by a
-     * combat walker core. Current values are taken from the profile as-is, so
-     * the display's current/max pairs become exactly the core's numbers.
+     * Restores every numeric value (current and maximum) plus the speed-gear
+     * ceiling to the controller's initial values. Construction mode is a mode,
+     * not a numeric stat, and is preserved.
      */
-    public void applyProfile(CombatWalkerCoreProfile profile) {
-        this.maxShield = profile.maxHealth();
-        this.shield = profile.health();
-        this.maxArmor = profile.maxArmor();
-        this.armor = profile.armor();
-        this.maxCapacitance = profile.maxCapacitance();
-        this.capacitance = profile.capacitance();
-        this.maxHeat = profile.maxHeat();
-        this.heat = profile.heat();
-        this.maxPowerGrid = profile.maxPowerGrid();
-        this.powerGrid = profile.powerGrid();
-        this.maxCpu = profile.maxCpu();
-        this.cpu = profile.cpu();
-        this.destroyed = this.armor <= 0.0D;
+    public void resetToControllerDefaults() {
+        this.maxArmor = DEFAULT_MAX_STAT;
+        this.maxShield = DEFAULT_MAX_STAT;
+        this.maxCapacitance = DEFAULT_MAX_STAT;
+        this.maxHeat = DEFAULT_MAX_STAT;
+        this.maxPowerGrid = DEFAULT_MAX_STAT;
+        this.maxCpu = DEFAULT_MAX_STAT;
+        this.maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
+        this.armor = DEFAULT_MAX_STAT;
+        this.shield = DEFAULT_MAX_STAT;
+        this.capacitance = DEFAULT_MAX_STAT;
+        this.heat = 0.0D;
+        this.powerGrid = 0.0D;
+        this.cpu = 0.0D;
+        this.destroyed = false;
+    }
+
+    /**
+     * Installs a core: only maxima and the allowed speed gear are raised to the
+     * core's capacities (never below the controller baseline). Current shield,
+     * armor, capacitance, heat and loads are not refilled or otherwise changed,
+     * except that a current value above a newly lowered maximum is clamped.
+     */
+    public void installCoreProfile(CombatWalkerCoreProfile profile) {
+        this.maxShield = Math.max(DEFAULT_MAX_STAT, profile.maxHealth());
+        this.maxArmor = Math.max(DEFAULT_MAX_STAT, profile.maxArmor());
+        this.maxCapacitance = Math.max(DEFAULT_MAX_STAT, profile.maxCapacitance());
+        this.maxHeat = Math.max(DEFAULT_MAX_STAT, profile.maxHeat());
+        this.maxPowerGrid = Math.max(DEFAULT_MAX_STAT, profile.maxPowerGrid());
+        this.maxCpu = Math.max(DEFAULT_MAX_STAT, profile.maxCpu());
+        this.maxSpeedGear = CombatWalkerGear.sanitizeMaxSpeedGear(profile.maxSpeedGear());
+        this.shield = Math.min(this.shield, this.maxShield);
+        this.armor = Math.min(this.armor, this.maxArmor);
+        this.capacitance = Math.min(this.capacitance, this.maxCapacitance);
+        this.heat = Math.min(this.heat, this.maxHeat);
+        this.powerGrid = Math.min(this.powerGrid, this.maxPowerGrid);
+        this.cpu = Math.min(this.cpu, this.maxCpu);
         if (this.destroyed) {
             this.armor = 0.0D;
             this.shield = 0.0D;
@@ -246,6 +284,7 @@ public final class CombatWalkerState {
         tag.putDouble("MaxPowerGrid", maxPowerGrid);
         tag.putDouble("Heat", heat);
         tag.putDouble("MaxHeat", maxHeat);
+        tag.putInt("MaxSpeedGear", maxSpeedGear);
         tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
         tag.putInt(STAT_MODEL_TAG, STAT_MODEL_VERSION);
@@ -260,12 +299,20 @@ public final class CombatWalkerState {
         state.maxCpu = readMax(tag, "MaxCpu");
         state.maxPowerGrid = readMax(tag, "MaxPowerGrid");
         state.maxHeat = readMax(tag, "MaxHeat");
+        int modelVersion = tag.getInt(STAT_MODEL_TAG);
+        if (modelVersion < STAT_MODEL_VERSION) {
+            state.resetToControllerDefaults();
+            state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
+            return state;
+        }
+        state.maxSpeedGear = CombatWalkerGear.sanitizeMaxSpeedGear(
+                tag.contains("MaxSpeedGear") ? tag.getInt("MaxSpeedGear")
+                        : CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR);
         state.armor = readClamped(tag, "Armor", state.maxArmor, state.maxArmor);
         state.shield = readClamped(tag, "Shield", state.maxShield, state.maxShield);
         state.capacitance = readClamped(tag, "Capacitance", state.maxCapacitance, state.maxCapacitance);
-        boolean tracksLoad = tag.getInt(STAT_MODEL_TAG) >= STAT_MODEL_VERSION;
-        state.cpu = tracksLoad ? readClamped(tag, "Cpu", state.maxCpu, 0.0D) : 0.0D;
-        state.powerGrid = tracksLoad ? readClamped(tag, "PowerGrid", state.maxPowerGrid, 0.0D) : 0.0D;
+        state.cpu = readClamped(tag, "Cpu", state.maxCpu, 0.0D);
+        state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, 0.0D);
         state.heat = readClamped(tag, "Heat", state.maxHeat, 0.0D);
         state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;

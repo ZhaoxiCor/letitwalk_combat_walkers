@@ -274,13 +274,28 @@ public final class ChairPilotControl {
 
     public static int topGear() {
         PilotStatusPayload status = status();
-        return active != null && status.found()
+        int top = active != null && status.found()
                 ? WalkerBrain.maxGear((float) status.rpm()) : WalkerBrain.GEAR_SPEED.length - 1;
+        if (CombatWalkerPilotHud.isActive()) {
+            top = Math.min(top, Math.max(0, CombatWalkerPilotHud.maxSpeedGear() - 1));
+        }
+        return top;
     }
 
     private static void shiftGear(int delta) {
         Minecraft mc = Minecraft.getInstance();
         int wanted = Math.max(0, Math.min(WalkerBrain.GEAR_SPEED.length - 1, gear + delta));
+        int coreCap = CombatWalkerPilotHud.isActive()
+                ? Math.max(0, CombatWalkerPilotHud.maxSpeedGear() - 1)
+                : WalkerBrain.GEAR_SPEED.length - 1;
+        if (wanted > coreCap) {
+            if (mc.player != null) {
+                mc.player.displayClientMessage(
+                        Component.translatable("message.letitwalk_combat_walkers.gear_limit", coreCap + 1), true);
+                messageTimer = 60;
+            }
+            return;
+        }
         int top = topGear();
         if (wanted > top) {
             if (mc.player != null) {

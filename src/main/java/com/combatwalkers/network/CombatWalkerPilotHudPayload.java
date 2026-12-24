@@ -45,6 +45,7 @@ import java.util.UUID;
  * seated and only when the payload changes.
  */
 public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolean fireControlUnlocked,
+                                          int maxSpeedGear,
                                           double armor, double maxArmor,
                                           double shield, double maxShield,
                                           double capacitance, double maxCapacitance,
@@ -60,7 +61,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
             new Type<>(ModRegistry.id("combat_walker_pilot_hud"));
 
     public static final CombatWalkerPilotHudPayload INACTIVE =
-            new CombatWalkerPilotHudPayload(false, false, false, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
+            new CombatWalkerPilotHudPayload(false, false, false, 1, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
                     false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F,
                     "", 0, 0, 0, "", 0, 0, 0);
 
@@ -77,6 +78,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         buf.writeBoolean(payload.active());
         buf.writeBoolean(payload.flying());
         buf.writeBoolean(payload.fireControlUnlocked());
+        buf.writeInt(payload.maxSpeedGear());
         buf.writeDouble(payload.armor());
         buf.writeDouble(payload.maxArmor());
         buf.writeDouble(payload.shield());
@@ -121,6 +123,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
 
     private static CombatWalkerPilotHudPayload decode(ByteBuf buf) {
         return new CombatWalkerPilotHudPayload(buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
+                buf.readInt(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readBoolean(), buf.readFloat(),
@@ -142,7 +145,8 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         context.enqueueWork(() -> {
             CombatWalkerPilotHud.apply(payload.active(),
                     payload.armor(), payload.maxArmor(), payload.shield(), payload.maxShield(),
-                    payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat());
+                    payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat(),
+                    payload.maxSpeedGear());
             CombatWalkerPilotHud.applyFlying(payload.flying());
             CombatWalkerPilotHud.applyFireControlUnlocked(payload.fireControlUnlocked());
             CombatWalkerPilotHud.applyTelemetry(payload.altitudeY(), payload.footClearance(),
@@ -186,7 +190,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         if (state == null || state.isDestroyed()) {
             return INACTIVE;
         }
-        return new CombatWalkerPilotHudPayload(true, false, false,
+        return new CombatWalkerPilotHudPayload(true, false, false, state.maxSpeedGear(),
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
@@ -208,7 +212,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         CombatWalkerState state = core instanceof CombatWalkerAccess access && access.isCombatWalker()
                 ? access.getCombatWalkerState() : null;
         if (state == null || state.isDestroyed()) {
-            return new CombatWalkerPilotHudPayload(false, false, chair.isFireControlUnlocked(),
+            return new CombatWalkerPilotHudPayload(false, false, chair.isFireControlUnlocked(), 1,
                     0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
                     0.0D, 1.0D, headingActive, headingYaw,
                     CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
@@ -225,7 +229,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
             right = handData(weapons, hands.right());
         }
         CombatWalkerTelemetry.Telemetry telemetry = CombatWalkerTelemetry.sample(level, core);
-        return new CombatWalkerPilotHudPayload(true, core.flying, chair.isFireControlUnlocked(),
+        return new CombatWalkerPilotHudPayload(true, core.flying, chair.isFireControlUnlocked(), state.maxSpeedGear(),
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),

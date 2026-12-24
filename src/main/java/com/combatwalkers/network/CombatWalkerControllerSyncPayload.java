@@ -23,7 +23,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                                                  double capacitance, double maxCapacitance,
                                                  double cpu, double maxCpu,
                                                  double powerGrid, double maxPowerGrid,
-                                                 double heat, double maxHeat) implements CustomPacketPayload {
+                                                 double heat, double maxHeat,
+                                                 int maxSpeedGear) implements CustomPacketPayload {
     public static final Type<CombatWalkerControllerSyncPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_controller_sync"));
 
@@ -47,6 +48,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         buf.writeDouble(payload.maxPowerGrid());
         buf.writeDouble(payload.heat());
         buf.writeDouble(payload.maxHeat());
+        buf.writeInt(payload.maxSpeedGear());
     }
 
     private static CombatWalkerControllerSyncPayload decode(ByteBuf buf) {
@@ -55,7 +57,8 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
-                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
+                buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                buf.readInt());
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -71,7 +74,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
                         payload.destroyed(), payload.armor(), payload.maxArmor(),
                         payload.shield(), payload.maxShield(), payload.capacitance(), payload.maxCapacitance(),
                         payload.cpu(), payload.maxCpu(), payload.powerGrid(), payload.maxPowerGrid(),
-                        payload.heat(), payload.maxHeat());
+                        payload.heat(), payload.maxHeat(), payload.maxSpeedGear());
             }
         });
     }

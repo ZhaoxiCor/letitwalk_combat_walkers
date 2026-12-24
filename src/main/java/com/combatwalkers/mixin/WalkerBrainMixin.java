@@ -6,6 +6,7 @@ import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.WalkerArmAim;
 import com.combatwalkers.content.WalkerJetEnhancements;
 import com.combatwalkers.content.WalkerPoseAccess;
+import dev.letitwalk.WalkersConfig;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.LegGait;
 import dev.letitwalk.walker.LegRuntime;
@@ -88,6 +89,8 @@ public abstract class WalkerBrainMixin {
     private static final double CBW_TURN_ARM_AMP_DAMP = 0.55;
     @Unique
     private static final ThreadLocal<WalkerCoreBlockEntity> CBW_PLAN_WALKER = new ThreadLocal<>();
+    @Unique
+    private static final ThreadLocal<WalkerCoreBlockEntity> CBW_GEAR_PLAN_WALKER = new ThreadLocal<>();
     @Unique
     private static final ThreadLocal<Map<LegRuntime, double[]>> CBW_ARM_SNAPSHOT =
             ThreadLocal.withInitial(HashMap::new);
@@ -270,6 +273,7 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("HEAD"))
     private static void cbw$enterPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        CBW_GEAR_PLAN_WALKER.set(be);
         // Flight altitude controls (Space/Alt and stock suspension keys) must not
         // change the walking torso suspension heightOffset. Stock plan modifies it
         // from the same keys before flight logic, so snapshot and restore it.
@@ -284,12 +288,33 @@ public abstract class WalkerBrainMixin {
 
     @Inject(method = "plan", at = @At("RETURN"))
     private static void cbw$exitPlan(WalkerCoreBlockEntity be, ServerSubLevel sub, Pose3dc pose, CallbackInfo ci) {
+        CBW_GEAR_PLAN_WALKER.remove();
         double[] savedHeightOffset = CBW_FLIGHT_HEIGHT_OFFSET.get();
         if (!Double.isNaN(savedHeightOffset[0])) {
             be.heightOffset = savedHeightOffset[0];
             savedHeightOffset[0] = Double.NaN;
         }
         CBW_PLAN_WALKER.remove();
+    }
+
+    /**
+     * Stock plan derives its top speed gear from RPM and the global config, then
+     * assigns that top to be.gear and the energy load. Cap that top for combat
+     * walkers at the controller/core ceiling (displayed gear 1..5 maps to stock
+     * index 0..4). Non-combat walkers keep the untouched stock value.
+     */
+    @Redirect(method = "plan", at = @At(value = "INVOKE",
+            target = "Ldev/letitwalk/WalkersConfig;maxGear()I"))
+    private static int cbw$capCombatWalkerSpeedGear() {
+        int configured = WalkersConfig.maxGear();
+        WalkerCoreBlockEntity be = CBW_GEAR_PLAN_WALKER.get();
+        if (be instanceof CombatWalkerAccess access) {
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (state != null) {
+                return Math.min(configured, state.maxSpeedGear() - 1);
+            }
+        }
+        return configured;
     }
 
     /**

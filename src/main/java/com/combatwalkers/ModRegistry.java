@@ -109,27 +109,27 @@ public final class ModRegistry {
             "training_autocannon",
             () -> new TrainingAutocannonItem(new Item.Properties().stacksTo(1)));
 
-    // Combat walker cores: each carries a fixed attribute profile that replaces the
-    // current combat walker's attributes when inserted into the controller's core slot.
+    // Combat walker cores: capacity-only profiles. Inserting a core raises the
+    // controller's stat ceilings and speed-gear limit without refilling current values.
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_LIGHT = ITEMS.register(
             "combat_walker_core_light",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.fresh(16.0D, 12.0D, 24.0D, 16.0D, 16.0D, 26.0D)));
+                    CombatWalkerCoreProfile.capacities(16.0D, 12.0D, 24.0D, 16.0D, 16.0D, 26.0D, 4)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_STANDARD = ITEMS.register(
             "combat_walker_core_standard",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.fresh(20.0D, 20.0D, 20.0D, 20.0D, 20.0D, 20.0D)));
+                    CombatWalkerCoreProfile.capacities(20.0D, 20.0D, 20.0D, 20.0D, 20.0D, 20.0D, 3)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_HEAVY = ITEMS.register(
             "combat_walker_core_heavy",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.fresh(32.0D, 40.0D, 16.0D, 30.0D, 24.0D, 14.0D)));
+                    CombatWalkerCoreProfile.capacities(32.0D, 40.0D, 16.0D, 30.0D, 24.0D, 14.0D, 2)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_EXPERIMENTAL = ITEMS.register(
             "combat_walker_core_experimental",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.fresh(14.0D, 10.0D, 42.0D, 36.0D, 38.0D, 44.0D)));
+                    CombatWalkerCoreProfile.capacities(14.0D, 10.0D, 42.0D, 36.0D, 38.0D, 44.0D, 5)));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(

@@ -337,6 +337,9 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         drawWrapped(graphics, this.font, coreStatus,
                 slotX - 12, slotY + 22, 0.6F,
                 installed.isEmpty() ? 0xFF7A8694 : 0xFFA8D8FF, 130, 9.5F);
+        drawScaled(graphics, this.font,
+                Component.translatable(LANG + "core.max_gear", this.menu.maxSpeedGear()),
+                slotX - 12, slotY + 54, 0.62F, 0xFFFFD166);
 
         graphics.drawString(this.font,
                 Component.translatable(LANG + "core.inventory"),
