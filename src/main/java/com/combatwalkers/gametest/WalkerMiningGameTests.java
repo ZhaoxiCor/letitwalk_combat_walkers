@@ -64,18 +64,39 @@ public final class WalkerMiningGameTests {
             h.fail("sampling region is not the expected rounded 3x3x3 around a wheel front");
             return;
         }
-        Vec3 tip = new Vec3(0.0D, 0.0D, 0.0D);
-        Vec3 forward = new Vec3(0.0D, 0.0D, 1.0D);
-        Vec3 target = new Vec3(0.0D, 0.0D, 2.0D);
-        List<Vec3> wheel = List.of(new Vec3(0.0D, 0.0D, 1.5D));
-        if (!WalkerMiningRules.canExcavate(tip, forward, target, wheel)) {
-            h.fail("aligned near target should be excavatable");
+        Vec3 hand = new Vec3(0.0D, 0.0D, 0.0D);
+        if (!WalkerMiningRules.inReach(hand, new Vec3(0.0D, 0.0D, 8.0D))
+                || WalkerMiningRules.inReach(hand, new Vec3(0.0D, 0.0D, 30.0D))) {
+            h.fail("mining reach gate is wrong");
             return;
         }
-        if (WalkerMiningRules.canExcavate(tip, forward, new Vec3(0.0D, 0.0D, -2.0D), wheel)
-                || WalkerMiningRules.canExcavate(tip, forward, new Vec3(0.0D, 0.0D, 20.0D), wheel)
-                || WalkerMiningRules.canExcavate(tip, forward, target, List.of(new Vec3(8.0D, 0.0D, 8.0D)))) {
-            h.fail("mining gate accepted behind, out-of-reach or physically unlinked target");
+        // The cut pattern is projected onto the crosshair target block. A single
+        // wheel is centred on it; several wheels spread around it, but even a
+        // dangling hand keeps the anchor block inside every wheel's sampling zone.
+        Vec3 anchor = new Vec3(5.5D, 6.5D, 7.5D);
+        Vec3 cutDir = new Vec3(0.0D, -1.0D, 0.0D);
+        List<Vec3> one = WalkerMiningRules.projectedCutCentres(anchor, cutDir, hand,
+                List.of(new Vec3(0.0D, -1.5D, 0.0D)));
+        if (one.size() != 1 || one.get(0).distanceToSqr(anchor) > EPS) {
+            h.fail("single-wheel cut centre must coincide with the targeted block: " + one);
+            return;
+        }
+        List<Vec3> four = WalkerMiningRules.projectedCutCentres(anchor, cutDir, hand,
+                List.of(new Vec3(-1.0D, -1.5D, 0.0D), new Vec3(1.0D, -1.5D, 0.0D),
+                        new Vec3(0.0D, -1.5D, -1.0D), new Vec3(0.0D, -1.5D, 1.0D)));
+        BlockPos anchorPos = BlockPos.containing(anchor);
+        boolean spread = false;
+        for (Vec3 cutCentre : four) {
+            if (cutCentre.distanceToSqr(one.get(0)) > 0.25D) {
+                spread = true;
+            }
+            if (!WalkerMiningRules.inSamplingRegion(cutCentre, anchorPos, WalkerMiningRules.SEARCH_RADIUS)) {
+                h.fail("multi-wheel projected pattern lost the targeted block: " + cutCentre);
+                return;
+            }
+        }
+        if (!spread) {
+            h.fail("several wheels did not spread their projected cut pattern");
             return;
         }
         h.succeed();
@@ -157,10 +178,12 @@ public final class WalkerMiningGameTests {
             Vec3 handWorld = hull.logicalPose().transformPosition(
                     Vec3.atLowerCornerOf(core.getBlockPos()).add(pose.position()));
             Vec3 dirWorld = hull.logicalPose().transformNormal(pose.direction()).normalize();
-            // Wheel is one block ahead of the bearing; Offroad samples its front
-            // centre one further block along the wheel's FACING.
-            Vec3 wheelFront = handWorld.add(dirWorld.scale(1.5D));
-            BlockPos targetPos = BlockPos.containing(wheelFront);
+            // Deliberately aim well beyond the physical wheel front (8 blocks
+            // away). The old gate linked the cut to the wheel's actual front and
+            // rejected this; the cut must instead be projected onto the crosshair
+            // target even if the arm solver gives up and the arm hangs.
+            Vec3 distantTarget = handWorld.add(dirWorld.scale(8.0D));
+            BlockPos targetPos = BlockPos.containing(distantTarget);
             level.setBlock(targetPos, Blocks.STONE.defaultBlockState(), 3);
             if (level.getBlockState(targetPos).isAir()) {
                 h.fail("could not place stone at computed wheel front " + targetPos);

@@ -9,6 +9,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Pure rules for the powered bore mining hand. The geometric and progress
  * formulas mirror Create Offroad 1.3.2's borehead bearing (bundled inside the
@@ -38,13 +41,10 @@ public final class WalkerMiningRules {
     public static final double SEARCH_RADIUS = 1.5D;
     /** Hard cap on cutter wheels counted on one hand. */
     public static final int MAX_WHEELS = 32;
-    /** A hand may only excavate near the pilot's fresh crosshair target. */
-    public static final double MAX_REACH = 16.0D;
-    public static final double MIN_ALIGN_COS = Math.cos(Math.toRadians(30.0D));
-    /** How close a cutter wheel's front sampling centre must be to the crosshair point. */
-    public static final double TARGET_LINK_RADIUS = 3.5D;
-    /** Offroad scales load against the server's maximum kinetic speed (256). */
-    private static final double MAX_KINETIC_SPEED = 256.0D;
+    /** Maximum hand-to-target distance for the crosshair-projected cutting zone. */
+    public static final double MAX_REACH = 24.0D;
+    /** Largest lateral spread of one cutter wheel's projected sampling centre around the target. */
+    private static final double MAX_PATTERN_OFFSET = 4.0D;
 
     /** Capacitor charge per tick at full speed with no work load. */
     public static final double BASE_ROTATION_DRAW_PER_TICK = 0.02D;
@@ -139,34 +139,54 @@ public final class WalkerMiningRules {
         return outside + inside <= 1.0D;
     }
 
+    /** Reach check from the current hand position to the pilot's crosshair point. */
+    public static boolean inReach(Vec3 handCentre, Vec3 aimTarget) {
+        return handCentre != null && aimTarget != null
+                && handCentre.distanceToSqr(aimTarget) <= MAX_REACH * MAX_REACH;
+    }
+
     /**
-     * Crosshair gating: the borehead must actually face the target, the pilot's
-     * aim point must be within reach, and at least one cutter wheel's sampling
-     * centre must lie near that point.
+     * Projects the cutter wheels' physical layout onto a cutting plane at the
+     * pilot's crosshair target. A single wheel cuts around the target block
+     * itself; several wheels spread their sampling centres around it in the
+     * same relative pattern. This intentionally does not use the arm's aiming
+     * success: when the aiming solver gives up and the arm falls back to its
+     * hanging swing, the cutter pattern still follows the crosshair.
+     *
+     * @param anchorCentre       centre of the targeted block (virtual cut origin)
+     * @param cutDirection       unit direction from the walker toward the target
+     * @param handWorldCentre    actual current hand centre in world space
+     * @param actualWheelCenters actual cutter sampling centres in world space
+     * @return virtual sampling centres, one per wheel, centred on the target
      */
-    public static boolean canExcavate(Vec3 toolTip, Vec3 toolDirection, Vec3 aimTarget,
-                                      Iterable<Vec3> wheelCenters) {
-        if (toolTip == null || toolDirection == null || aimTarget == null) {
-            return false;
+    public static List<Vec3> projectedCutCentres(Vec3 anchorCentre, Vec3 cutDirection,
+                                                 Vec3 handWorldCentre, List<Vec3> actualWheelCenters) {
+        if (anchorCentre == null) {
+            return List.of();
         }
-        if (toolDirection.lengthSqr() < 1.0E-8D) {
-            return false;
+        if (actualWheelCenters == null || actualWheelCenters.isEmpty()) {
+            return List.of(anchorCentre);
         }
-        Vec3 direction = toolDirection.normalize();
-        Vec3 toTarget = aimTarget.subtract(toolTip);
-        double distance = toTarget.length();
-        if (distance > MAX_REACH || distance < 1.0E-4D) {
-            return false;
-        }
-        if (toTarget.scale(1.0D / distance).dot(direction) < MIN_ALIGN_COS) {
-            return false;
-        }
-        double linkSq = TARGET_LINK_RADIUS * TARGET_LINK_RADIUS;
-        for (Vec3 center : wheelCenters) {
-            if (center != null && center.distanceToSqr(aimTarget) <= linkSq) {
-                return true;
+        Vec3 direction = cutDirection != null && cutDirection.lengthSqr() > 1.0E-8D
+                ? cutDirection.normalize() : new Vec3(0.0D, -1.0D, 0.0D);
+        List<Vec3> planar = new ArrayList<>(actualWheelCenters.size());
+        Vec3 sum = Vec3.ZERO;
+        for (Vec3 wheel : actualWheelCenters) {
+            Vec3 offset = wheel == null || handWorldCentre == null
+                    ? Vec3.ZERO : wheel.subtract(handWorldCentre);
+            Vec3 flat = offset.subtract(direction.scale(offset.dot(direction)));
+            double length = flat.length();
+            if (length > MAX_PATTERN_OFFSET) {
+                flat = flat.scale(MAX_PATTERN_OFFSET / length);
             }
+            planar.add(flat);
+            sum = sum.add(flat);
         }
-        return false;
+        Vec3 mean = sum.scale(1.0D / planar.size());
+        List<Vec3> centres = new ArrayList<>(planar.size());
+        for (Vec3 flat : planar) {
+            centres.add(anchorCentre.add(flat.subtract(mean)));
+        }
+        return centres;
     }
 }

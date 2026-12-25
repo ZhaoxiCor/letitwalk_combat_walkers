@@ -230,35 +230,32 @@ public final class WalkerMiningHand {
         }
 
         Vec3 aimTarget = access.getAimTarget(gameTime);
-        WalkerArmAim.HandPose localPose = WalkerArmAim.currentHandPose(core, leg);
-        if (aimTarget == null || localPose == null) {
+        if (aimTarget == null) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
             return false;
         }
-        // The borehead's visible front face is half a block ahead of its centre.
-        Vec3 localTip = localPose.position().add(localPose.direction().scale(0.5D));
         SubLevel hull = Sable.HELPER.getContaining(server, core.getBlockPos());
-        Vec3 toolTip;
-        Vec3 toolDirection;
-        if (hull != null && !hull.isRemoved()) {
-            Vec3 plotPos = Vec3.atLowerCornerOf(core.getBlockPos()).add(localTip);
-            toolTip = hull.logicalPose().transformPosition(plotPos);
-            toolDirection = hull.logicalPose().transformNormal(localPose.direction()).normalize();
-        } else {
-            toolTip = Vec3.atLowerCornerOf(core.getBlockPos()).add(localTip);
-            toolDirection = localPose.direction().normalize();
-        }
-        List<Vec3> centers = new ArrayList<>(wheels.size());
-        for (WheelMount wheel : wheels) {
-            centers.add(wheel.worldFrontCenter());
-        }
-        if (!WalkerMiningRules.canExcavate(toolTip, toolDirection, aimTarget, centers)) {
+        Vec3 corePlotLower = Vec3.atLowerCornerOf(core.getBlockPos());
+        WalkerArmAim.HandPose localPose = WalkerArmAim.currentHandPose(core, leg);
+        Vec3 localCentre = localPose != null ? localPose.position() : Vec3.ZERO;
+        Vec3 handWorldCentre = hull != null && !hull.isRemoved()
+                ? hull.logicalPose().transformPosition(corePlotLower.add(localCentre))
+                : corePlotLower.add(localCentre);
+        // Reach is measured from wherever the hand actually is. Aiming success is
+        // deliberately not required: the solver may have fallen back to the stock
+        // hanging arm swing, yet the cutters still follow the pilot's crosshair.
+        if (!WalkerMiningRules.inReach(handWorldCentre, aimTarget)) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
             return false;
         }
-
+        BlockPos anchorPos = findAnchorBlock(server, core, handWorldCentre, aimTarget);
+        if (anchorPos == null) {
+            runtime.activeTargets = 0;
+            runtime.visitedCount = 0;
+            return false;
+        }
         if (runtime.supplier == null) {
             runtime.supplier = OffroadMiningBridge.createSupplier(runtime);
         }
@@ -267,15 +264,17 @@ public final class WalkerMiningHand {
             runtime.visitedCount = 0;
             return false;
         }
-        runtime.location = BlockPos.containing(toolTip);
+        runtime.location = anchorPos;
+
+        List<Vec3> actualCentres = new ArrayList<>(wheels.size());
+        for (WheelMount wheel : wheels) {
+            actualCentres.add(wheel.worldFrontCenter());
+        }
+        List<Vec3> cutCentres = WalkerMiningRules.projectedCutCentres(
+                Vec3.atCenterOf(anchorPos), aimTarget.subtract(handWorldCentre), handWorldCentre, actualCentres);
 
         Set<BlockPos> candidates = new LinkedHashSet<>();
-        double linkSq = WalkerMiningRules.TARGET_LINK_RADIUS * WalkerMiningRules.TARGET_LINK_RADIUS;
-        for (WheelMount wheel : wheels) {
-            Vec3 center = wheel.worldFrontCenter();
-            if (center.distanceToSqr(aimTarget) > linkSq) {
-                continue; // only wheels actually brought to the crosshair cut
-            }
+        for (Vec3 center : cutCentres) {
             int minX = (int) Math.floor(center.x - (WalkerMiningRules.SEARCH_RADIUS + 2.0D));
             int maxX = (int) Math.floor(center.x + (WalkerMiningRules.SEARCH_RADIUS + 2.0D));
             int minY = (int) Math.floor(center.y - (WalkerMiningRules.SEARCH_RADIUS + 2.0D));
@@ -296,18 +295,7 @@ public final class WalkerMiningHand {
 
         int visited = 0;
         for (BlockPos pos : candidates) {
-            BlockState targetState = server.getBlockState(pos);
-            if (targetState.isAir()) {
-                continue;
-            }
-            if (WalkerWeaponSystem.isOwnWalkerBlock(core, server, pos)) {
-                continue;
-            }
-            float hardness = targetState.getDestroySpeed(server, pos);
-            if (!BlockBreakingKineticBlockEntity.isBreakable(targetState, hardness)) {
-                continue;
-            }
-            if (targetState.getCollisionShape(server, pos).isEmpty()) {
+            if (!isMineableAt(server, core, pos)) {
                 continue;
             }
             visited++;
@@ -316,6 +304,60 @@ public final class WalkerMiningHand {
         runtime.visitedCount = visited;
         runtime.activeTargets = visited;
         return false;
+    }
+
+    /**
+     * Resolves the pilot's crosshair hit point to a mineable whole block. The
+     * client crosshair reports the exact surface point, which can sit on a
+     * block boundary; probing a few centimetres back toward the hand picks the
+     * block that was actually hit instead of the adjacent air cell. If the
+     * crosshair is on an entity or a non-mineable shape, the nearest mineable
+     * block around the point is used.
+     */
+    @Nullable
+    private static BlockPos findAnchorBlock(ServerLevel server, WalkerCoreBlockEntity core,
+                                            Vec3 handWorldCentre, Vec3 aimTarget) {
+        Vec3 toTarget = aimTarget.subtract(handWorldCentre);
+        Vec3 direction = toTarget.lengthSqr() > 1.0E-8D
+                ? toTarget.normalize() : new Vec3(0.0D, -1.0D, 0.0D);
+        for (double back : new double[]{0.05D, 0.15D, 0.35D, 0.75D}) {
+            BlockPos candidate = BlockPos.containing(aimTarget.subtract(direction.scale(back)));
+            if (isMineableAt(server, core, candidate)) {
+                return candidate;
+            }
+        }
+        BlockPos base = BlockPos.containing(aimTarget);
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    BlockPos candidate = base.offset(dx, dy, dz);
+                    if (!isMineableAt(server, core, candidate)) {
+                        continue;
+                    }
+                    double distance = Vec3.atCenterOf(candidate).distanceToSqr(aimTarget);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Offroad's breakability filter, additionally excluding the walker itself. */
+    private static boolean isMineableAt(ServerLevel server, WalkerCoreBlockEntity core, BlockPos pos) {
+        BlockState state = server.getBlockState(pos);
+        if (state.isAir() || WalkerWeaponSystem.isOwnWalkerBlock(core, server, pos)) {
+            return false;
+        }
+        float hardness = state.getDestroySpeed(server, pos);
+        if (!BlockBreakingKineticBlockEntity.isBreakable(state, hardness)) {
+            return false;
+        }
+        return !state.getCollisionShape(server, pos).isEmpty();
     }
 
     /** Releases the trigger: spin down with no further energy or heat cost. */
