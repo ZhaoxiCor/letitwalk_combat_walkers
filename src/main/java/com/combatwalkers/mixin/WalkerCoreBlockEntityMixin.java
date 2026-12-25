@@ -438,9 +438,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             int drive = self.jumpCharging ? keys & -144 : keys;
             galloping = (drive & 128) != 0 && (drive & 3) != 0;
         }
-        long gameTime = self.getLevel() != null ? self.getLevel().getGameTime() : 0L;
-        boolean waterSupplied = cbw$combatState.consumeWaterBoost(gameTime);
-        boolean lavaSupplied = cbw$combatState.consumeLavaBoost(gameTime);
+        boolean waterSupplied = cbw$combatState.useWaterBoostTick();
+        boolean lavaSupplied = cbw$combatState.useLavaBoostTick();
         cbw$combatState.tickCapacitorRecharge(lavaSupplied);
         cbw$combatState.tickHeat(galloping, waterSupplied);
 

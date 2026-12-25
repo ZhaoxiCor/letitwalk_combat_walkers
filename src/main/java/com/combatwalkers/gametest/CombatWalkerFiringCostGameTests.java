@@ -1,0 +1,211 @@
+package com.combatwalkers.gametest;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.TrainingHandWeaponItem;
+import com.combatwalkers.content.WalkerFirearm;
+import com.combatwalkers.content.WalkerWeaponCombat;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerWeaponSystem;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder(ModRegistry.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class CombatWalkerFiringCostGameTests {
+    private static final double EPS = 1.0E-6D;
+
+    private CombatWalkerFiringCostGameTests() {
+    }
+
+    private static class TestWalkerCore extends WalkerCoreBlockEntity {
+        private TestWalkerCore(BlockPos pos) {
+            super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos,
+                    dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
+        }
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void trainingWeaponsPerShotPowerAndHeat(GameTestHelper h) {
+        ItemStack smg = new ItemStack(ModRegistry.TRAINING_SMG.get());
+        ItemStack cannon = new ItemStack(ModRegistry.TRAINING_AUTOCANNON.get());
+        if (!(smg.getItem() instanceof TrainingHandWeaponItem smgFirearm)
+                || !(cannon.getItem() instanceof TrainingHandWeaponItem cannonFirearm)) {
+            h.fail("training weapons must be TrainingHandWeaponItem firearms");
+            return;
+        }
+        // Per-shot values come from the fire interval: 0.5/s * interval / 20.
+        checkStat(h, "SMG energy per shot", smgFirearm.energyPerShot(smg), 0.075D);
+        checkStat(h, "SMG heat per shot", smgFirearm.heatPerShot(smg), 0.075D);
+        checkStat(h, "autocannon energy per shot", cannonFirearm.energyPerShot(cannon), 0.25D);
+        checkStat(h, "autocannon heat per shot", cannonFirearm.heatPerShot(cannon), 0.25D);
+        checkStat(h, "SMG sustained energy per second",
+                smgFirearm.energyPerShot(smg) * CombatWalkerState.TICKS_PER_SECOND
+                        / smgFirearm.fireIntervalTicks(smg), TrainingHandWeaponItem.TARGET_ENERGY_PER_SECOND);
+        checkStat(h, "SMG sustained heat per second",
+                smgFirearm.heatPerShot(smg) * CombatWalkerState.TICKS_PER_SECOND
+                        / smgFirearm.fireIntervalTicks(smg), TrainingHandWeaponItem.TARGET_HEAT_PER_SECOND);
+        checkStat(h, "autocannon sustained energy per second",
+                cannonFirearm.energyPerShot(cannon) * CombatWalkerState.TICKS_PER_SECOND
+                        / cannonFirearm.fireIntervalTicks(cannon), TrainingHandWeaponItem.TARGET_ENERGY_PER_SECOND);
+        checkStat(h, "autocannon sustained heat per second",
+                cannonFirearm.heatPerShot(cannon) * CombatWalkerState.TICKS_PER_SECOND
+                        / cannonFirearm.fireIntervalTicks(cannon), TrainingHandWeaponItem.TARGET_HEAT_PER_SECOND);
+
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos handPos = h.absolutePos(new BlockPos(2, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (!access.convertToCombatWalker()) {
+            h.fail("could not convert test walker");
+            return;
+        }
+        CombatWalkerState combat = access.getCombatWalkerState();
+        WalkerWeaponState state = access.getOrCreateWeaponState();
+        if (combat == null || state == null) {
+            h.fail("combat or weapon state missing");
+            return;
+        }
+
+        // Two real autocannon shots: each spends 0.25 energy and adds 0.25 heat.
+        state.setWeapon(handPos, cannon);
+        WalkerWeaponState.HandEntry entry = state.handEntry(handPos);
+        entry.setMagazine(10);
+        access.setFireHeld(true, false, 0L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 0L);
+        if (entry.magazine() != 9 || entry.fireCooldown() != 10) {
+            h.fail("autocannon did not fire once: mag=" + entry.magazine()
+                    + " cooldown=" + entry.fireCooldown());
+            return;
+        }
+        checkStat(h, "capacitance after 1 autocannon shot", combat.capacitance(), 9.75D);
+        checkStat(h, "heat after 1 autocannon shot", combat.heat(), 0.25D);
+        entry.setFireCooldown(0);
+        access.setFireHeld(true, false, 1L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 1L);
+        checkStat(h, "capacitance after 2 autocannon shots", combat.capacitance(), 9.5D);
+        checkStat(h, "heat after 2 autocannon shots", combat.heat(), 0.5D);
+
+        // A real SMG shot: spends 0.075 energy and adds 0.075 heat.
+        state.setWeapon(handPos, smg);
+        entry = state.handEntry(handPos);
+        entry.setMagazine(30);
+        access.setFireHeld(true, false, 2L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 2L);
+        if (entry.magazine() != 29 || entry.fireCooldown() != 3) {
+            h.fail("SMG did not fire once: mag=" + entry.magazine()
+                    + " cooldown=" + entry.fireCooldown());
+            return;
+        }
+        checkStat(h, "capacitance after SMG shot", combat.capacitance(), 9.425D);
+        checkStat(h, "heat after SMG shot", combat.heat(), 0.575D);
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void trainingWeaponsRequireWalkerPower(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos handPos = h.absolutePos(new BlockPos(2, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        access.convertToCombatWalker();
+        CombatWalkerState combat = access.getCombatWalkerState();
+        WalkerWeaponState state = access.getOrCreateWeaponState();
+        if (combat == null || state == null) {
+            h.fail("combat or weapon state missing");
+            return;
+        }
+        state.setWeapon(handPos, new ItemStack(ModRegistry.TRAINING_AUTOCANNON.get()));
+        WalkerWeaponState.HandEntry entry = state.handEntry(handPos);
+        entry.setMagazine(10);
+        combat.addCapacitance(-9.8D); // 0.2 left, less than one 0.25 autocannon shot.
+        checkStat(h, "low capacitance setup", combat.capacitance(), 0.2D);
+
+        access.setFireHeld(true, false, 0L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 0L);
+        if (entry.magazine() != 10 || entry.fireCooldown() != 0) {
+            h.fail("shot fired without enough power: mag=" + entry.magazine()
+                    + " cooldown=" + entry.fireCooldown());
+            return;
+        }
+        checkStat(h, "capacitance after failed shot", combat.capacitance(), 0.2D);
+        checkStat(h, "heat after failed shot", combat.heat(), 0.0D);
+
+        // Top up to exactly one shot's cost: the shot now fires and empties the charge.
+        combat.addCapacitance(0.05D);
+        checkStat(h, "exact-shot capacitance setup", combat.capacitance(), 0.25D);
+        access.setFireHeld(true, false, 1L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 1L);
+        if (entry.magazine() != 9 || entry.fireCooldown() != 10) {
+            h.fail("shot did not fire with exactly enough power: mag=" + entry.magazine()
+                    + " cooldown=" + entry.fireCooldown());
+            return;
+        }
+        checkStat(h, "capacitance after exact-cost shot", combat.capacitance(), 0.0D);
+        checkStat(h, "heat after exact-cost shot", combat.heat(), 0.25D);
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void firingHeatDoesNotPausePassiveDissipation(GameTestHelper h) {
+        // Passive base dissipation (no water): 5.0 -> 4.9 over one second.
+        CombatWalkerState base = new CombatWalkerState();
+        base.setHeat(5.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            base.tickHeat(false, false);
+        }
+        checkStat(h, "base dissipation alone", base.heat(), 4.9D);
+
+        // Firing heat is added after each tick's dissipation. Cooling is still
+        // applied on every one of the 20 ticks, so the difference is exactly the
+        // gross heat produced: 20 shots * 0.075 = 1.5.
+        CombatWalkerState firing = new CombatWalkerState();
+        firing.setHeat(5.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            firing.tickHeat(false, false);
+            firing.addHeat(0.075D);
+        }
+        checkStat(h, "heat with firing while dissipating", firing.heat(), 6.4D);
+        checkStat(h, "gross firing heat over 1s", firing.heat() - base.heat(), 1.5D);
+
+        // Water-boosted dissipation (1/s): 5.0 -> 4.0 over one second.
+        CombatWalkerState wetBase = new CombatWalkerState();
+        wetBase.setHeat(5.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            wetBase.tickHeat(false, true);
+        }
+        checkStat(h, "water-boosted dissipation alone", wetBase.heat(), 4.0D);
+
+        CombatWalkerState wetFiring = new CombatWalkerState();
+        wetFiring.setHeat(5.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            wetFiring.tickHeat(false, true);
+            wetFiring.addHeat(0.075D);
+        }
+        checkStat(h, "heat with firing while water-boosted", wetFiring.heat(), 5.5D);
+        checkStat(h, "gross firing heat with water boost", wetFiring.heat() - wetBase.heat(), 1.5D);
+        h.succeed();
+    }
+
+    private static void checkStat(GameTestHelper h, String name, double actual, double expected) {
+        if (Math.abs(actual - expected) > EPS) {
+            h.fail(name + " mismatch: expected " + expected + " got " + actual);
+        }
+    }
+}

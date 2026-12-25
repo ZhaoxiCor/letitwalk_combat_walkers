@@ -2,7 +2,9 @@ package com.combatwalkers.content;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
@@ -44,7 +46,25 @@ public class CombatWalkerEnergyProxyItem extends BlockItem {
             }
             return InteractionResult.FAIL;
         }
-        return super.useOn(context);
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (level instanceof ServerLevel server && CombatWalkerEnergyProxyBlockEntity.hasActiveProxy(server, state)) {
+            if (player != null) {
+                player.displayClientMessage(
+                        Component.translatable(
+                                "message.letitwalk_combat_walkers.energy_proxy_already_installed"), true);
+            }
+            return InteractionResult.FAIL;
+        }
+        InteractionResult result = super.useOn(context);
+        if (!level.isClientSide && result.consumesAction() && state != null) {
+            BlockPos placedPos = context.getClickedPos().relative(context.getClickedFace());
+            if (level.getBlockEntity(placedPos) instanceof CombatWalkerEnergyProxyBlockEntity) {
+                // Bind immediately so a second proxy cannot be placed before the next tick.
+                state.setEnergyProxyPos(placedPos);
+                core.setChanged();
+            }
+        }
+        return result;
     }
 
     @Override

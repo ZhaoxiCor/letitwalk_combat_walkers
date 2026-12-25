@@ -99,6 +99,10 @@ public final class WalkerWeaponCombat {
         if (entry == null) {
             return false;
         }
+        CombatWalkerState combat = access.getCombatWalkerState();
+        if (combat == null || combat.isDestroyed()) {
+            return false;
+        }
         boolean heavy = firearm.explosionRadius(weapon) > 0.0F;
         boolean dirty = false;
         if (entry.fireCooldown() > 0) {
@@ -130,7 +134,17 @@ public final class WalkerWeaponCombat {
                 // without consuming ammo or starting cooldown.
                 return dirty;
             }
+            double energyCost = firearm.energyPerShot(weapon);
+            if (energyCost > 0.0D && !combat.spendCapacitance(energyCost)) {
+                // Insufficient walker power: the shot is suppressed without
+                // consuming ammo, starting cooldown or producing heat.
+                return dirty;
+            }
             fireShot(server, core, access, handPos, weapon, firearm, gameTime, shot);
+            double heatCost = firearm.heatPerShot(weapon);
+            if (heatCost > 0.0D) {
+                combat.addHeat(heatCost);
+            }
             entry.setFireCooldown(Math.max(1, firearm.fireIntervalTicks(weapon)));
             int remaining = entry.magazine() - 1;
             entry.setMagazine(remaining);

@@ -14,6 +14,11 @@ import java.util.function.Predicate;
  * Base item for training handheld firearms.
  */
 public abstract class TrainingHandWeaponItem extends Item implements WalkerFirearm {
+    /** Design draw per second at the weapon's full cyclic fire rate. */
+    public static final double TARGET_ENERGY_PER_SECOND = 0.5D;
+    /** Design heat per second at the weapon's full cyclic fire rate. */
+    public static final double TARGET_HEAT_PER_SECOND = 0.5D;
+
     private final Item ammoItem;
     private final int magazineSize;
     private final int fireIntervalTicks;
@@ -57,6 +62,26 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         return fireIntervalTicks;
     }
 
+    /**
+     * Energy is charged per shot, scaled by the fire interval so sustained fire
+     * draws {@link #TARGET_ENERGY_PER_SECOND}: SMG 0.075/shot at 3 ticks,
+     * autocannon 0.25/shot at 10 ticks.
+     */
+    @Override
+    public double energyPerShot(ItemStack stack) {
+        return TARGET_ENERGY_PER_SECOND * fireIntervalTicks / CombatWalkerState.TICKS_PER_SECOND;
+    }
+
+    /**
+     * Heat is added per shot, scaled by the fire interval so sustained fire
+     * produces {@link #TARGET_HEAT_PER_SECOND}: SMG 0.075/shot at 3 ticks,
+     * autocannon 0.25/shot at 10 ticks.
+     */
+    @Override
+    public double heatPerShot(ItemStack stack) {
+        return TARGET_HEAT_PER_SECOND * fireIntervalTicks / CombatWalkerState.TICKS_PER_SECOND;
+    }
+
     @Override
     public int reloadTicks(ItemStack stack) {
         return reloadTicks;
@@ -89,5 +114,8 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.stats",
                 magazineSize, String.format("%.1f", damage),
                 String.format("%.2f", fireIntervalTicks / 20.0D), reloadTicks).withStyle(ChatFormatting.DARK_GRAY));
+        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.power",
+                String.format("%.3f", energyPerShot(stack)), String.format("%.3f", heatPerShot(stack)))
+                .withStyle(ChatFormatting.DARK_GRAY));
     }
 }

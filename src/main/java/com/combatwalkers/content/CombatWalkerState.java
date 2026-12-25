@@ -1,6 +1,8 @@
 package com.combatwalkers.content;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Persistent combat stats of a combat walker.
@@ -8,9 +10,12 @@ import net.minecraft.nbt.CompoundTag;
  * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
  * on its own; armor takes the overflow and never regenerates. Capacitance
  * recharges on its own at a slow base rate, or faster while a Combat Walker
- * Energy Proxy supplies lava from an adjacent fluid container. Heat dissipates
- * at a slow base rate, or faster while an energy proxy supplies water; the
- * proxy never consumes fluid when there is nothing to recharge or cool.
+ * Energy Proxy has prepaid boosted ticks with lava from an adjacent fluid
+ * container. Firing training weapons spends capacitance and adds heat. Heat
+ * dissipates every tick at a slow base rate, or faster while an energy proxy
+ * has prepaid boosted ticks with water; production and dissipation are
+ * concurrent. The proxy never consumes fluid when there is nothing to recharge
+ * or cool.
  * Power grid and CPU are load resources
  * for future installed walker equipment: their current load starts at zero,
  * while the maximum is the capacity supplied by the walker or its core.
@@ -35,6 +40,8 @@ public final class CombatWalkerState {
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
+    /** Maximum prepaid boosted ticks an energy proxy may hold on a walker. */
+    public static final int MAX_PREPAID_BOOST_TICKS = 5;
     /**
      * Version 2 changed power grid and CPU from static stats to load resources.
      * Version 3 introduced the 10-point controller baseline, capacity-only cores
@@ -43,6 +50,7 @@ public final class CombatWalkerState {
      */
     public static final int STAT_MODEL_VERSION = 3;
     private static final String STAT_MODEL_TAG = "StatModelVersion";
+    private static final String ENERGY_PROXY_POS_TAG = "EnergyProxyPos";
     private static final double SHIELD_REGEN_PER_TICK = SHIELD_REGEN_PER_SECOND / TICKS_PER_SECOND;
     private static final double EPSILON = 1.0E-9D;
 
@@ -62,11 +70,18 @@ public final class CombatWalkerState {
     private boolean constructionMode = true;
     private boolean destroyed;
     /**
-     * Transient offers set by an energy proxy that already drained the matching
-     * fluid. They are applied by the walker's own next tick and never persisted.
+     * Prepaid boosted ticks granted by an energy proxy that already drained the
+     * matching fluid. Each walker tick uses at most one tick of each kind and
+     * only while the resource still needs work; never persisted.
      */
-    private transient long lavaBoostValidUntil = Long.MIN_VALUE;
-    private transient long waterBoostValidUntil = Long.MIN_VALUE;
+    private transient int lavaBoostTicks;
+    private transient int waterBoostTicks;
+    /**
+     * The one energy proxy bound to this walker. Persisted so the limit survives
+     * reloads; stale bindings are replaced when no live proxy occupies the slot.
+     */
+    @Nullable
+    private BlockPos energyProxyPos;
 
     public double armor() {
         return armor;
@@ -171,6 +186,29 @@ public final class CombatWalkerState {
     }
 
     /**
+     * Spends capacitor charge for an operation such as firing a training weapon.
+     * The whole cost must be available; a failed spend leaves the charge untouched.
+     *
+     * @return true if the full amount was spent
+     */
+    public boolean spendCapacitance(double amount) {
+        if (destroyed || !Double.isFinite(amount) || amount < 0.0D) {
+            return false;
+        }
+        if (amount == 0.0D) {
+            return true;
+        }
+        if (capacitance + EPSILON < amount) {
+            return false;
+        }
+        capacitance -= amount;
+        if (capacitance < EPSILON) {
+            capacitance = 0.0D;
+        }
+        return true;
+    }
+
+    /**
      * @return true when the capacitor is below its maximum and can accept a recharge
      */
     public boolean needsCapacitorCharge() {
@@ -184,54 +222,76 @@ public final class CombatWalkerState {
         return !destroyed && heat > 0.0D;
     }
 
-    public boolean hasPendingLavaBoost(long gameTime) {
-        return lavaBoostValidUntil >= gameTime;
+    public boolean hasLavaBoostCredit() {
+        return lavaBoostTicks > 0;
     }
 
-    public boolean hasPendingWaterBoost(long gameTime) {
-        return waterBoostValidUntil >= gameTime;
+    public boolean hasWaterBoostCredit() {
+        return waterBoostTicks > 0;
+    }
+
+    public int lavaBoostTicks() {
+        return lavaBoostTicks;
+    }
+
+    public int waterBoostTicks() {
+        return waterBoostTicks;
     }
 
     /**
-     * Records that an energy proxy drained lava for this walker. The offer is
-     * valid for the current tick and the immediately following tick so it is
-     * applied exactly once regardless of block-entity tick order.
+     * Records boosted ticks paid for with lava drained by an energy proxy.
+     * Prepayment is capped at {@link #MAX_PREPAID_BOOST_TICKS}.
      */
-    public void offerLavaBoost(long gameTime) {
-        lavaBoostValidUntil = gameTime + 1L;
+    public void grantLavaBoost(int ticks) {
+        if (ticks > 0) {
+            lavaBoostTicks = Math.min(MAX_PREPAID_BOOST_TICKS, lavaBoostTicks + ticks);
+        }
     }
 
     /**
-     * Records that an energy proxy drained water for this walker.
+     * Records boosted ticks paid for with water drained by an energy proxy.
+     */
+    public void grantWaterBoost(int ticks) {
+        if (ticks > 0) {
+            waterBoostTicks = Math.min(MAX_PREPAID_BOOST_TICKS, waterBoostTicks + ticks);
+        }
+    }
+
+    /**
+     * Uses one prepaid lava tick only when the capacitor still needs charging.
+     * Credits stay banked while the capacitor is full.
      *
-     * @see #offerLavaBoost(long)
+     * @return true when this walker tick recharges at the boosted rate
      */
-    public void offerWaterBoost(long gameTime) {
-        waterBoostValidUntil = gameTime + 1L;
-    }
-
-    /**
-     * @return true if a lava boost was pending and is now consumed by this tick
-     */
-    public boolean consumeLavaBoost(long gameTime) {
-        if (lavaBoostValidUntil < gameTime) {
-            lavaBoostValidUntil = Long.MIN_VALUE;
+    public boolean useLavaBoostTick() {
+        if (lavaBoostTicks <= 0 || !needsCapacitorCharge()) {
             return false;
         }
-        lavaBoostValidUntil = Long.MIN_VALUE;
+        lavaBoostTicks--;
         return true;
     }
 
     /**
-     * @return true if a water boost was pending and is now consumed by this tick
+     * Uses one prepaid water tick only when there is heat to dissipate. Credits
+     * stay banked while heat is zero.
+     *
+     * @return true when this walker tick dissipates at the boosted rate
      */
-    public boolean consumeWaterBoost(long gameTime) {
-        if (waterBoostValidUntil < gameTime) {
-            waterBoostValidUntil = Long.MIN_VALUE;
+    public boolean useWaterBoostTick() {
+        if (waterBoostTicks <= 0 || !hasHeatToDissipate()) {
             return false;
         }
-        waterBoostValidUntil = Long.MIN_VALUE;
+        waterBoostTicks--;
         return true;
+    }
+
+    @Nullable
+    public BlockPos energyProxyPos() {
+        return energyProxyPos;
+    }
+
+    public void setEnergyProxyPos(@Nullable BlockPos pos) {
+        energyProxyPos = pos == null ? null : pos.immutable();
     }
 
     public boolean isDestroyed() {
@@ -407,6 +467,11 @@ public final class CombatWalkerState {
         tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
         tag.putInt(STAT_MODEL_TAG, STAT_MODEL_VERSION);
+        if (energyProxyPos != null) {
+            tag.putLong(ENERGY_PROXY_POS_TAG, energyProxyPos.asLong());
+        } else {
+            tag.remove(ENERGY_PROXY_POS_TAG);
+        }
         return tag;
     }
 
@@ -435,6 +500,9 @@ public final class CombatWalkerState {
         state.heat = readClamped(tag, "Heat", state.maxHeat, 0.0D);
         state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;
+        if (tag.contains(ENERGY_PROXY_POS_TAG)) {
+            state.energyProxyPos = BlockPos.of(tag.getLong(ENERGY_PROXY_POS_TAG));
+        }
         if (state.destroyed) {
             state.armor = 0.0D;
             state.shield = 0.0D;

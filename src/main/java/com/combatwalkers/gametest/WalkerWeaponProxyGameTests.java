@@ -2,6 +2,7 @@ package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
@@ -469,6 +470,14 @@ public final class WalkerWeaponProxyGameTests {
                 WalkerWeaponSystem.HAND_LEFT, handPos, 34L);
         if (entry.magazine() != 28) {
             h.fail("SMG did not fire at its 3 tick interval: mag=" + entry.magazine());
+            return;
+        }
+        CombatWalkerState combat = access.getCombatWalkerState();
+        if (combat == null || Math.abs(combat.capacitance() - 9.85D) > 1.0E-6D
+                || Math.abs(combat.heat() - 0.15D) > 1.0E-6D) {
+            h.fail("two SMG shots should spend 0.15 energy and add 0.15 heat: cap="
+                    + (combat == null ? "null" : combat.capacitance())
+                    + " heat=" + (combat == null ? "null" : combat.heat()));
             return;
         }
         h.succeed();

@@ -33,6 +33,21 @@ public interface WalkerFirearm {
         return 5;
     }
 
+    /**
+     * Capacitance the walker spends for each shot. Zero means the weapon does
+     * not draw on the combat walker's capacitor.
+     */
+    default double energyPerShot(ItemStack stack) {
+        return 0.0D;
+    }
+
+    /**
+     * Heat the walker gains for each shot. Zero means the weapon adds no heat.
+     */
+    default double heatPerShot(ItemStack stack) {
+        return 0.0D;
+    }
+
     default int reloadTicks(ItemStack stack) {
         return 30;
     }
