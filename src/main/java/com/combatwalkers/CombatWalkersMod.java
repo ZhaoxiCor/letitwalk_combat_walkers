@@ -68,6 +68,7 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.CONTROL_CHAIR_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_ENERGY_PROXY_ITEM.get());
             event.accept(ModRegistry.WALKER_HAND_ITEM.get());
             event.accept(ModRegistry.TRAINING_SMG.get());
             event.accept(ModRegistry.TRAINING_AUTOCANNON.get());

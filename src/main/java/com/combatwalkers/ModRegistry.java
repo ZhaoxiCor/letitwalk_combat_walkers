@@ -5,6 +5,9 @@ import com.combatwalkers.content.CombatWalkerControllerItem;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerCoreProfile;
+import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
+import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
+import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlock;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
@@ -88,6 +91,19 @@ public final class ModRegistry {
             "combat_walker_weapon_proxy",
             () -> new CombatWalkerWeaponProxyItem(COMBAT_WALKER_WEAPON_PROXY.get(), new Item.Properties()));
 
+    public static final DeferredBlock<CombatWalkerEnergyProxyBlock> COMBAT_WALKER_ENERGY_PROXY = BLOCKS.register(
+            "combat_walker_energy_proxy",
+            () -> new CombatWalkerEnergyProxyBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops()
+                    .noOcclusion()));
+
+    public static final DeferredItem<CombatWalkerEnergyProxyItem> COMBAT_WALKER_ENERGY_PROXY_ITEM = ITEMS.register(
+            "combat_walker_energy_proxy",
+            () -> new CombatWalkerEnergyProxyItem(COMBAT_WALKER_ENERGY_PROXY.get(), new Item.Properties()));
+
     public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
             "walker_hand",
             () -> new WalkerHandBlock(BlockBehaviour.Properties.of()
@@ -146,6 +162,12 @@ public final class ModRegistry {
             "combat_walker_weapon_proxy",
             () -> BlockEntityType.Builder.of(CombatWalkerWeaponProxyBlockEntity::new,
                     COMBAT_WALKER_WEAPON_PROXY.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CombatWalkerEnergyProxyBlockEntity>>
+            COMBAT_WALKER_ENERGY_PROXY_BE = BLOCK_ENTITIES.register(
+            "combat_walker_energy_proxy",
+            () -> BlockEntityType.Builder.of(CombatWalkerEnergyProxyBlockEntity::new,
+                    COMBAT_WALKER_ENERGY_PROXY.get()).build(null));
 
     public static final DeferredHolder<EntityType<?>, EntityType<ControlChairSeatEntity>> CONTROL_CHAIR_SEAT =
             ENTITY_TYPES.register(

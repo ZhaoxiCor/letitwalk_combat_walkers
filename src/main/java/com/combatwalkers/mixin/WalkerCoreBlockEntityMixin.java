@@ -428,6 +428,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         double beforeShield = cbw$combatState.shield();
         double beforeHeat = cbw$combatState.heat();
+        double beforeCapacitance = cbw$combatState.capacitance();
         cbw$combatState.tickRegen();
 
         // Gallop = GALLOP key + forward/back while powered and not parked, matching WalkerBrain.
@@ -437,7 +438,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             int drive = self.jumpCharging ? keys & -144 : keys;
             galloping = (drive & 128) != 0 && (drive & 3) != 0;
         }
-        cbw$combatState.tickHeat(galloping);
+        long gameTime = self.getLevel() != null ? self.getLevel().getGameTime() : 0L;
+        boolean waterSupplied = cbw$combatState.consumeWaterBoost(gameTime);
+        boolean lavaSupplied = cbw$combatState.consumeLavaBoost(gameTime);
+        cbw$combatState.tickCapacitorRecharge(lavaSupplied);
+        cbw$combatState.tickHeat(galloping, waterSupplied);
 
         // A successful jet burst updates dashReadyAt during this tick; release uses the
         // charge accumulated before WalkerBrain resets it to zero.
@@ -447,7 +452,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
         WalkerWeaponCombat.tick(self);
 
-        if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat) {
+        if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat
+                || cbw$combatState.capacitance() != beforeCapacitance) {
             self.setChanged();
             if (++cbw$combatSyncTicks >= 20) {
                 cbw$combatSyncTicks = 0;

@@ -6,8 +6,12 @@ import net.minecraft.nbt.CompoundTag;
  * Persistent combat stats of a combat walker.
  *
  * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
- * on its own; armor takes the overflow and never regenerates. Capacitance is
- * reserved for future walker armaments. Power grid and CPU are load resources
+ * on its own; armor takes the overflow and never regenerates. Capacitance
+ * recharges on its own at a slow base rate, or faster while a Combat Walker
+ * Energy Proxy supplies lava from an adjacent fluid container. Heat dissipates
+ * at a slow base rate, or faster while an energy proxy supplies water; the
+ * proxy never consumes fluid when there is nothing to recharge or cool.
+ * Power grid and CPU are load resources
  * for future installed walker equipment: their current load starts at zero,
  * while the maximum is the capacity supplied by the walker or its core.
  *
@@ -20,7 +24,14 @@ import net.minecraft.nbt.CompoundTag;
 public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 10.0D;
     public static final double SHIELD_REGEN_PER_SECOND = 0.2D;
-    public static final double HEAT_COOL_PER_SECOND = 1.0D;
+    /** Capacitor recharge per second without lava supplied by an energy proxy. */
+    public static final double BASE_CAPACITOR_RECHARGE_PER_SECOND = 0.1D;
+    /** Capacitor recharge per second while an energy proxy supplies lava. */
+    public static final double BOOSTED_CAPACITOR_RECHARGE_PER_SECOND = 1.0D;
+    /** Heat dissipation per second without water supplied by an energy proxy. */
+    public static final double BASE_HEAT_DISSIPATION_PER_SECOND = 0.1D;
+    /** Heat dissipation per second while an energy proxy supplies water. */
+    public static final double BOOSTED_HEAT_DISSIPATION_PER_SECOND = 1.0D;
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
@@ -50,6 +61,12 @@ public final class CombatWalkerState {
     private int maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
     private boolean constructionMode = true;
     private boolean destroyed;
+    /**
+     * Transient offers set by an energy proxy that already drained the matching
+     * fluid. They are applied by the walker's own next tick and never persisted.
+     */
+    private transient long lavaBoostValidUntil = Long.MIN_VALUE;
+    private transient long waterBoostValidUntil = Long.MIN_VALUE;
 
     public double armor() {
         return armor;
@@ -132,6 +149,91 @@ public final class CombatWalkerState {
         return Double.isFinite(amount) && setHeat(heat + amount);
     }
 
+    /**
+     * Adds (or removes, for negative amounts) capacitance, clamped to
+     * [0, maxCapacitance].
+     *
+     * @return true if the value changed
+     */
+    public boolean addCapacitance(double amount) {
+        if (destroyed || !Double.isFinite(amount)) {
+            return false;
+        }
+        double updated = Math.max(0.0D, Math.min(maxCapacitance, capacitance + amount));
+        if (maxCapacitance - updated < EPSILON) {
+            updated = maxCapacitance;
+        }
+        if (Double.compare(capacitance, updated) == 0) {
+            return false;
+        }
+        capacitance = updated;
+        return true;
+    }
+
+    /**
+     * @return true when the capacitor is below its maximum and can accept a recharge
+     */
+    public boolean needsCapacitorCharge() {
+        return !destroyed && capacitance < maxCapacitance - EPSILON;
+    }
+
+    /**
+     * @return true when there is heat left to dissipate
+     */
+    public boolean hasHeatToDissipate() {
+        return !destroyed && heat > 0.0D;
+    }
+
+    public boolean hasPendingLavaBoost(long gameTime) {
+        return lavaBoostValidUntil >= gameTime;
+    }
+
+    public boolean hasPendingWaterBoost(long gameTime) {
+        return waterBoostValidUntil >= gameTime;
+    }
+
+    /**
+     * Records that an energy proxy drained lava for this walker. The offer is
+     * valid for the current tick and the immediately following tick so it is
+     * applied exactly once regardless of block-entity tick order.
+     */
+    public void offerLavaBoost(long gameTime) {
+        lavaBoostValidUntil = gameTime + 1L;
+    }
+
+    /**
+     * Records that an energy proxy drained water for this walker.
+     *
+     * @see #offerLavaBoost(long)
+     */
+    public void offerWaterBoost(long gameTime) {
+        waterBoostValidUntil = gameTime + 1L;
+    }
+
+    /**
+     * @return true if a lava boost was pending and is now consumed by this tick
+     */
+    public boolean consumeLavaBoost(long gameTime) {
+        if (lavaBoostValidUntil < gameTime) {
+            lavaBoostValidUntil = Long.MIN_VALUE;
+            return false;
+        }
+        lavaBoostValidUntil = Long.MIN_VALUE;
+        return true;
+    }
+
+    /**
+     * @return true if a water boost was pending and is now consumed by this tick
+     */
+    public boolean consumeWaterBoost(long gameTime) {
+        if (waterBoostValidUntil < gameTime) {
+            waterBoostValidUntil = Long.MIN_VALUE;
+            return false;
+        }
+        waterBoostValidUntil = Long.MIN_VALUE;
+        return true;
+    }
+
     public boolean isDestroyed() {
         return destroyed;
     }
@@ -184,18 +286,35 @@ public final class CombatWalkerState {
     }
 
     /**
-     * Advances one server tick of heat: cools by 1 per second by default, or
-     * builds 0.75 per second while the walker is galloping.
+     * Advances one server tick of heat. Heat always dissipates while present:
+     * 0.1 per second by default, or 1 per second while an energy proxy supplies
+     * water. Galloping additionally builds 0.75 per second.
      */
-    public void tickHeat(boolean galloping) {
+    public void tickHeat(boolean galloping, boolean waterSupplied) {
         if (destroyed) {
             return;
         }
+        double dissipation = waterSupplied
+                ? BOOSTED_HEAT_DISSIPATION_PER_SECOND
+                : BASE_HEAT_DISSIPATION_PER_SECOND;
+        addHeat(-dissipation / TICKS_PER_SECOND);
         if (galloping) {
             addHeat(GALLOP_HEAT_PER_SECOND / TICKS_PER_SECOND);
-        } else {
-            addHeat(-HEAT_COOL_PER_SECOND / TICKS_PER_SECOND);
         }
+    }
+
+    /**
+     * Advances one server tick of capacitor recharge: 0.1 per second by default,
+     * or 1 per second while an energy proxy supplies lava.
+     */
+    public void tickCapacitorRecharge(boolean lavaSupplied) {
+        if (destroyed) {
+            return;
+        }
+        double rate = lavaSupplied
+                ? BOOSTED_CAPACITOR_RECHARGE_PER_SECOND
+                : BASE_CAPACITOR_RECHARGE_PER_SECOND;
+        addCapacitance(rate / TICKS_PER_SECOND);
     }
 
     /**

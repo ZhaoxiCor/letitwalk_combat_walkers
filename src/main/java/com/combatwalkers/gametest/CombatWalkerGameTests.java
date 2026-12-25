@@ -103,13 +103,43 @@ public final class CombatWalkerGameTests {
         checkStat(h, "heat clamped", state.heat(), 10.0);
         state.setHeat(10.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            state.tickHeat(false);
+            state.tickHeat(false, false);
         }
-        checkStat(h, "heat after 1s cooling", state.heat(), 9.0);
+        checkStat(h, "heat after 1s base dissipation", state.heat(), 9.9);
+        state.setHeat(5.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            state.tickHeat(true);
+            state.tickHeat(true, false);
         }
-        checkStat(h, "heat after 1s gallop", state.heat(), 9.75);
+        checkStat(h, "heat after 1s gallop without water", state.heat(), 5.65);
+        state.setHeat(10.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickHeat(false, true);
+        }
+        checkStat(h, "heat after 1s water-boosted dissipation", state.heat(), 9.0);
+        state.setHeat(10.0D);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickHeat(true, true);
+        }
+        checkStat(h, "heat after 1s gallop with water boost", state.heat(), 9.75);
+        checkStat(h, "capacitance before drain", state.capacitance(), 10.0);
+        state.addCapacitance(-5.0D);
+        checkStat(h, "capacitance after drain", state.capacitance(), 5.0);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickCapacitorRecharge(false);
+        }
+        checkStat(h, "capacitance after 1s base recharge", state.capacitance(), 5.1);
+        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickCapacitorRecharge(true);
+        }
+        checkStat(h, "capacitance after 1s lava-boosted recharge", state.capacitance(), 6.1);
+        for (int i = 0; i < 5 * CombatWalkerState.TICKS_PER_SECOND; i++) {
+            state.tickCapacitorRecharge(true);
+        }
+        checkStat(h, "capacitance after boosted recharge clamped", state.capacitance(), 10.0);
+        if (state.needsCapacitorCharge()) {
+            h.fail("full capacitor must not need a charge");
+            return;
+        }
         state.setHeat(5.0D);
         state.addBurstHeat(0.5D);
         checkStat(h, "heat after half-charge burst", state.heat(), 6.0);

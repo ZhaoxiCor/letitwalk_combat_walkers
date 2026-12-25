@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " K ",
+    "LMW",
+    " P "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "L": {
+      "item": "minecraft:lava_bucket"
+    },
+    "M": {
+      "item": "minecraft:copper_block"
+    },
+    "W": {
+      "item": "minecraft:water_bucket"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:combat_walker_energy_proxy",
+    "count": 1
+  }
+}

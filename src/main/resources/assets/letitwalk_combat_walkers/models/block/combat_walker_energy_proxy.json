@@ -1,0 +1,91 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "letitwalk_combat_walkers:block/combat_walker_controller/brass_casing",
+    "casing": "letitwalk_combat_walkers:block/combat_walker_controller/brass_casing",
+    "panel": "letitwalk_combat_walkers:block/combat_walker_controller/texture",
+    "lava_port": "minecraft:block/copper_block",
+    "water_port": "minecraft:block/lapis_block"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 1],
+      "to": [16, 16, 16],
+      "faces": {
+        "north": { "uv": [0, 0, 16, 16], "texture": "#casing" },
+        "east": { "uv": [0, 0, 16, 16], "texture": "#casing", "cullface": "east" },
+        "south": { "uv": [0, 0, 16, 16], "texture": "#casing", "cullface": "south" },
+        "west": { "uv": [0, 0, 16, 16], "texture": "#casing", "cullface": "west" },
+        "up": { "uv": [0, 0, 16, 16], "texture": "#casing", "cullface": "up" },
+        "down": { "uv": [0, 0, 16, 16], "texture": "#casing", "cullface": "down" }
+      }
+    },
+    {
+      "from": [1, 1, 0],
+      "to": [15, 15, 1],
+      "faces": {
+        "north": { "uv": [0, 0, 16, 16], "texture": "#panel" },
+        "east": { "uv": [0, 0, 1, 14], "texture": "#casing" },
+        "south": { "uv": [0, 0, 14, 14], "texture": "#casing" },
+        "west": { "uv": [0, 0, 1, 14], "texture": "#casing" },
+        "up": { "uv": [0, 0, 14, 1], "texture": "#casing" },
+        "down": { "uv": [0, 0, 14, 1], "texture": "#casing" }
+      }
+    },
+    {
+      "from": [4, 7, -0.5],
+      "to": [7, 10, 0],
+      "faces": {
+        "north": { "uv": [0, 0, 16, 16], "texture": "#lava_port" },
+        "east": { "uv": [0, 0, 16, 16], "texture": "#lava_port" },
+        "south": { "uv": [0, 0, 16, 16], "texture": "#lava_port" },
+        "west": { "uv": [0, 0, 16, 16], "texture": "#lava_port" },
+        "up": { "uv": [0, 0, 16, 16], "texture": "#lava_port" },
+        "down": { "uv": [0, 0, 16, 16], "texture": "#lava_port" }
+      }
+    },
+    {
+      "from": [9, 7, -0.5],
+      "to": [12, 10, 0],
+      "faces": {
+        "north": { "uv": [0, 0, 16, 16], "texture": "#water_port" },
+        "east": { "uv": [0, 0, 16, 16], "texture": "#water_port" },
+        "south": { "uv": [0, 0, 16, 16], "texture": "#water_port" },
+        "west": { "uv": [0, 0, 16, 16], "texture": "#water_port" },
+        "up": { "uv": [0, 0, 16, 16], "texture": "#water_port" },
+        "down": { "uv": [0, 0, 16, 16], "texture": "#water_port" }
+      }
+    }
+  ],
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [75, 45, 0],
+      "translation": [0, 2.5, 0],
+      "scale": [0.375, 0.375, 0.375]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [75, 45, 0],
+      "translation": [0, 2.5, 0],
+      "scale": [0.375, 0.375, 0.375]
+    },
+    "firstperson_righthand": {
+      "rotation": [0, 45, 0],
+      "scale": [0.4, 0.4, 0.4]
+    },
+    "firstperson_lefthand": {
+      "rotation": [0, 225, 0],
+      "scale": [0.4, 0.4, 0.4]
+    },
+    "ground": {
+      "translation": [0, 3, 0],
+      "scale": [0.25, 0.25, 0.25]
+    },
+    "gui": {
+      "rotation": [30, 225, 0],
+      "scale": [0.625, 0.625, 0.625]
+    },
+    "fixed": {
+      "scale": [0.5, 0.5, 0.5]
+    }
+  }
+}
