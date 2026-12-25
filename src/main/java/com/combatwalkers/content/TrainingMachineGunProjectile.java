@@ -50,12 +50,20 @@ public class TrainingMachineGunProjectile extends MachineGunProjectile {
         setOrientation(direction);
         setTracer(true);
         setChargePower(1.0F);
-        setTotalDisplacement(4096.0D);
+        // CBC's tracer renderer draws a segment of
+        // min(distanceMovedThisTick, totalDisplacement - distanceMovedThisTick * (1 - partial))
+        // behind the projectile. That formula expects totalDisplacement to be the
+        // cumulative distance flown since spawn. A large constant made the first
+        // frame draw a full segment BEHIND the muzzle (through the gun); keeping
+        // the real cumulative distance pins the tail at the muzzle and lets the
+        // tracer extend only forward.
+        setTotalDisplacement(0.0D);
         setLifetime(200);
         setXRot((float) -Math.toDegrees(Math.asin(Math.max(-1.0D, Math.min(1.0D, direction.y)))));
         setYRot((float) Math.toDegrees(Math.atan2(-direction.x, direction.z)));
-        xRotO = getXRot();
-        yRotO = getYRot();
+        // Seed BOTH interpolation field sets (xo/yo/zo used by EntityRenderer and
+        // CBC's xOld/yOld/zOld) at the muzzle before the first client tick.
+        setOldPosAndRot();
     }
 
     @Override
@@ -64,9 +72,10 @@ public class TrainingMachineGunProjectile extends MachineGunProjectile {
             super.tick();
             return;
         }
-        xOld = getX();
-        yOld = getY();
-        zOld = getZ();
+        // Keep vanilla render interpolation (xo/yo/zo) and CBC's xOld fields on
+        // the previous position, otherwise the first rendered frame interpolates
+        // from a stale origin and the tracer appears to come from behind the gun.
+        setOldPosAndRot();
         if (visualDone) {
             discard();
             return;
@@ -78,6 +87,7 @@ public class TrainingMachineGunProjectile extends MachineGunProjectile {
             setPos(getX() + delta.x, getY() + delta.y, getZ() + delta.z);
             setDeltaMovement(delta);
         }
+        setTotalDisplacement(getTotalDisplacement() + step);
         visualRemaining -= step;
         if (visualRemaining <= 1.0E-4D) {
             visualDone = true;

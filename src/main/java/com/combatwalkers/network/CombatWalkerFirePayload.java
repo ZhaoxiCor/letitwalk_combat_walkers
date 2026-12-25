@@ -55,6 +55,13 @@ public record CombatWalkerFirePayload(BlockPos chairPos, boolean left, boolean r
             if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
                 return;
             }
+            if (!chair.isFireControlUnlocked()) {
+                // Fire-control insurance ON: reject fire input for all weapons.
+                access.setFireControlArmed(false);
+                access.clearFireHeld();
+                return;
+            }
+            access.setFireControlArmed(true);
             access.setFireHeld(payload.left(), payload.right(), level.getGameTime());
         });
     }

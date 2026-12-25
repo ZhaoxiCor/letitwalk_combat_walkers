@@ -1,7 +1,9 @@
 package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
@@ -47,6 +49,15 @@ public record ControlChairConfigPayload(BlockPos chairPos, boolean fireControlUn
             if (level.getBlockEntity(payload.chairPos()) instanceof ControlChairBlockEntity chair
                     && chair.canPlayerUse(player)) {
                 chair.setFireControlUnlocked(payload.fireControlUnlocked());
+                WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
+                if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+                    boolean unlocked = payload.fireControlUnlocked();
+                    access.setFireControlArmed(unlocked);
+                    if (!unlocked) {
+                        access.clearAimTarget();
+                        access.clearFireHeld();
+                    }
+                }
             }
         });
     }

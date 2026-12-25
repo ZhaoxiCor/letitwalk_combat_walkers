@@ -117,5 +117,7 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.power",
                 String.format("%.3f", energyPerShot(stack)), String.format("%.3f", heatPerShot(stack)))
                 .withStyle(ChatFormatting.DARK_GRAY));
+        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.direction")
+                .withStyle(ChatFormatting.DARK_GRAY));
     }
 }

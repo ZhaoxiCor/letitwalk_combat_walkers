@@ -409,6 +409,7 @@ public final class WalkerWeaponProxyGameTests {
         core.setLevel(level);
         CombatWalkerAccess access = (CombatWalkerAccess) core;
         access.convertToCombatWalker();
+        access.setFireControlArmed(true);
         WalkerWeaponState state = access.getOrCreateWeaponState();
         if (state == null) {
             h.fail("weapon state missing");

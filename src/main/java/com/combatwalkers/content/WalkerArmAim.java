@@ -78,7 +78,7 @@ public final class WalkerArmAim {
     public record HandPose(Vec3 position, Vec3 direction) {
     }
 
-    private record HandInfo(BlockPos plotPos, double[] restCenter, Direction facing) {
+    private record HandInfo(BlockPos plotPos, double[] restCenter, Direction facing, Direction outward) {
     }
 
     /**
@@ -276,8 +276,10 @@ public final class WalkerArmAim {
 
     /**
      * Current fire-control lock origin in core-local rest-frame coordinates:
-     * the hand centre when empty, or the held weapon's muzzle when a weapon
-     * is gripped.
+     * the hand centre when empty, or the held weapon's rendered muzzle when a
+     * weapon is gripped. The muzzle includes both the weapon's forward offset
+     * and its dorsal centreline offset used by the hand renderer, so tracers
+     * and projectiles start exactly at the visible barrel tip.
      */
     @Nullable
     public static HandPose currentAimPose(WalkerCoreBlockEntity core, LegRuntime leg) {
@@ -290,7 +292,37 @@ public final class WalkerArmAim {
         if (offset == 0.0D) {
             return hand;
         }
-        return new HandPose(hand.position().add(hand.direction().scale(offset)), hand.direction());
+        Vec3 rotatedOutward = currentRotatedOutward(core, leg);
+        Vec3 muzzle = rotatedOutward == null
+                ? hand.position().add(hand.direction().scale(offset))
+                : WalkerWeaponRules.heldWeaponMuzzle(hand.position(), hand.direction(), rotatedOutward, offset);
+        return new HandPose(muzzle, hand.direction());
+    }
+
+    /**
+     * The hand block's rest-frame OUTWARD direction rotated by the same joint
+     * angles as the hand aim axis. Used to reproduce the renderer's dorsal
+     * offset for the gripped weapon.
+     */
+    @Nullable
+    private static Vec3 currentRotatedOutward(WalkerCoreBlockEntity core, LegRuntime leg) {
+        if (core == null || leg == null || leg.built == null) {
+            return null;
+        }
+        HandInfo info = handInfo(core, leg);
+        if (info == null || leg.built.angles.length != leg.built.joints.size()) {
+            return null;
+        }
+        BuiltLeg built = leg.built;
+        int n = built.angles.length;
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        double[] outward = {info.outward.getStepX(), info.outward.getStepY(), info.outward.getStepZ()};
+        kinematics(built, built.angles, info.restCenter, outward, p, d, pts, axes);
+        Vec3 vec = new Vec3(d[0], d[1], d[2]);
+        return vec.lengthSqr() < 1.0E-12D ? null : vec.normalize();
     }
 
     private static double muzzleOffset(WalkerCoreBlockEntity core, BlockPos handPlot) {
@@ -574,7 +606,10 @@ public final class WalkerArmAim {
             BlockState state = core.getLevel().getBlockState(cached.plotPos);
             if (state.getBlock() instanceof WalkerHandBlock) {
                 Direction facing = state.getValue(WalkerHandBlock.FACING);
-                return facing == cached.facing ? cached : new HandInfo(cached.plotPos, cached.restCenter, facing);
+                Direction outward = state.getValue(WalkerHandBlock.OUTWARD);
+                return facing == cached.facing && outward == cached.outward
+                        ? cached
+                        : new HandInfo(cached.plotPos, cached.restCenter, facing, outward);
             }
             HAND_CACHE.remove(leg);
         }
@@ -598,7 +633,8 @@ public final class WalkerArmAim {
                 restFoot[1] + (found.getY() + 0.5D) - footPlot.y,
                 restFoot[2] + (found.getZ() + 0.5D) - footPlot.z
         };
-        HandInfo info = new HandInfo(found.immutable(), restCenter, state.getValue(WalkerHandBlock.FACING));
+        HandInfo info = new HandInfo(found.immutable(), restCenter,
+                state.getValue(WalkerHandBlock.FACING), state.getValue(WalkerHandBlock.OUTWARD));
         HAND_CACHE.put(leg, info);
         return info;
     }

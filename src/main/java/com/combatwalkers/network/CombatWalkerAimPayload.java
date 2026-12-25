@@ -79,10 +79,15 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
      */
     public static void applyAim(ControlChairBlockEntity chair, CombatWalkerAccess access,
                                 boolean hasTarget, Vec3 target, long gameTime) {
-        if (chair == null || access == null || !chair.isFireControlUnlocked()) {
-            if (access != null) {
-                access.clearAimTarget();
-            }
+        if (access == null) {
+            return;
+        }
+        boolean armed = chair != null && chair.isFireControlUnlocked();
+        access.setFireControlArmed(armed);
+        if (!armed) {
+            // Insurance ON: hands do not aim the crosshair and weapons cannot fire.
+            access.clearAimTarget();
+            access.clearFireHeld();
             return;
         }
         if (hasTarget && Double.isFinite(target.x) && Double.isFinite(target.y)

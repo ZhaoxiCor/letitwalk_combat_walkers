@@ -13,7 +13,9 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -54,6 +56,17 @@ public final class WalkerWeaponCombat {
     }
 
     private WalkerWeaponCombat() {
+    }
+
+    /**
+     * Central fire-control insurance gate for every walker weapon path: both
+     * hands now and any mounted weapons added later must call this before a
+     * shot is allowed. Fire control is armed only while the controlling chair
+     * has fire control unlocked (hands aiming at the crosshair); when the
+     * insurance is on (locked), no weapon may fire.
+     */
+    public static boolean fireControlAllowsFire(@Nullable CombatWalkerAccess access) {
+        return access != null && access.isFireControlArmed();
     }
 
     public static void tick(WalkerCoreBlockEntity core) {
@@ -119,7 +132,8 @@ public final class WalkerWeaponCombat {
             }
             return true;
         }
-        boolean fireHeld = access.isFireHeld(side == WalkerWeaponSystem.HAND_RIGHT, gameTime);
+        boolean fireHeld = fireControlAllowsFire(access)
+                && access.isFireHeld(side == WalkerWeaponSystem.HAND_RIGHT, gameTime);
         if (!fireHeld) {
             return dirty;
         }
@@ -128,7 +142,7 @@ public final class WalkerWeaponCombat {
             return true;
         }
         if (entry.fireCooldown() <= 0) {
-            Shot shot = aimShot(server, core, access, handPos, gameTime);
+            Shot shot = aimShot(server, core, handPos);
             if (shot == null || wouldHitOwnWalker(server, core, shot)) {
                 // Shot would hit our own hull/limbs; suppress this trigger
                 // without consuming ammo or starting cooldown.
@@ -197,8 +211,10 @@ public final class WalkerWeaponCombat {
             TrainingAutocannonProjectile projectile =
                     ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get().create(server);
             if (projectile != null) {
-                configureProjectile(projectile, shot.muzzle().add(shot.direction().scale(0.9D)),
-                        shot.direction(), (float) AUTOCANNON_SPEED, 100, false);
+                // The shot origin is already the rendered barrel tip; no extra
+                // forward offset may be added or the projectile spawns off-gun.
+                configureProjectile(projectile, shot.muzzle(), shot.direction(),
+                        (float) AUTOCANNON_SPEED, 100, false);
                 server.addFreshEntity(projectile);
             }
             CBCUtils.playBlastLikeSoundOnServer(server, shot.muzzle().x, shot.muzzle().y, shot.muzzle().z,
@@ -264,7 +280,19 @@ public final class WalkerWeaponCombat {
         }
         if (hitEntity != null) {
             hitEntity.invulnerableTime = 0;
-            hitEntity.hurt(server.damageSources().generic(), damage);
+            boolean hurt = hitEntity.hurt(server.damageSources().generic(), damage);
+            if (hurt && hitEntity instanceof LivingEntity living) {
+                // Bare-hand player hits knock LivingEntitys back with strength 0.4
+                // away from the attacker. Generic damage is in NO_KNOCKBACK, so add
+                // that same knockback explicitly along the shot's horizontal forward
+                // direction (away from the muzzle). LivingEntity.knockback applies
+                // the target's knockback resistance and fires the usual NeoForge event.
+                Vec3 horizontal = new Vec3(direction.x, 0.0D, direction.z);
+                if (horizontal.lengthSqr() > 1.0E-8D) {
+                    Vec3 push = horizontal.normalize();
+                    living.knockback(0.4D, -push.x, -push.z);
+                }
+            }
         }
 
         sendTracer(server, muzzle, hitPoint);
@@ -323,8 +351,7 @@ public final class WalkerWeaponCombat {
     }
 
     @Nullable
-    private static Shot aimShot(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
-                                BlockPos handPos, long gameTime) {
+    private static Shot aimShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos) {
         Vec3 localMuzzle = Vec3.atLowerCornerOf(handPos).add(0.5D, 0.5D, 0.5D);
         Vec3 localDirection = new Vec3(0.0D, 0.0D, 1.0D);
         LegRuntime leg = legForHand(core, handPos);
@@ -345,13 +372,10 @@ public final class WalkerWeaponCombat {
             muzzle = localMuzzle;
             direction = localDirection.normalize();
         }
-        Vec3 aimTarget = access.getAimTarget(gameTime);
-        if (aimTarget != null) {
-            Vec3 toTarget = aimTarget.subtract(muzzle);
-            if (toTarget.lengthSqr() > 1.0E-8D) {
-                direction = toTarget.normalize();
-            }
-        }
+        // Always fire along the hand/gun's current forward axis. Do NOT redirect
+        // toward the pilot's crosshair target here: when an arm is in a dead zone
+        // or swinging naturally its muzzle points down/away, and the shot must
+        // follow that muzzle (hitting the ground) instead of homing to the aim point.
         if (direction.lengthSqr() < 1.0E-8D || !isFinite(direction)) {
             return null;
         }

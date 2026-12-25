@@ -4,8 +4,11 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.TrainingHandWeaponItem;
+import com.combatwalkers.content.TrainingAutocannonProjectile;
+import com.combatwalkers.content.TrainingMachineGunProjectile;
 import com.combatwalkers.content.WalkerFirearm;
 import com.combatwalkers.content.WalkerWeaponCombat;
+import com.combatwalkers.content.WalkerWeaponRules;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -13,9 +16,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.List;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -69,6 +78,7 @@ public final class CombatWalkerFiringCostGameTests {
             h.fail("could not convert test walker");
             return;
         }
+        access.setFireControlArmed(true);
         CombatWalkerState combat = access.getCombatWalkerState();
         WalkerWeaponState state = access.getOrCreateWeaponState();
         if (combat == null || state == null) {
@@ -90,6 +100,26 @@ public final class CombatWalkerFiringCostGameTests {
         }
         checkStat(h, "capacitance after 1 autocannon shot", combat.capacitance(), 9.75D);
         checkStat(h, "heat after 1 autocannon shot", combat.heat(), 0.25D);
+        // The physical autocannon projectile must spawn at the muzzle origin the
+        // fire path resolved, without an extra forward offset. With no arm rig in
+        // this test the fallback muzzle is the hand block centre facing +Z.
+        List<TrainingAutocannonProjectile> projectiles = level.getEntitiesOfClass(
+                TrainingAutocannonProjectile.class, new AABB(handPos).inflate(6.0D));
+        if (projectiles.isEmpty()) {
+            h.fail("autocannon shot did not spawn a projectile");
+            return;
+        }
+        Vec3 expectedSpawn = Vec3.atCenterOf(handPos);
+        if (projectiles.get(0).position().distanceToSqr(expectedSpawn) > 1.0E-8D) {
+            h.fail("autocannon projectile spawned off the muzzle: expected " + expectedSpawn
+                    + " got " + projectiles.get(0).position());
+            return;
+        }
+        Vec3 projectileDirection = projectiles.get(0).getDeltaMovement().normalize();
+        if (projectileDirection.dot(new Vec3(0.0D, 0.0D, 1.0D)) < 0.999D) {
+            h.fail("autocannon projectile did not fly forward from the muzzle: " + projectileDirection);
+            return;
+        }
         entry.setFireCooldown(0);
         access.setFireHeld(true, false, 1L);
         WalkerWeaponCombat.tickHand(level, core, access, state,
@@ -123,6 +153,7 @@ public final class CombatWalkerFiringCostGameTests {
         core.setLevel(level);
         CombatWalkerAccess access = (CombatWalkerAccess) core;
         access.convertToCombatWalker();
+        access.setFireControlArmed(true);
         CombatWalkerState combat = access.getCombatWalkerState();
         WalkerWeaponState state = access.getOrCreateWeaponState();
         if (combat == null || state == null) {
@@ -201,6 +232,232 @@ public final class CombatWalkerFiringCostGameTests {
         checkStat(h, "heat with firing while water-boosted", wetFiring.heat(), 5.5D);
         checkStat(h, "gross firing heat with water boost", wetFiring.heat() - wetBase.heat(), 1.5D);
         h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void fireControlInsuranceBlocksBothHands(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos leftHand = h.absolutePos(new BlockPos(2, 1, 1));
+        BlockPos rightHand = h.absolutePos(new BlockPos(2, 1, 2));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        access.convertToCombatWalker();
+        CombatWalkerState combat = access.getCombatWalkerState();
+        WalkerWeaponState state = access.getOrCreateWeaponState();
+        if (combat == null || state == null) {
+            h.fail("combat or weapon state missing");
+            return;
+        }
+        ItemStack smg = new ItemStack(ModRegistry.TRAINING_SMG.get());
+        state.setWeapon(leftHand, smg);
+        state.setWeapon(rightHand, smg);
+        WalkerWeaponState.HandEntry left = state.handEntry(leftHand);
+        WalkerWeaponState.HandEntry right = state.handEntry(rightHand);
+        left.setMagazine(30);
+        right.setMagazine(30);
+
+        // Fresh walker defaults to insurance ON (fire control locked).
+        if (access.isFireControlArmed() || WalkerWeaponCombat.fireControlAllowsFire(access)) {
+            h.fail("fresh combat walker must default to fire control locked");
+            return;
+        }
+        access.setFireHeld(true, true, 0L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, leftHand, 0L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_RIGHT, rightHand, 0L);
+        if (left.magazine() != 30 || right.magazine() != 30
+                || left.fireCooldown() != 0 || right.fireCooldown() != 0
+                || combat.capacitance() != 10.0D || combat.heat() != 0.0D) {
+            h.fail("locked fire control allowed a hand weapon to fire: leftMag=" + left.magazine()
+                    + " rightMag=" + right.magazine() + " cap=" + combat.capacitance()
+                    + " heat=" + combat.heat());
+            return;
+        }
+
+        // Unlocked: both hands fire.
+        access.setFireControlArmed(true);
+        access.setFireHeld(true, true, 1L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, leftHand, 1L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_RIGHT, rightHand, 1L);
+        if (left.magazine() != 29 || right.magazine() != 29
+                || left.fireCooldown() != 3 || right.fireCooldown() != 3) {
+            h.fail("unlocked fire control did not allow both hands to fire: leftMag=" + left.magazine()
+                    + " rightMag=" + right.magazine());
+            return;
+        }
+        checkStat(h, "capacitance after both hands fire", combat.capacitance(), 9.85D);
+        checkStat(h, "heat after both hands fire", combat.heat(), 0.15D);
+
+        // Re-enabling insurance disarms immediately and clears held triggers.
+        access.setFireControlArmed(false);
+        if (access.isFireControlArmed() || WalkerWeaponCombat.fireControlAllowsFire(access)
+                || access.isFireHeld(true, 1L) || access.isFireHeld(false, 1L)) {
+            h.fail("disarming fire control did not clear armed state / held triggers");
+            return;
+        }
+        // Even if fire input is latched again directly, the gate still blocks both
+        // hands. The same central predicate is what future mounted weapons use.
+        left.setFireCooldown(0);
+        right.setFireCooldown(0);
+        access.setFireHeld(true, true, 2L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, leftHand, 2L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_RIGHT, rightHand, 2L);
+        if (left.magazine() != 29 || right.magazine() != 29) {
+            h.fail("disarmed fire control still allowed firing: leftMag=" + left.magazine()
+                    + " rightMag=" + right.magazine());
+            return;
+        }
+        checkStat(h, "capacitance after blocked shots", combat.capacitance(), 9.85D);
+        checkStat(h, "heat after blocked shots", combat.heat(), 0.15D);
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void smgFollowsMuzzleNotAimTargetAndKnocksBack(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(1, 1, 1));
+        BlockPos handPos = h.absolutePos(new BlockPos(2, 1, 1));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        access.convertToCombatWalker();
+        access.setFireControlArmed(true);
+        WalkerWeaponState state = access.getOrCreateWeaponState();
+        if (state == null) {
+            h.fail("weapon state missing");
+            return;
+        }
+        state.setWeapon(handPos, new ItemStack(ModRegistry.TRAINING_SMG.get()));
+        WalkerWeaponState.HandEntry entry = state.handEntry(handPos);
+        entry.setMagazine(30);
+
+        Vec3 muzzle = Vec3.atCenterOf(handPos);
+        Cow cow = EntityType.COW.create(level);
+        if (cow == null) {
+            h.fail("could not create cow target");
+            return;
+        }
+        cow.setNoAi(true);
+        cow.setPos(muzzle.x, muzzle.y - 0.4D, muzzle.z + 3.0D);
+        if (!level.addFreshEntity(cow)) {
+            h.fail("could not add cow target");
+            return;
+        }
+        float healthBefore = cow.getHealth();
+
+        // Deliberately point the pilot aim target well off the gun axis. A shot
+        // must follow the hand/gun forward axis, not home toward this target.
+        access.setAimTarget(muzzle.add(8.0D, 6.0D, 0.0D), 0L);
+        access.setFireHeld(true, false, 0L);
+        WalkerWeaponCombat.tickHand(level, core, access, state,
+                WalkerWeaponSystem.HAND_LEFT, handPos, 0L);
+        if (entry.magazine() != 29) {
+            h.fail("SMG did not fire: mag=" + entry.magazine());
+            return;
+        }
+        if (cow.getHealth() >= healthBefore) {
+            h.fail("SMG missed the target straight ahead of its muzzle; aim target may have redirected the shot");
+            return;
+        }
+        Vec3 knockback = cow.getDeltaMovement();
+        if (knockback.z < 0.3D || Math.abs(knockback.x) > 1.0E-6D) {
+            h.fail("SMG knockback should push the target forward like a bare-hand hit, got " + knockback);
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void heldWeaponMuzzleMatchesRendererGeometry(GameTestHelper h) {
+        // Drooping 90 degrees straight down, back of hand facing +Z. The rendered
+        // barrel tip is 0.8 down the aim axis plus 0.19125 toward the dorsal side.
+        Vec3 droopMuzzle = WalkerWeaponRules.heldWeaponMuzzle(
+                new Vec3(1.0D, 2.0D, 3.0D), new Vec3(0.0D, -1.0D, 0.0D), new Vec3(0.0D, 0.0D, 1.0D), 0.80D);
+        checkVec(h, "droop muzzle", droopMuzzle,
+                new Vec3(1.0D, 1.2D, 3.0D + WalkerWeaponRules.HELD_WEAPON_DORSAL_OFFSET));
+
+        // Aiming north with the dorsal side to the west.
+        Vec3 northMuzzle = WalkerWeaponRules.heldWeaponMuzzle(
+                Vec3.ZERO, new Vec3(0.0D, 0.0D, -1.0D), new Vec3(-1.0D, 0.0D, 0.0D), 0.80D);
+        checkVec(h, "north muzzle", northMuzzle,
+                new Vec3(-WalkerWeaponRules.HELD_WEAPON_DORSAL_OFFSET, 0.0D, -0.80D));
+
+        // Degenerate parallel outward uses the renderer's up-hint fallback.
+        Vec3 parallelMuzzle = WalkerWeaponRules.heldWeaponMuzzle(
+                Vec3.ZERO, new Vec3(1.0D, 0.0D, 0.0D), new Vec3(1.0D, 0.0D, 0.0D), 0.80D);
+        checkVec(h, "parallel muzzle", parallelMuzzle,
+                new Vec3(0.80D, WalkerWeaponRules.HELD_WEAPON_DORSAL_OFFSET, 0.0D));
+
+        if (WalkerWeaponRules.dorsalAxis(new Vec3(0.0D, -1.0D, 0.0D), new Vec3(0.0D, 0.0D, 1.0D))
+                .dot(new Vec3(0.0D, -1.0D, 0.0D)) > 1.0E-6D) {
+            h.fail("dorsal axis must stay perpendicular to the drooping aim axis");
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "firing_cost")
+    public static void smgTracerExtendsForwardFromMuzzle(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        TrainingMachineGunProjectile tracer = new TrainingMachineGunProjectile(
+                ModRegistry.TRAINING_MACHINE_GUN_PROJECTILE.get(), level);
+        Vec3 start = new Vec3(12.5D, 70.25D, 3.5D);
+        Vec3 direction = new Vec3(0.0D, 0.0D, 1.0D);
+        tracer.configureVisualTracer(start, direction, 8.0F, 16.0F);
+        if (tracer.getTotalDisplacement() != 0.0D
+                || tracer.xo != start.x || tracer.xOld != start.x || tracer.zo != start.z) {
+            h.fail("visual tracer not initialised at the muzzle: total=" + tracer.getTotalDisplacement()
+                    + " xo=" + tracer.xo + " xOld=" + tracer.xOld);
+            return;
+        }
+        tracer.tick();
+        Vec3 firstHead = start.add(direction.scale(8.0D));
+        if (tracer.position().distanceToSqr(firstHead) > 1.0E-8D
+                || tracer.getTotalDisplacement() != 8.0D
+                || tracer.xo != start.x || tracer.xOld != start.x) {
+            h.fail("first tracer tick mismatch: pos=" + tracer.position()
+                    + " total=" + tracer.getTotalDisplacement() + " xo=" + tracer.xo + " xOld=" + tracer.xOld);
+            return;
+        }
+        // Mirror CBC's tracer formula for the first tick: at every partial frame
+        // the segment tail (head minus drawn length) must stay at the muzzle.
+        double moved = tracer.position().subtract(new Vec3(tracer.xOld, tracer.yOld, tracer.zOld)).length();
+        for (double partial : new double[]{0.0D, 0.25D, 0.5D, 0.75D, 1.0D}) {
+            Vec3 head = new Vec3(
+                    tracer.xo + (tracer.getX() - tracer.xo) * partial,
+                    tracer.yo + (tracer.getY() - tracer.yo) * partial,
+                    tracer.zo + (tracer.getZ() - tracer.zo) * partial);
+            double cumulative = tracer.getTotalDisplacement() - moved * (1.0D - partial);
+            double drawn = Math.min(moved, cumulative);
+            Vec3 tail = head.subtract(direction.scale(drawn));
+            if (tail.distanceToSqr(start) > 1.0E-8D) {
+                h.fail("tracer tail left the muzzle at partial " + partial + ": tail=" + tail);
+                return;
+            }
+        }
+        tracer.tick();
+        if (!tracer.isRemoved() && tracer.getTotalDisplacement() != 16.0D) {
+            h.fail("second tracer tick did not accumulate displacement: " + tracer.getTotalDisplacement());
+            return;
+        }
+        tracer.tick();
+        if (!tracer.isRemoved()) {
+            h.fail("finished visual tracer was not discarded");
+            return;
+        }
+        h.succeed();
+    }
+
+    private static void checkVec(GameTestHelper h, String name, Vec3 actual, Vec3 expected) {
+        if (actual.distanceToSqr(expected) > EPS * EPS) {
+            h.fail(name + " mismatch: expected " + expected + " got " + actual);
+        }
     }
 
     private static void checkStat(GameTestHelper h, String name, double actual, double expected) {

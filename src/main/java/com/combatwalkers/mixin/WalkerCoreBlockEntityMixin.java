@@ -73,6 +73,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private long cbw$fireTime = Long.MIN_VALUE;
     @Unique
+    private boolean cbw$fireControlArmed;
+    @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
     private boolean cbw$prevDashKeyHeld;
@@ -389,6 +391,23 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$fireLeft = false;
         cbw$fireRight = false;
         cbw$fireTime = Long.MIN_VALUE;
+    }
+
+    @Override
+    @Unique
+    public boolean isFireControlArmed() {
+        return cbw$fireControlArmed;
+    }
+
+    @Override
+    @Unique
+    public void setFireControlArmed(boolean armed) {
+        cbw$fireControlArmed = armed;
+        if (!armed) {
+            // Insurance ON: release triggers and drop the crosshair target at once.
+            clearFireHeld();
+            clearAimTarget();
+        }
     }
 
     @Override

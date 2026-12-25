@@ -98,4 +98,18 @@ public interface CombatWalkerAccess {
     boolean isFireHeld(boolean rightHand, long gameTime);
 
     void clearFireHeld();
+
+    /**
+     * Whether the controlling chair has fire control unlocked, i.e. the fire
+     * control insurance is OFF and the hands are allowed to aim at and fire
+     * toward the crosshair. Transient; defaults to false (insurance ON).
+     */
+    boolean isFireControlArmed();
+
+    /**
+     * Sets the fire-control armed state and latches it on the walker core.
+     * Disarming immediately clears held fire buttons and the aim target so
+     * no weapon can fire and the arms return to stock motion.
+     */
+    void setFireControlArmed(boolean armed);
 }
