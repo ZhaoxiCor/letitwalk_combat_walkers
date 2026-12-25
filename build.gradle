@@ -23,7 +23,10 @@ dependencies {
             "libs/sable-companion-common-1.21.1-1.6.0.jar",
             "libs/create-1.21.1-6.0.10.jar",
             "libs/ponder-neoforge-1.0.82+mc1.21.1.jar",
-            "libs/createbigcannons-5.11.7+mc.1.21.1.jar"
+            "libs/createbigcannons-5.11.7+mc.1.21.1.jar",
+            "libs/offroad-1.3.2.jar",
+            "libs/simulated-1.3.2.jar",
+            "libs/flywheel-1.0.6.jar"
     )
     localRuntime fileTree(dir: "testlibs", include: ["*.jar"])
 }

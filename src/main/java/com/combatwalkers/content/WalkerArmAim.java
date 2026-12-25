@@ -11,6 +11,7 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
@@ -300,6 +301,33 @@ public final class WalkerArmAim {
     }
 
     /**
+     * Transforms a point that rests on the arm's last segment (in the walker's
+     * plot coordinates, e.g. a mounted cutter wheel's front centre) by the
+     * arm's current joint angles. The result is in the same core-local frame
+     * as {@link #currentHandPose}.
+     */
+    @Nullable
+    public static Vec3 currentPlotPoint(WalkerCoreBlockEntity core, LegRuntime leg, Vec3 restPoint) {
+        if (core == null || leg == null || leg.built == null || restPoint == null) {
+            return null;
+        }
+        BuiltLeg built = leg.built;
+        if (built.angles.length == 0 || built.angles.length != built.joints.size()) {
+            return null;
+        }
+        int n = built.angles.length;
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        kinematics(built, built.angles,
+                new double[]{restPoint.x, restPoint.y, restPoint.z},
+                new double[]{1.0D, 0.0D, 0.0D}, p, d, pts, axes);
+        Vec3 result = new Vec3(p[0], p[1], p[2]);
+        return finite(result) ? result : null;
+    }
+
+    /**
      * The hand block's rest-frame OUTWARD direction rotated by the same joint
      * angles as the hand aim axis. Used to reproduce the renderer's dorsal
      * offset for the gripped weapon.
@@ -327,6 +355,11 @@ public final class WalkerArmAim {
 
     private static double muzzleOffset(WalkerCoreBlockEntity core, BlockPos handPlot) {
         if (core instanceof CombatWalkerAccess access) {
+            if (core.getLevel() != null
+                    && !(core.getLevel().getBlockState(handPlot).getBlock() instanceof WalkerHandBlock)) {
+                // A borehead/tool hand is not a fist gripping a firearm.
+                return 0.0D;
+            }
             WalkerWeaponState weapons = access.getWeaponState();
             if (weapons != null) {
                 return WalkerWeaponRules.muzzleOffset(weapons.weapon(handPlot));
@@ -611,6 +644,10 @@ public final class WalkerArmAim {
                         ? cached
                         : new HandInfo(cached.plotPos, cached.restCenter, facing, outward);
             }
+            if (WalkerMiningRules.isBorehead(state)) {
+                Direction facing = state.getValue(BlockStateProperties.FACING);
+                return new HandInfo(cached.plotPos, cached.restCenter, facing, cached.outward);
+            }
             HAND_CACHE.remove(leg);
         }
         if (NO_HAND.contains(leg)) {
@@ -622,7 +659,17 @@ public final class WalkerArmAim {
             return null;
         }
         BlockState state = core.getLevel().getBlockState(found);
-        if (!(state.getBlock() instanceof WalkerHandBlock)) {
+        Direction facing;
+        Direction outward;
+        if (state.getBlock() instanceof WalkerHandBlock) {
+            facing = state.getValue(WalkerHandBlock.FACING);
+            outward = state.getValue(WalkerHandBlock.OUTWARD);
+        } else if (WalkerMiningRules.isBorehead(state)) {
+            facing = state.getValue(BlockStateProperties.FACING);
+            Direction coreFacing = core.facing();
+            outward = coreFacing != null && coreFacing.getAxis().isHorizontal()
+                    ? coreFacing.getClockWise() : Direction.NORTH;
+        } else {
             NO_HAND.add(leg);
             return null;
         }
@@ -633,8 +680,7 @@ public final class WalkerArmAim {
                 restFoot[1] + (found.getY() + 0.5D) - footPlot.y,
                 restFoot[2] + (found.getZ() + 0.5D) - footPlot.z
         };
-        HandInfo info = new HandInfo(found.immutable(), restCenter,
-                state.getValue(WalkerHandBlock.FACING), state.getValue(WalkerHandBlock.OUTWARD));
+        HandInfo info = new HandInfo(found.immutable(), restCenter, facing, outward);
         HAND_CACHE.put(leg, info);
         return info;
     }
@@ -654,17 +700,22 @@ public final class WalkerArmAim {
         if (box == null) {
             return null;
         }
+        BlockPos borehead = null;
+        BlockPos fallback = null;
         for (int x = box.minX(); x <= box.maxX(); x++) {
             for (int y = box.minY(); y <= box.maxY(); y++) {
                 for (int z = box.minZ(); z <= box.maxZ(); z++) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    if (level.getBlockState(pos).getBlock() instanceof WalkerHandBlock) {
-                        return pos;
+                    BlockState state = level.getBlockState(pos);
+                    if (WalkerMiningRules.isBorehead(state)) {
+                        borehead = pos;
+                    } else if (state.getBlock() instanceof WalkerHandBlock && fallback == null) {
+                        fallback = pos;
                     }
                 }
             }
         }
-        return null;
+        return borehead != null ? borehead : fallback;
     }
 
     /**

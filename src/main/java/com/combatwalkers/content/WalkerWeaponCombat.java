@@ -104,6 +104,11 @@ public final class WalkerWeaponCombat {
      */
     public static boolean tickHand(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                                    WalkerWeaponState state, int side, BlockPos handPos, long gameTime) {
+        if (WalkerMiningRules.isBorehead(server.getBlockState(handPos))) {
+            return WalkerMiningHand.tickHand(server, core, access, state, side, handPos, gameTime);
+        }
+        // A bearing replaced by an ordinary hand must stop its old motor.
+        WalkerMiningHand.clearRuntime(core, handPos);
         ItemStack weapon = state.weapon(handPos);
         if (weapon.isEmpty() || !(weapon.getItem() instanceof WalkerFirearm firearm)) {
             return false;

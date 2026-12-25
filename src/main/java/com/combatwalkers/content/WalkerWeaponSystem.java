@@ -239,6 +239,27 @@ public final class WalkerWeaponSystem {
     }
 
     /**
+     * @return true when {@code pos} lies on a Sable sub-level that is part of
+     *         this walker (hull or any limb segment), i.e. its own body
+     */
+    public static boolean isOwnWalkerBlock(WalkerCoreBlockEntity core, Level level, BlockPos pos) {
+        if (core == null || level == null || pos == null) {
+            return false;
+        }
+        SubLevel containing = Sable.HELPER.getContaining(level, pos);
+        if (containing == null) {
+            return false;
+        }
+        UUID id = containing.getUniqueId();
+        for (SubLevel sub : walkerSubLevels(core, level)) {
+            if (id.equals(sub.getUniqueId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Syncs gripped weapon and finger state from the walker core to every live hand.
      */
     public static void syncHands(Level level, WalkerCoreBlockEntity core, WalkerWeaponState state) {
@@ -526,7 +547,7 @@ public final class WalkerWeaponSystem {
     }
 
     @Nullable
-    private static IItemHandler itemHandler(ServerLevel level, BlockPos pos, Direction side) {
+    public static IItemHandler itemHandler(ServerLevel level, BlockPos pos, Direction side) {
         if (!level.isLoaded(pos)) {
             return null;
         }

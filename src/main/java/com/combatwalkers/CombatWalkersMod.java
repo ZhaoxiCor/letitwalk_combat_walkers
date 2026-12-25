@@ -11,6 +11,7 @@ import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
+import com.combatwalkers.network.CombatWalkerMiningPayload;
 import com.combatwalkers.network.CombatWalkerTracerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ExitChairPayload;
@@ -43,6 +44,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
         modBus.addListener(CombatWalkerPilotHudPayload::register);
         modBus.addListener(CombatWalkerTracerPayload::register);
+        modBus.addListener(CombatWalkerMiningPayload::register);
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
