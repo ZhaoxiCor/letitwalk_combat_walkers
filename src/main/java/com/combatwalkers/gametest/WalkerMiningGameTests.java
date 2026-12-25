@@ -22,11 +22,14 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -226,26 +229,75 @@ public final class WalkerMiningGameTests {
                     h.fail("reachable wheel-front mining never engaged the tool hand");
                     return;
                 }
-                // Unreachable off-plane target: the tool hand must let go and
-                // return to the stock hanging/swing motion instead of staying
-                // stretched straight toward the distant point.
-                Vec3[] unreachable = new Vec3[1];
-                h.startSequence().thenExecute(() -> {
-                    WalkerArmAim.HandPose later = WalkerArmAim.currentHandPose(core, chosenArm);
-                    Vec3 laterHand = later == null ? handWorld : hull.logicalPose().transformPosition(
-                            Vec3.atLowerCornerOf(core.getBlockPos()).add(later.position()));
-                    unreachable[0] = laterHand.add(new Vec3(0.92D, 0.12D, -0.37D).normalize().scale(1000.0D));
-                }).thenExecuteFor(30, () -> {
+                // Phase 2: fill every chest slot, then mine two more stones.
+                // Mining must continue (no stall), and leftovers must drop as
+                // item entities at the cutter wheel / broken block instead of
+                // disappearing.
+                BlockPos secondTarget = targetPos.below();
+                level.setBlock(targetPos, Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(secondTarget, Blocks.STONE.defaultBlockState(), 3);
+                if (level.getBlockEntity(chestPos) instanceof net.minecraft.world.Container fullChest) {
+                    for (int slot = 0; slot < fullChest.getContainerSize(); slot++) {
+                        fullChest.setItem(slot, new ItemStack(Blocks.DIRT.asItem(), 64));
+                    }
+                    fullChest.setChanged();
+                } else {
+                    h.fail("output chest disappeared before full-container phase");
+                    return;
+                }
+                combat.addCapacitance(10.0D);
+                h.startSequence().thenExecuteFor(100, () -> {
                     long time = level.getGameTime();
                     access.setFireControlArmed(true);
-                    access.setAimTarget(unreachable[0], time);
+                    access.setAimTarget(Vec3.atCenterOf(targetPos), time);
+                    access.setFireHeld(left, right, time);
                 }).thenExecute(() -> {
-                    access.setFireControlArmed(false);
-                    if (WalkerArmAim.isActivelyAiming(chosenArm) || WalkerArmAim.isToolEngaged(chosenArm)) {
-                        h.fail("borehead mining hand stayed rigidly aimed at an unreachable target");
+                    access.clearFireHeld();
+                    if (!level.getBlockState(targetPos).isAir() || !level.getBlockState(secondTarget).isAir()) {
+                        h.fail("full output container stopped excavation: first=" + level.getBlockState(targetPos)
+                                + " second=" + level.getBlockState(secondTarget)
+                                + " cap=" + combat.capacitance());
                         return;
                     }
-                    h.succeed();
+                    if (level.getBlockEntity(chestPos) instanceof net.minecraft.world.Container checkChest) {
+                        for (int slot = 0; slot < checkChest.getContainerSize(); slot++) {
+                            if (checkChest.getItem(slot).is(Blocks.COBBLESTONE.asItem())) {
+                                h.fail("cobblestone appeared in a full chest");
+                                return;
+                            }
+                        }
+                    }
+                    int dropped = 0;
+                    for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class,
+                            new AABB(targetPos).inflate(12.0D, 30.0D, 12.0D),
+                            entity -> entity.getItem().is(Blocks.COBBLESTONE.asItem()))) {
+                        dropped += item.getItem().getCount();
+                    }
+                    if (dropped < 2) {
+                        h.fail("full-container leftovers did not drop at the wheel/block: " + dropped);
+                        return;
+                    }
+                    // Unreachable off-plane target: the tool hand must let go and
+                    // return to the stock hanging/swing motion instead of staying
+                    // stretched straight toward the distant point.
+                    Vec3[] unreachable = new Vec3[1];
+                    h.startSequence().thenExecute(() -> {
+                        WalkerArmAim.HandPose later = WalkerArmAim.currentHandPose(core, chosenArm);
+                        Vec3 laterHand = later == null ? handWorld : hull.logicalPose().transformPosition(
+                                Vec3.atLowerCornerOf(core.getBlockPos()).add(later.position()));
+                        unreachable[0] = laterHand.add(new Vec3(0.92D, 0.12D, -0.37D).normalize().scale(1000.0D));
+                    }).thenExecuteFor(30, () -> {
+                        long time = level.getGameTime();
+                        access.setFireControlArmed(true);
+                        access.setAimTarget(unreachable[0], time);
+                    }).thenExecute(() -> {
+                        access.setFireControlArmed(false);
+                        if (WalkerArmAim.isActivelyAiming(chosenArm) || WalkerArmAim.isToolEngaged(chosenArm)) {
+                            h.fail("borehead mining hand stayed rigidly aimed at an unreachable target");
+                            return;
+                        }
+                        h.succeed();
+                    });
                 });
             });
         });

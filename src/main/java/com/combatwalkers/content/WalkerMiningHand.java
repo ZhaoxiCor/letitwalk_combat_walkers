@@ -14,6 +14,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
@@ -60,7 +61,6 @@ public final class WalkerMiningHand {
         int wheelCount;
         int activeTargets;
         int visitedCount;
-        int stallTicks;
         int outputCursor;
         float visualAngle;
         List<BlockPos> wheelPlots = List.of();
@@ -80,7 +80,7 @@ public final class WalkerMiningHand {
 
         boolean isActive() {
             return live && powered && rpm >= WalkerMiningRules.MIN_MINING_RPM
-                    && stallTicks <= 0 && !core.isRemoved()
+                    && !core.isRemoved()
                     && level != null && !level.isClientSide;
         }
 
@@ -206,23 +206,8 @@ public final class WalkerMiningHand {
             combat.addHeat(heat);
         }
 
-        if (runtime.stallTicks > 0) {
-            runtime.stallTicks--;
-            runtime.activeTargets = 0;
-            runtime.visitedCount = 0;
-            return false;
-        }
-
         BlockPos proxyPos = resolveProxy(server, core, state);
         runtime.proxyPos = proxyPos;
-        if (proxyPos == null || collectOutputHandlers(server, proxyPos).isEmpty()) {
-            // No weapon proxy or no adjacent output container: do not start
-            // cutting. Retry periodically rather than voiding any drops.
-            runtime.activeTargets = 0;
-            runtime.visitedCount = 0;
-            runtime.stallTicks = 1;
-            return false;
-        }
         if (runtime.rpm < WalkerMiningRules.MIN_MINING_RPM) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
@@ -434,31 +419,32 @@ public final class WalkerMiningHand {
 
     /**
      * Offroad's destroy callback: insert each landed stack into containers
-     * adjacent to the weapon proxy. Whatever cannot be inserted is left in
-     * {@code stack}; Offroad then pops that remainder at the broken block, and
-     * the motor stalls briefly instead of continuing to cut. Nothing is voided.
+     * adjacent to the weapon proxy. Whatever cannot be inserted (missing proxy
+     * or containers, or all slots full) is dropped as an item entity at the
+     * cutter wheel front; mining continues without stalling. Only when the
+     * runtime level is unavailable is the remainder left untouched so Offroad's
+     * manager can pop it at the broken block position instead.
      */
     private static void insertDrops(Runtime runtime, ItemStack stack) {
-        if (runtime.level == null || runtime.proxyPos == null) {
-            runtime.stallTicks = WalkerMiningRules.STALL_RETRY_TICKS;
-            return;
-        }
-        List<IItemHandler> handlers = collectOutputHandlers(runtime.level, runtime.proxyPos);
-        if (handlers.isEmpty()) {
-            runtime.stallTicks = WalkerMiningRules.STALL_RETRY_TICKS;
+        if (stack == null || stack.isEmpty()) {
             return;
         }
         int remaining = stack.getCount();
-        int start = Math.floorMod(runtime.outputCursor++, handlers.size());
-        for (int pass = 0; pass < handlers.size() && remaining > 0; pass++) {
-            IItemHandler handler = handlers.get((start + pass) % handlers.size());
-            for (int slot = 0; slot < handler.getSlots() && remaining > 0; slot++) {
-                ItemStack offered = stack.copyWithCount(remaining);
-                ItemStack rest = handler.insertItem(slot, offered, false);
-                int restCount = rest == null ? remaining : rest.getCount();
-                int inserted = Math.max(0, remaining - restCount);
-                if (inserted > 0) {
-                    remaining -= inserted;
+        if (runtime.level != null && runtime.proxyPos != null) {
+            List<IItemHandler> handlers = collectOutputHandlers(runtime.level, runtime.proxyPos);
+            if (!handlers.isEmpty()) {
+                int start = Math.floorMod(runtime.outputCursor++, handlers.size());
+                for (int pass = 0; pass < handlers.size() && remaining > 0; pass++) {
+                    IItemHandler handler = handlers.get((start + pass) % handlers.size());
+                    for (int slot = 0; slot < handler.getSlots() && remaining > 0; slot++) {
+                        ItemStack offered = stack.copyWithCount(remaining);
+                        ItemStack rest = handler.insertItem(slot, offered, false);
+                        int restCount = rest == null ? remaining : rest.getCount();
+                        int inserted = Math.max(0, remaining - restCount);
+                        if (inserted > 0) {
+                            remaining -= inserted;
+                        }
+                    }
                 }
             }
         }
@@ -466,8 +452,10 @@ public final class WalkerMiningHand {
         if (insertedTotal > 0) {
             stack.shrink(insertedTotal);
         }
-        if (!stack.isEmpty()) {
-            runtime.stallTicks = WalkerMiningRules.STALL_RETRY_TICKS;
+        if (!stack.isEmpty() && runtime.level != null) {
+            BlockPos dropPos = runtime.location != null ? runtime.location : runtime.core.getBlockPos();
+            Block.popResource(runtime.level, dropPos, stack.copy());
+            stack.setCount(0);
         }
     }
 }

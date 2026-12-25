@@ -49,8 +49,6 @@ public final class WalkerMiningRules {
     public static final double WORK_HEAT_PER_TICK = 0.025D;
     /** Target count that counts as a full load (one wheel's default sampling region). */
     public static final double FULL_LOAD_BLOCKS = 27.0D;
-    /** How long a full/stalled output pauses before retrying. */
-    public static final int STALL_RETRY_TICKS = 20;
     /**
      * Tool-hand engagement hysteresis. The nearest cutter front must come this
      * close to the crosshair point before the arm takes over and presses in;
