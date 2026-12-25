@@ -16,8 +16,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -144,6 +146,44 @@ public final class WalkerArmAim {
                 continue;
             }
             AimState aim = AIM_STATES.computeIfAbsent(leg, key -> new AimState());
+            // A borehead mining hand is a powered tool: never give up aiming and
+            // fall back to the stock hanging swing. Its wheels must stay pressed
+            // toward the crosshair target (or the closest reachable blocks) as
+            // long as fire control is unlocked and a target exists.
+            boolean toolHand = WalkerMiningRules.isBorehead(be.getLevel().getBlockState(info.plotPos));
+            if (toolHand) {
+                aim.dead = false;
+                List<double[]> toolPoints = toolRestPoints(be, leg);
+                if (!toolPoints.isEmpty()) {
+                    // Mining hand: drive the cutter fronts themselves toward the
+                    // crosshair target with positional IK. There is no dead-zone
+                    // fallback here; if the target is out of reach the solver
+                    // holds the best-effort extended pose so the wheels press on
+                    // the closest blocks instead of dropping into the hanging swing.
+                    double[] solved = solveTool(built, leg, toolPoints, target, leg.armBase, aim.angles);
+                    if (solved != null && allFinite(solved)) {
+                        int n = built.angles.length;
+                        double[] angles = aim.angles;
+                        if (angles == null || angles.length != n) {
+                            angles = built.angles.clone();
+                            aim.angles = angles;
+                        }
+                        for (int i = 0; i < n; i++) {
+                            angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
+                        }
+                        System.arraycopy(angles, 0, built.angles, 0, n);
+                        if (built.wobble != null) {
+                            Arrays.fill(built.wobble, 0.0D);
+                        }
+                        if (built.wobbleRate != null) {
+                            Arrays.fill(built.wobbleRate, 0.0D);
+                        }
+                        built.freedom = 0.0D;
+                        ACTIVE_AIMED.add(leg);
+                        continue;
+                    }
+                }
+            }
             if (aim.dead) {
                 if (hasDir && aim.deadX * dirX + aim.deadY * dirY + aim.deadZ * dirZ
                         < AIM_DIRECTION_CHANGE_COS) {
@@ -158,8 +198,8 @@ public final class WalkerArmAim {
             double[] solved = solve(built, leg, info.restCenter, facingRest, target,
                     leg.armBase, aim.angles, muzzle);
             if (solved == null || !allFinite(solved)
-                    || orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
-                    > SOLVED_AIM_LIMIT) {
+                    || (!toolHand && orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
+                    > SOLVED_AIM_LIMIT)) {
                 // Dead zone for this arm (target outside its joint limits or solver
                 // failure): latch the direction, discard the aim pose and let stock
                 // arm motion run instead of forcing/twitching the model.
@@ -527,6 +567,137 @@ public final class WalkerArmAim {
                 }
                 delta = clamp(delta, -ITERATION_DELTA_LIMIT, ITERATION_DELTA_LIMIT);
                 angles[i] = clamp(angles[i] + delta, lo[i], hi[i]);
+            }
+        }
+        return angles;
+    }
+
+    /**
+     * Rest-frame front centres of the cutter wheels mounted in the arm's last
+     * segment, expressed in the same chain coordinates as {@code handRest}
+     * (restFoot + plot offset from footPlot). Offroad defines a wheel's cutting
+     * centre as block centre + FACING normal * 1.0.
+     */
+    private static List<double[]> toolRestPoints(WalkerCoreBlockEntity core, LegRuntime leg) {
+        if (core == null || leg == null || leg.built == null || core.getLevel() == null) {
+            return List.of();
+        }
+        BuiltLeg built = leg.built;
+        if (built.segments.isEmpty() || built.footPlot == null || built.restFoot == null
+                || built.restFoot.length < 3) {
+            return List.of();
+        }
+        SubLevelContainer container = SubLevelContainer.getContainer(core.getLevel());
+        if (container == null) {
+            return List.of();
+        }
+        SubLevel segment = container.getSubLevel(built.segments.get(built.segments.size() - 1));
+        if (segment == null || segment.isRemoved()) {
+            return List.of();
+        }
+        BoundingBox3ic box = segment.getPlot().getBoundingBox();
+        if (box == null) {
+            return List.of();
+        }
+        List<double[]> points = new ArrayList<>();
+        for (int x = box.minX(); x <= box.maxX() && points.size() < 8; x++) {
+            for (int y = box.minY(); y <= box.maxY() && points.size() < 8; y++) {
+                for (int z = box.minZ(); z <= box.maxZ() && points.size() < 8; z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    BlockState state = core.getLevel().getBlockState(pos);
+                    if (!WalkerMiningRules.isRockCutter(state)) {
+                        continue;
+                    }
+                    Direction facing = state.getValue(BlockStateProperties.FACING);
+                    Vec3 front = Vec3.atCenterOf(pos).add(Vec3.atLowerCornerOf(facing.getNormal()));
+                    Vec3 delta = front.subtract(built.footPlot);
+                    points.add(new double[]{
+                            built.restFoot[0] + delta.x,
+                            built.restFoot[1] + delta.y,
+                            built.restFoot[2] + delta.z});
+                }
+            }
+        }
+        return points;
+    }
+
+    /**
+     * Positional IK for a borehead mining hand: moves the actual cutter front
+     * points (all wheels in the terminal segment, in their rigid layout) toward
+     * the crosshair target by cyclic coordinate descent on the arm's joint
+     * angles. If the target is beyond reach the joints saturate at their limits,
+     * leaving the wheels extended toward the target instead of hanging limp.
+     */
+    @Nullable
+    private static double[] solveTool(BuiltLeg built, LegRuntime leg, List<double[]> toolPoints,
+                                      double[] target, double[] base, double[] initialAngles) {
+        int n = built.joints.size();
+        if (n == 0 || toolPoints.isEmpty() || base == null || target == null || target.length < 3) {
+            return null;
+        }
+        double[] lo = new double[n];
+        double[] hi = new double[n];
+        for (int i = 0; i < n; i++) {
+            double b = i < base.length ? base[i] : 0.0D;
+            lo[i] = b - ARM_LIMIT;
+            hi[i] = b + ARM_LIMIT;
+        }
+        int elbow = leg.elbow;
+        if (elbow >= 0 && elbow < n) {
+            double s = leg.elbowForwardSign >= 0.0D ? 1.0D : -1.0D;
+            if (s > 0.0D) {
+                lo[elbow] = base[elbow] - ELBOW_NEAR_REST;
+                hi[elbow] = base[elbow] + ELBOW_LIMIT;
+            } else {
+                lo[elbow] = base[elbow] - ELBOW_LIMIT;
+                hi[elbow] = base[elbow] + ELBOW_NEAR_REST;
+            }
+        }
+        double[] seed = initialAngles != null && initialAngles.length == n ? initialAngles : built.angles;
+        double[] angles = new double[n];
+        for (int i = 0; i < n; i++) {
+            angles[i] = clamp(seed[i], lo[i], hi[i]);
+        }
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        double[] q = new double[3];
+        double[] unit = {1.0D, 0.0D, 0.0D};
+        for (int iteration = 0; iteration < 24; iteration++) {
+            double maxErrorSq = 0.0D;
+            for (int j = 0; j < n; j++) {
+                double numerator = 0.0D;
+                double denominator = 0.0D;
+                for (double[] rest : toolPoints) {
+                    kinematics(built, angles, rest, unit, q, d, pts, axes);
+                    double rx = q[0] - pts[j][0];
+                    double ry = q[1] - pts[j][1];
+                    double rz = q[2] - pts[j][2];
+                    double ex = target[0] - q[0];
+                    double ey = target[1] - q[1];
+                    double ez = target[2] - q[2];
+                    maxErrorSq = Math.max(maxErrorSq, ex * ex + ey * ey + ez * ez);
+                    double ax = axes[j][0];
+                    double ay = axes[j][1];
+                    double az = axes[j][2];
+                    // a · (r × e): gradient toward the target around joint j.
+                    numerator += ax * (ry * ez - rz * ey)
+                            + ay * (rz * ex - rx * ez)
+                            + az * (rx * ey - ry * ex);
+                    double rda = rx * ax + ry * ay + rz * az;
+                    double px = rx - ax * rda;
+                    double py = ry - ay * rda;
+                    double pz = rz - az * rda;
+                    denominator += px * px + py * py + pz * pz;
+                }
+                if (denominator > 1.0E-8D) {
+                    double delta = clamp(numerator / denominator, -ITERATION_DELTA_LIMIT, ITERATION_DELTA_LIMIT);
+                    angles[j] = clamp(angles[j] + delta, lo[j], hi[j]);
+                }
+            }
+            if (maxErrorSq < 1.0E-4D) {
+                break;
             }
         }
         return angles;

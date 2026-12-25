@@ -235,27 +235,6 @@ public final class WalkerMiningHand {
             runtime.visitedCount = 0;
             return false;
         }
-        SubLevel hull = Sable.HELPER.getContaining(server, core.getBlockPos());
-        Vec3 corePlotLower = Vec3.atLowerCornerOf(core.getBlockPos());
-        WalkerArmAim.HandPose localPose = WalkerArmAim.currentHandPose(core, leg);
-        Vec3 localCentre = localPose != null ? localPose.position() : Vec3.ZERO;
-        Vec3 handWorldCentre = hull != null && !hull.isRemoved()
-                ? hull.logicalPose().transformPosition(corePlotLower.add(localCentre))
-                : corePlotLower.add(localCentre);
-        // Reach is measured from wherever the hand actually is. Aiming success is
-        // deliberately not required: the solver may have fallen back to the stock
-        // hanging arm swing, yet the cutters still follow the pilot's crosshair.
-        if (!WalkerMiningRules.inReach(handWorldCentre, aimTarget)) {
-            runtime.activeTargets = 0;
-            runtime.visitedCount = 0;
-            return false;
-        }
-        BlockPos anchorPos = findAnchorBlock(server, core, handWorldCentre, aimTarget);
-        if (anchorPos == null) {
-            runtime.activeTargets = 0;
-            runtime.visitedCount = 0;
-            return false;
-        }
         if (runtime.supplier == null) {
             runtime.supplier = OffroadMiningBridge.createSupplier(runtime);
         }
@@ -264,14 +243,18 @@ public final class WalkerMiningHand {
             runtime.visitedCount = 0;
             return false;
         }
-        runtime.location = anchorPos;
-
-        List<Vec3> actualCentres = new ArrayList<>(wheels.size());
+        // Cutting happens at the wheels' actual front sampling centres, exactly
+        // like Offroad's RockCuttingWheelActor registers them. The arm aim for a
+        // borehead hand never falls back to the hanging swing (see
+        // WalkerArmAim.apply), so the wheels are driven toward the crosshair
+        // target or the nearest blocks they can press against.
+        List<Vec3> cutCentres = new ArrayList<>(wheels.size());
         for (WheelMount wheel : wheels) {
-            actualCentres.add(wheel.worldFrontCenter());
+            cutCentres.add(wheel.worldFrontCenter());
         }
-        List<Vec3> cutCentres = WalkerMiningRules.projectedCutCentres(
-                Vec3.atCenterOf(anchorPos), aimTarget.subtract(handWorldCentre), handWorldCentre, actualCentres);
+        if (!cutCentres.isEmpty()) {
+            runtime.location = BlockPos.containing(cutCentres.get(0));
+        }
 
         Set<BlockPos> candidates = new LinkedHashSet<>();
         for (Vec3 center : cutCentres) {
@@ -304,47 +287,6 @@ public final class WalkerMiningHand {
         runtime.visitedCount = visited;
         runtime.activeTargets = visited;
         return false;
-    }
-
-    /**
-     * Resolves the pilot's crosshair hit point to a mineable whole block. The
-     * client crosshair reports the exact surface point, which can sit on a
-     * block boundary; probing a few centimetres back toward the hand picks the
-     * block that was actually hit instead of the adjacent air cell. If the
-     * crosshair is on an entity or a non-mineable shape, the nearest mineable
-     * block around the point is used.
-     */
-    @Nullable
-    private static BlockPos findAnchorBlock(ServerLevel server, WalkerCoreBlockEntity core,
-                                            Vec3 handWorldCentre, Vec3 aimTarget) {
-        Vec3 toTarget = aimTarget.subtract(handWorldCentre);
-        Vec3 direction = toTarget.lengthSqr() > 1.0E-8D
-                ? toTarget.normalize() : new Vec3(0.0D, -1.0D, 0.0D);
-        for (double back : new double[]{0.05D, 0.15D, 0.35D, 0.75D}) {
-            BlockPos candidate = BlockPos.containing(aimTarget.subtract(direction.scale(back)));
-            if (isMineableAt(server, core, candidate)) {
-                return candidate;
-            }
-        }
-        BlockPos base = BlockPos.containing(aimTarget);
-        BlockPos best = null;
-        double bestDistance = Double.MAX_VALUE;
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    BlockPos candidate = base.offset(dx, dy, dz);
-                    if (!isMineableAt(server, core, candidate)) {
-                        continue;
-                    }
-                    double distance = Vec3.atCenterOf(candidate).distanceToSqr(aimTarget);
-                    if (distance < bestDistance) {
-                        bestDistance = distance;
-                        best = candidate;
-                    }
-                }
-            }
-        }
-        return best;
     }
 
     /** Offroad's breakability filter, additionally excluding the walker itself. */

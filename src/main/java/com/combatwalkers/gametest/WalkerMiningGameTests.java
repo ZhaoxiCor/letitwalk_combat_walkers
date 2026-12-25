@@ -64,39 +64,14 @@ public final class WalkerMiningGameTests {
             h.fail("sampling region is not the expected rounded 3x3x3 around a wheel front");
             return;
         }
-        Vec3 hand = new Vec3(0.0D, 0.0D, 0.0D);
-        if (!WalkerMiningRules.inReach(hand, new Vec3(0.0D, 0.0D, 8.0D))
-                || WalkerMiningRules.inReach(hand, new Vec3(0.0D, 0.0D, 30.0D))) {
-            h.fail("mining reach gate is wrong");
-            return;
-        }
-        // The cut pattern is projected onto the crosshair target block. A single
-        // wheel is centred on it; several wheels spread around it, but even a
-        // dangling hand keeps the anchor block inside every wheel's sampling zone.
-        Vec3 anchor = new Vec3(5.5D, 6.5D, 7.5D);
-        Vec3 cutDir = new Vec3(0.0D, -1.0D, 0.0D);
-        List<Vec3> one = WalkerMiningRules.projectedCutCentres(anchor, cutDir, hand,
-                List.of(new Vec3(0.0D, -1.5D, 0.0D)));
-        if (one.size() != 1 || one.get(0).distanceToSqr(anchor) > EPS) {
-            h.fail("single-wheel cut centre must coincide with the targeted block: " + one);
-            return;
-        }
-        List<Vec3> four = WalkerMiningRules.projectedCutCentres(anchor, cutDir, hand,
-                List.of(new Vec3(-1.0D, -1.5D, 0.0D), new Vec3(1.0D, -1.5D, 0.0D),
-                        new Vec3(0.0D, -1.5D, -1.0D), new Vec3(0.0D, -1.5D, 1.0D)));
-        BlockPos anchorPos = BlockPos.containing(anchor);
-        boolean spread = false;
-        for (Vec3 cutCentre : four) {
-            if (cutCentre.distanceToSqr(one.get(0)) > 0.25D) {
-                spread = true;
-            }
-            if (!WalkerMiningRules.inSamplingRegion(cutCentre, anchorPos, WalkerMiningRules.SEARCH_RADIUS)) {
-                h.fail("multi-wheel projected pattern lost the targeted block: " + cutCentre);
-                return;
-            }
-        }
-        if (!spread) {
-            h.fail("several wheels did not spread their projected cut pattern");
+        // The cut region is always around an actual wheel's front centre, never
+        // projected onto a remote crosshair point. A block two cells from that
+        // front centre is outside the default sampling zone.
+        Vec3 wheelFront = new Vec3(4.5D, 5.5D, 6.5D);
+        if (!WalkerMiningRules.inSamplingRegion(wheelFront, new BlockPos(4, 5, 6), 1.5D)
+                || !WalkerMiningRules.inSamplingRegion(wheelFront, new BlockPos(5, 6, 7), 1.5D)
+                || WalkerMiningRules.inSamplingRegion(wheelFront, new BlockPos(6, 5, 6), 1.5D)) {
+            h.fail("sampling region must stay anchored at the wheel front");
             return;
         }
         h.succeed();
@@ -156,6 +131,7 @@ public final class WalkerMiningGameTests {
                 h.fail("borehead bearing at the arm tip was not recognized as the hand");
                 return;
             }
+            final LegRuntime chosenArm = arm;
             if (!WalkerWeaponSystem.handSlots(core).present().contains(handPlot)) {
                 h.fail("borehead hand was not picked up by the weapon slot resolution");
                 return;
@@ -178,12 +154,12 @@ public final class WalkerMiningGameTests {
             Vec3 handWorld = hull.logicalPose().transformPosition(
                     Vec3.atLowerCornerOf(core.getBlockPos()).add(pose.position()));
             Vec3 dirWorld = hull.logicalPose().transformNormal(pose.direction()).normalize();
-            // Deliberately aim well beyond the physical wheel front (8 blocks
-            // away). The old gate linked the cut to the wheel's actual front and
-            // rejected this; the cut must instead be projected onto the crosshair
-            // target even if the arm solver gives up and the arm hangs.
-            Vec3 distantTarget = handWorld.add(dirWorld.scale(8.0D));
-            BlockPos targetPos = BlockPos.containing(distantTarget);
+            // The wheel is one block ahead of the bearing; its cutting front is
+            // one further block along FACING. The stone sits directly against
+            // that front: cutting must happen at the wheel, not remotely at the
+            // crosshair point.
+            Vec3 wheelFront = handWorld.add(dirWorld.scale(1.5D));
+            BlockPos targetPos = BlockPos.containing(wheelFront);
             level.setBlock(targetPos, Blocks.STONE.defaultBlockState(), 3);
             if (level.getBlockState(targetPos).isAir()) {
                 h.fail("could not place stone at computed wheel front " + targetPos);
@@ -235,7 +211,27 @@ public final class WalkerMiningGameTests {
                     h.fail("powered mining did not add heat: " + combat.heat());
                     return;
                 }
-                h.succeed();
+                // Unreachable off-plane target: an ordinary hand falls back to
+                // the stock hanging swing here, but a borehead mining hand must
+                // keep holding its best-effort aim so its wheels can press on.
+                Vec3[] unreachable = new Vec3[1];
+                h.startSequence().thenExecute(() -> {
+                    WalkerArmAim.HandPose later = WalkerArmAim.currentHandPose(core, chosenArm);
+                    Vec3 laterHand = later == null ? handWorld : hull.logicalPose().transformPosition(
+                            Vec3.atLowerCornerOf(core.getBlockPos()).add(later.position()));
+                    unreachable[0] = laterHand.add(new Vec3(0.92D, 0.12D, -0.37D).normalize().scale(1000.0D));
+                }).thenExecuteFor(30, () -> {
+                    long time = level.getGameTime();
+                    access.setFireControlArmed(true);
+                    access.setAimTarget(unreachable[0], time);
+                }).thenExecute(() -> {
+                    access.setFireControlArmed(false);
+                    if (!WalkerArmAim.isActivelyAiming(chosenArm)) {
+                        h.fail("borehead mining hand fell back to the hanging arm at an unreachable aim target");
+                        return;
+                    }
+                    h.succeed();
+                });
             });
         });
     }
