@@ -74,6 +74,13 @@ public final class WalkerMiningGameTests {
             h.fail("sampling region must stay anchored at the wheel front");
             return;
         }
+        if (!WalkerMiningRules.toolReach(1.5D * 1.5D, false)
+                || WalkerMiningRules.toolReach(2.0D * 2.0D, false)
+                || !WalkerMiningRules.toolReach(2.0D * 2.0D, true)
+                || WalkerMiningRules.toolReach(3.0D * 3.0D, true)) {
+            h.fail("tool reach hysteresis must acquire tightly and release with tolerance");
+            return;
+        }
         h.succeed();
     }
 
@@ -175,11 +182,15 @@ public final class WalkerMiningGameTests {
             int armIndex = WalkerWeaponSystem.handSlotIndex(core, handPlot);
             boolean left = armIndex == WalkerWeaponSystem.HAND_LEFT;
             boolean right = armIndex == WalkerWeaponSystem.HAND_RIGHT;
+            boolean[] engagedSeen = new boolean[1];
             h.startSequence().thenExecuteFor(80, () -> {
                 long time = level.getGameTime();
                 access.setFireControlArmed(true);
                 access.setAimTarget(Vec3.atCenterOf(targetPos), time);
                 access.setFireHeld(left, right, time);
+                if (WalkerArmAim.isToolEngaged(chosenArm)) {
+                    engagedSeen[0] = true;
+                }
             }).thenExecute(() -> {
                 access.clearFireHeld();
                 access.setFireControlArmed(false);
@@ -211,9 +222,13 @@ public final class WalkerMiningGameTests {
                     h.fail("powered mining did not add heat: " + combat.heat());
                     return;
                 }
-                // Unreachable off-plane target: an ordinary hand falls back to
-                // the stock hanging swing here, but a borehead mining hand must
-                // keep holding its best-effort aim so its wheels can press on.
+                if (!engagedSeen[0]) {
+                    h.fail("reachable wheel-front mining never engaged the tool hand");
+                    return;
+                }
+                // Unreachable off-plane target: the tool hand must let go and
+                // return to the stock hanging/swing motion instead of staying
+                // stretched straight toward the distant point.
                 Vec3[] unreachable = new Vec3[1];
                 h.startSequence().thenExecute(() -> {
                     WalkerArmAim.HandPose later = WalkerArmAim.currentHandPose(core, chosenArm);
@@ -226,8 +241,8 @@ public final class WalkerMiningGameTests {
                     access.setAimTarget(unreachable[0], time);
                 }).thenExecute(() -> {
                     access.setFireControlArmed(false);
-                    if (!WalkerArmAim.isActivelyAiming(chosenArm)) {
-                        h.fail("borehead mining hand fell back to the hanging arm at an unreachable aim target");
+                    if (WalkerArmAim.isActivelyAiming(chosenArm) || WalkerArmAim.isToolEngaged(chosenArm)) {
+                        h.fail("borehead mining hand stayed rigidly aimed at an unreachable target");
                         return;
                     }
                     h.succeed();

@@ -59,6 +59,9 @@ public final class WalkerArmAim {
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Set<LegRuntime> ACTIVE_AIMED =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    /** Borehead tool hands currently within pressing range of the crosshair. */
+    private static final Set<LegRuntime> TOOL_ENGAGED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Map<LegRuntime, AimState> AIM_STATES =
             Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -70,6 +73,8 @@ public final class WalkerArmAim {
         double deadX;
         double deadY;
         double deadZ;
+        /** Latched engagement for tool-hand reach hysteresis. */
+        boolean toolEngaged;
     }
 
     private WalkerArmAim() {
@@ -124,6 +129,7 @@ public final class WalkerArmAim {
                 continue;
             }
             ACTIVE_AIMED.remove(leg);
+            TOOL_ENGAGED.remove(leg);
             if (!leg.arm || leg.heldElsewhere()) {
                 continue;
             }
@@ -146,42 +152,51 @@ public final class WalkerArmAim {
                 continue;
             }
             AimState aim = AIM_STATES.computeIfAbsent(leg, key -> new AimState());
-            // A borehead mining hand is a powered tool: never give up aiming and
-            // fall back to the stock hanging swing. Its wheels must stay pressed
-            // toward the crosshair target (or the closest reachable blocks) as
-            // long as fire control is unlocked and a target exists.
+            // A borehead mining hand only takes over the arm when its cutter
+            // fronts can actually press against the crosshair target (or a
+            // neighbouring block). Otherwise it lets the stock hanging/swing
+            // motion run instead of stretching straight toward a distant point.
             boolean toolHand = WalkerMiningRules.isBorehead(be.getLevel().getBlockState(info.plotPos));
             if (toolHand) {
                 aim.dead = false;
                 List<double[]> toolPoints = toolRestPoints(be, leg);
                 if (!toolPoints.isEmpty()) {
-                    // Mining hand: drive the cutter fronts themselves toward the
-                    // crosshair target with positional IK. There is no dead-zone
-                    // fallback here; if the target is out of reach the solver
-                    // holds the best-effort extended pose so the wheels press on
-                    // the closest blocks instead of dropping into the hanging swing.
+                    // Solve first, then decide from the solved cutter-front
+                    // positions whether the target is genuinely reachable.
                     double[] solved = solveTool(built, leg, toolPoints, target, leg.armBase, aim.angles);
+                    boolean engaged = false;
                     if (solved != null && allFinite(solved)) {
-                        int n = built.angles.length;
-                        double[] angles = aim.angles;
-                        if (angles == null || angles.length != n) {
-                            angles = built.angles.clone();
-                            aim.angles = angles;
-                        }
-                        for (int i = 0; i < n; i++) {
-                            angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
-                        }
-                        System.arraycopy(angles, 0, built.angles, 0, n);
-                        if (built.wobble != null) {
-                            Arrays.fill(built.wobble, 0.0D);
-                        }
-                        if (built.wobbleRate != null) {
-                            Arrays.fill(built.wobbleRate, 0.0D);
-                        }
-                        built.freedom = 0.0D;
-                        ACTIVE_AIMED.add(leg);
+                        double nearestSq = toolNearestDistanceSq(built, toolPoints, solved, target);
+                        engaged = WalkerMiningRules.toolReach(nearestSq, aim.toolEngaged);
+                    }
+                    if (!engaged) {
+                        // Out of reach: give the arm back to Let it Walk's normal
+                        // hanging and swinging motion.
+                        aim.toolEngaged = false;
+                        aim.angles = null;
                         continue;
                     }
+                    aim.toolEngaged = true;
+                    int n = built.angles.length;
+                    double[] angles = aim.angles;
+                    if (angles == null || angles.length != n) {
+                        angles = built.angles.clone();
+                        aim.angles = angles;
+                    }
+                    for (int i = 0; i < n; i++) {
+                        angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
+                    }
+                    System.arraycopy(angles, 0, built.angles, 0, n);
+                    if (built.wobble != null) {
+                        Arrays.fill(built.wobble, 0.0D);
+                    }
+                    if (built.wobbleRate != null) {
+                        Arrays.fill(built.wobbleRate, 0.0D);
+                    }
+                    built.freedom = 0.0D;
+                    ACTIVE_AIMED.add(leg);
+                    TOOL_ENGAGED.add(leg);
+                    continue;
                 }
             }
             if (aim.dead) {
@@ -198,8 +213,8 @@ public final class WalkerArmAim {
             double[] solved = solve(built, leg, info.restCenter, facingRest, target,
                     leg.armBase, aim.angles, muzzle);
             if (solved == null || !allFinite(solved)
-                    || (!toolHand && orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
-                    > SOLVED_AIM_LIMIT)) {
+                    || orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
+                    > SOLVED_AIM_LIMIT) {
                 // Dead zone for this arm (target outside its joint limits or solver
                 // failure): latch the direction, discard the aim pose and let stock
                 // arm motion run instead of forcing/twitching the model.
@@ -276,6 +291,14 @@ public final class WalkerArmAim {
      */
     public static boolean isActivelyAiming(LegRuntime leg) {
         return leg != null && ACTIVE_AIMED.contains(leg);
+    }
+
+    /**
+     * @return true when a borehead tool hand is currently within pressing range
+     *         of the crosshair and the positional IK has taken over its arm
+     */
+    public static boolean isToolEngaged(LegRuntime leg) {
+        return leg != null && TOOL_ENGAGED.contains(leg);
     }
 
     /**
@@ -703,6 +726,27 @@ public final class WalkerArmAim {
         return angles;
     }
 
+    /** Squared distance from the closest solved cutter front to the target. */
+    private static double toolNearestDistanceSq(BuiltLeg built, List<double[]> toolPoints,
+                                                double[] angles, double[] target) {
+        int n = angles.length;
+        double[][] pts = new double[n][3];
+        double[][] axes = new double[n][3];
+        double[] p = new double[3];
+        double[] d = new double[3];
+        double[] q = new double[3];
+        double[] unit = {1.0D, 0.0D, 0.0D};
+        double best = Double.MAX_VALUE;
+        for (double[] rest : toolPoints) {
+            kinematics(built, angles, rest, unit, q, d, pts, axes);
+            double dx = target[0] - q[0];
+            double dy = target[1] - q[1];
+            double dz = target[2] - q[2];
+            best = Math.min(best, dx * dx + dy * dy + dz * dz);
+        }
+        return best;
+    }
+
     private static void kinematics(BuiltLeg built, double[] angles, double[] handRest, double[] facingRest,
                                    double[] p, double[] d, double[][] pts, double[][] axes) {
         int n = angles.length;
@@ -975,6 +1019,7 @@ public final class WalkerArmAim {
                 continue;
             }
             ACTIVE_AIMED.remove(leg);
+            TOOL_ENGAGED.remove(leg);
             AIM_STATES.remove(leg);
         }
     }

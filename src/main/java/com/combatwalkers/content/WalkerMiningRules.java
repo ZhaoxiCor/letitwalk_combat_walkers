@@ -51,6 +51,14 @@ public final class WalkerMiningRules {
     public static final double FULL_LOAD_BLOCKS = 27.0D;
     /** How long a full/stalled output pauses before retrying. */
     public static final int STALL_RETRY_TICKS = 20;
+    /**
+     * Tool-hand engagement hysteresis. The nearest cutter front must come this
+     * close to the crosshair point before the arm takes over and presses in;
+     * once engaged it may drift up to the larger release distance before the
+     * arm lets go and returns to stock hanging/swing motion.
+     */
+    public static final double TOOL_ACQUIRE_DISTANCE = 1.75D;
+    public static final double TOOL_RELEASE_DISTANCE = 2.75D;
 
     private WalkerMiningRules() {
     }
@@ -130,6 +138,12 @@ public final class WalkerMiningRules {
         double outside = Math.sqrt(ox * ox + oy * oy + oz * oz);
         double inside = Math.min(Math.max(dx, Math.max(dy, dz)), 0.0D);
         return outside + inside <= 1.0D;
+    }
+
+    /** @param nearestDistanceSq squared distance from the closest cutter front to the target */
+    public static boolean toolReach(double nearestDistanceSq, boolean wasEngaged) {
+        double limit = wasEngaged ? TOOL_RELEASE_DISTANCE : TOOL_ACQUIRE_DISTANCE;
+        return nearestDistanceSq <= limit * limit;
     }
 
 }

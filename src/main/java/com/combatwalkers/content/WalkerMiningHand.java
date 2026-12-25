@@ -235,6 +235,15 @@ public final class WalkerMiningHand {
             runtime.visitedCount = 0;
             return false;
         }
+        // Only cut while the positional IK has actually engaged: if the wheels
+        // cannot press on/near the crosshair target the arm is left to hang and
+        // swing normally, and must not accidentally chew on blocks it touches
+        // down there.
+        if (!WalkerArmAim.isToolEngaged(leg)) {
+            runtime.activeTargets = 0;
+            runtime.visitedCount = 0;
+            return false;
+        }
         if (runtime.supplier == null) {
             runtime.supplier = OffroadMiningBridge.createSupplier(runtime);
         }
