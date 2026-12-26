@@ -33,6 +33,7 @@ public final class CbcCannonMountStation implements WeaponStation {
     public static final float MAX_YAW_DEGREES_PER_TICK = 4.0F;
     public static final float MAX_PITCH_DEGREES_PER_TICK = 3.0F;
     public static final float FIRE_ALIGNMENT_DEGREES = 2.0F;
+    public static final int MAX_AUTOCANNON_POWER = 15;
 
     private final StationId id;
     private final TriggerGroup triggerGroup;
@@ -87,6 +88,9 @@ public final class CbcCannonMountStation implements WeaponStation {
             control.cbw$setFireControlTakeover(true);
             changed = true;
         }
+        // Native autocannons require a positive breech firing-rate even though
+        // our station, not CBC's redstone/tick path, decides the trigger.
+        silenceAutocannon(mount, cannon);
 
         AimIntent aim = context.aimIntent();
         Vec3 target = aim.pointOrNull();
@@ -104,6 +108,11 @@ public final class CbcCannonMountStation implements WeaponStation {
         }
         if (control.cbw$controlledAimErrorDegrees(target) > FIRE_ALIGNMENT_DEGREES) {
             return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+        }
+        if (head.family() == CbcCannonHeadClassifier.Family.AUTOCANNON) {
+            // onRedstoneUpdate on an autocannon only assigns breech fire rate;
+            // our mount mixin blocks external redstone, not this internal call.
+            cannon.onRedstoneUpdate(context.level(), mount.getContraption(), true, MAX_AUTOCANNON_POWER, mount);
         }
         boolean invoked = control.cbw$fireAuthorizedShot();
         if (!invoked) {
@@ -125,12 +134,27 @@ public final class CbcCannonMountStation implements WeaponStation {
         return entity.getContraption() instanceof AbstractMountedCannonContraption cannon ? cannon : null;
     }
 
+    private void silenceAutocannon(CannonMountBlockEntity mount, AbstractMountedCannonContraption cannon) {
+        if (head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
+            return;
+        }
+        if (mount.getContraption() != null && mount.getContraption().level() instanceof ServerLevel server) {
+            cannon.onRedstoneUpdate(server, mount.getContraption(), true, 0, mount);
+        }
+    }
+
     @Override
     public void onDetached(WalkerCoreBlockEntity core) {
         if (core.getLevel() == null || core.getLevel().isClientSide) {
             return;
         }
         if (core.getLevel().getBlockEntity(mountPos) instanceof CbcFireControlMount control) {
+            if (core.getLevel().getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount) {
+                AbstractMountedCannonContraption cannon = liveCannon(mount);
+                if (cannon != null) {
+                    silenceAutocannon(mount, cannon);
+                }
+            }
             control.cbw$setFireControlTakeover(false);
         }
     }

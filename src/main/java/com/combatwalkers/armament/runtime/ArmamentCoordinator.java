@@ -141,7 +141,9 @@ public final class ArmamentCoordinator {
         private final TriggerTracker triggers = new TriggerTracker();
         private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
-        private static final int MOUNT_SCAN_INTERVAL_TICKS = 10;
+        // Mount discovery walks Sable hulls/limbs, so keep it much slower than
+        // hand discovery. The first tick still scans immediately.
+        private static final int MOUNT_SCAN_INTERVAL_TICKS = 40;
         private int mountScanCooldown;
 
         void tick(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,

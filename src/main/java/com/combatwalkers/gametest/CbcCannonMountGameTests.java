@@ -2,7 +2,15 @@ package com.combatwalkers.gametest;
 
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
+import com.combatwalkers.armament.contract.AimIntent;
+import com.combatwalkers.armament.contract.StationId;
+import com.combatwalkers.armament.contract.StationTickContext;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.armament.contract.TriggerIntent;
+import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -14,6 +22,17 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBarrelBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AutocannonBreechBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlock;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.items.IItemHandler;
 
 import static com.combatwalkers.ModRegistry.MOD_ID;
 
@@ -21,6 +40,13 @@ import static com.combatwalkers.ModRegistry.MOD_ID;
 @PrefixGameTestTemplate(false)
 public final class CbcCannonMountGameTests {
     private CbcCannonMountGameTests() {
+    }
+
+    private static class TestWalkerCore extends WalkerCoreBlockEntity {
+        private TestWalkerCore(BlockPos pos) {
+            super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos,
+                    dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
+        }
     }
 
     @GameTest(template = "chair_test", batch = "cbc_mount_turret")
@@ -100,5 +126,112 @@ public final class CbcCannonMountGameTests {
             return;
         }
         h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_mount_turret")
+    public static void nativeAutocannonAssemblesAndClassifiesFromRealContraption(GameTestHelper h) {
+        var level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_barrel"));
+        var spring = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_recoil_spring"));
+        var breech = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_breech"));
+        var mountBlock = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cannon_mount"));
+        // Muzzle -> breech, all pointing along the firing axis.
+        level.setBlock(mountPos.offset(-2, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(-1, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(0, 2, 0), spring.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing)
+                .setValue(AutocannonBreechBlock.HANDLE, false), 3);
+        for (int dx = -2; dx <= 1; dx++) {
+            AutocannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        if (!(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)) {
+            h.fail("mount block entity missing");
+            return;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            h.fail("native autocannon assembly failed: "
+                    + mount.getLastAssemblyException().component.getString());
+            return;
+        }
+        var head = CbcCannonHeadClassifier.classify(auto);
+        if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
+                || head.barrelLength() != 2 || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
+            h.fail("assembled autocannon classification mismatch: " + head);
+            return;
+        }
+        ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 5);
+        ItemStack remainder = auto.insertItemIntoCannon(ammo, false);
+        IItemHandler storage = auto.getItemStorage();
+        if (storage == null || !remainder.isEmpty() || ammoCount(auto) != 5) {
+            h.fail("could not load real autocannon breech: remainder=" + remainder + " count="
+                    + ammoCount(auto));
+            return;
+        }
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (!access.convertToCombatWalker()) {
+            h.fail("could not convert mounted turret test walker");
+            return;
+        }
+        CbcCannonMountStation station = new CbcCannonMountStation(new StationId("test_cbc_mount"),
+                TriggerGroup.PRIMARY, mount, head);
+        CbcFireControlMount control = (CbcFireControlMount) mount;
+        // Off-axis and elevated relative to the initial west-facing barrel,
+        // so success requires real powered yaw and pitch rather than firing
+        // along the assembly's starting direction.
+        Vec3 target = mount.getContraption().position().add(-8.0D, 3.0D, 4.0D);
+        StationTickContext context = new StationTickContext(level, core, access, level.getGameTime(),
+                new AimIntent.Direct(target));
+        TriggerIntent denied = new TriggerIntent(TriggerGroup.PRIMARY, true, true, false, true, false);
+        TriggerIntent authorized = new TriggerIntent(TriggerGroup.PRIMARY, true, true, false, true, true);
+        h.startSequence().thenExecuteFor(6, () -> station.tick(context, denied)).thenExecute(() -> {
+            if (!control.cbw$isFireControlTakeover() || ammoCount(auto) != 5) {
+                h.fail("unauthorized mounted turret fired or failed to take exclusive control");
+                return;
+            }
+        }).thenExecuteFor(35, () -> station.tick(context, authorized)).thenExecute(() -> {
+            int remaining = ammoCount(auto);
+            float error = control.cbw$controlledAimErrorDegrees(target);
+            if (!control.cbw$isFireControlTakeover() || !mount.isRunning() || remaining >= 5 || error > 2.0F) {
+                h.fail("powered autocannon did not aim and consume native ammunition: remaining=" + remaining
+                        + " error=" + error + " running=" + mount.isRunning());
+                return;
+            }
+            // Controlled redstone cannot disassemble the live gun or drive firing.
+            mount.onRedstoneUpdate(false, true, true, false, 15);
+            if (!mount.isRunning() || !control.cbw$isFireControlTakeover()) {
+                h.fail("redstone interfered with a controlled assembled cannon");
+                return;
+            }
+            station.onDetached(core);
+            if (control.cbw$isFireControlTakeover()) {
+                h.fail("detaching live turret did not release takeover");
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    private static int ammoCount(MountedAutocannonContraption auto) {
+        return auto.presentBlockEntities.get(auto.getStartPos()) instanceof AbstractAutocannonBreechBlockEntity breech
+                ? breech.getInputBuffer().size() : -1;
     }
 }
