@@ -63,4 +63,20 @@ public interface WalkerFirearm {
     default float explosionDamage(ItemStack stack) {
         return 0.0F;
     }
+
+    /**
+     * Projectile speed in blocks per tick for assist lead. Zero means the
+     * weapon is hitscan and should aim at the target's current point.
+     */
+    default double projectileSpeed(ItemStack stack) {
+        return 0.0D;
+    }
+
+    /**
+     * Spread and recoil profile applied to a fully authorized shot, after the
+     * aim/alignment checks have passed. Non-firearms inherit no dispersion.
+     */
+    default WeaponDispersion dispersion(ItemStack stack) {
+        return WeaponDispersion.NONE;
+    }
 }

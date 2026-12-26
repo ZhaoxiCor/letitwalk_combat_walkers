@@ -28,6 +28,7 @@ public final class ClientSetup {
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onPlayerTurn);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onInteraction);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onRenderGuiLayer);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHud::onRenderLevel);
     }
 
     private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {

@@ -8,6 +8,7 @@ import net.minecraft.world.item.TooltipFlag;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Predicate;
 
 /**
@@ -27,10 +28,12 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
     private final float explosionRadius;
     private final float explosionDamage;
     private final double muzzleOffset;
+    private final WeaponDispersion dispersion;
 
     protected TrainingHandWeaponItem(Properties properties, Item ammoItem, int magazineSize,
                                      int fireIntervalTicks, int reloadTicks, float damage,
-                                     float explosionRadius, float explosionDamage, double muzzleOffset) {
+                                     float explosionRadius, float explosionDamage, double muzzleOffset,
+                                     WeaponDispersion dispersion) {
         super(properties);
         this.ammoItem = ammoItem;
         this.magazineSize = magazineSize;
@@ -40,6 +43,7 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         this.explosionRadius = explosionRadius;
         this.explosionDamage = explosionDamage;
         this.muzzleOffset = muzzleOffset;
+        this.dispersion = dispersion;
     }
 
     @Override
@@ -102,6 +106,11 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         return explosionDamage;
     }
 
+    @Override
+    public WeaponDispersion dispersion(ItemStack stack) {
+        return dispersion;
+    }
+
     public Item ammoItem() {
         return ammoItem;
     }
@@ -114,10 +123,30 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.stats",
                 magazineSize, String.format("%.1f", damage),
                 String.format("%.2f", fireIntervalTicks / 20.0D), reloadTicks).withStyle(ChatFormatting.DARK_GRAY));
+        if (dispersion.hasDispersion()) {
+            tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.dispersion",
+                    fmt(dispersion.stableSpreadDegrees())).withStyle(ChatFormatting.GRAY));
+            tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.bloom",
+                    fmt(dispersion.bloomPerShotDegrees()), fmt(dispersion.maxBloomDegrees()),
+                    fmt(dispersion.maxSpreadDegrees())).withStyle(ChatFormatting.GRAY));
+            tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.recoil",
+                    fmt(dispersion.recoilPerShotDegrees()), fmt(dispersion.maxRecoilDegrees()),
+                    dispersion.recoveryDelayTicks(), fmt(dispersion.recoveryDegreesPerTick()))
+                    .withStyle(ChatFormatting.GRAY));
+        }
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.power",
                 String.format("%.3f", energyPerShot(stack)), String.format("%.3f", heatPerShot(stack)))
                 .withStyle(ChatFormatting.DARK_GRAY));
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.direction")
                 .withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    private static String fmt(double value) {
+        String text = String.format(Locale.ROOT, "%.3f", value);
+        int dot = text.indexOf('.');
+        while (dot >= 0 && text.length() - dot > 3 && text.endsWith("0")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return text;
     }
 }

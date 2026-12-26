@@ -123,6 +123,21 @@ public final class CombatWalkerState {
         return maxPowerGrid;
     }
 
+    /**
+     * Replaces admitted equipment loads with the coordinator's current
+     * reservations. Derived from installed stations, never consumed per shot.
+     *
+     * @return true when either load changed
+     */
+    public boolean setLoadReservations(double cpuLoad, double powerGridLoad) {
+        double nextCpu = Double.isFinite(cpuLoad) ? Math.max(0.0D, Math.min(cpuLoad, maxCpu)) : 0.0D;
+        double nextGrid = Double.isFinite(powerGridLoad) ? Math.max(0.0D, Math.min(powerGridLoad, maxPowerGrid)) : 0.0D;
+        boolean changed = Math.abs(cpu - nextCpu) > EPSILON || Math.abs(powerGrid - nextGrid) > EPSILON;
+        cpu = nextCpu;
+        powerGrid = nextGrid;
+        return changed;
+    }
+
     public double heat() {
         return heat;
     }

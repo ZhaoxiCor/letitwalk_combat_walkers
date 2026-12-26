@@ -1,0 +1,681 @@
+package com.combatwalkers.armament.runtime;
+
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
+import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.contract.ActivationMode;
+import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.StationReadout;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlock;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBarrelBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AutocannonBreechBlock;
+
+import java.util.List;
+
+import static com.combatwalkers.ModRegistry.MOD_ID;
+
+/**
+ * Drives the real mounted-station runtime every tick against a real assembled
+ * CBC autocannon. Lifecycle revisions are the only mounted-station update
+ * source; unchanged revisions must not resolve or replace stations.
+ */
+@GameTestHolder(MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class MountedStationRuntimeGameTests {
+    private static final double EPS = 1.0E-6D;
+    private static final double EXPECTED_CPU = 1.2D;
+    private static final double EXPECTED_PG = 1.4D;
+
+    private MountedStationRuntimeGameTests() {
+    }
+
+    private static class TestWalkerCore extends WalkerCoreBlockEntity {
+        private TestWalkerCore(BlockPos pos) {
+            super(dev.letitwalk.ModContent.WALKER_CORE_BE.get(), pos,
+                    dev.letitwalk.ModContent.WALKER_CORE.get().defaultBlockState());
+        }
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_mount_turret", timeoutTicks = 400)
+    public static void mountedTurretStaysTakenOverLoadedAndAimingBetweenScans(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_barrel"));
+        var spring = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_recoil_spring"));
+        var breech = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_breech"));
+        var mountBlock = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cannon_mount"));
+        level.setBlock(mountPos.offset(-2, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(-1, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(0, 2, 0), spring.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing)
+                .setValue(AutocannonBreechBlock.HANDLE, false), 3);
+        for (int dx = -2; dx <= 1; dx++) {
+            AutocannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        if (!(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)
+                || !(mount instanceof CbcFireControlMount control)) {
+            h.fail("real CBC cannon mount with fire-control bridge missing");
+            return;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            h.fail("native autocannon assembly failed: "
+                    + mount.getLastAssemblyException().component.getString());
+            return;
+        }
+        ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 5);
+        ItemStack remainder = auto.insertItemIntoCannon(ammo, false);
+        if (!remainder.isEmpty() || ammoCount(auto) != 5) {
+            h.fail("could not load real autocannon breech: remainder=" + remainder + " count="
+                    + ammoCount(auto));
+            return;
+        }
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (!access.convertToCombatWalker()) {
+            h.fail("could not convert mounted turret runtime test walker");
+            return;
+        }
+        WalkerWeaponState weapon = access.getOrCreateWeaponState();
+        if (weapon == null) {
+            h.fail("weapon state missing for mounted turret runtime test");
+            return;
+        }
+        access.setFireControlArmed(true);
+        boolean[] discoverable = {true};
+        long[] lifecycleRevision = {1L};
+        int[] resolutions = {0};
+        CbcCannonMountStationFactory factory = new CbcCannonMountStationFactory();
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(ignored -> lifecycleRevision[0],
+                context -> {
+                    resolutions[0]++;
+                    return discoverable[0] ? factory.createStations(level, List.of(mountPos)) : List.of();
+                });
+        Vec3 pivot = mount.getContraption().position();
+        Vec3 targetA = pivot.add(-8.0D, 3.0D, 4.0D);
+        Vec3 targetB = pivot.add(-8.0D, 3.0D, -4.0D);
+
+        var sequence = h.startSequence();
+        // Tick 0 consumes the initial assembly event and discovers the native autocannon.
+        sequence.thenExecute(() -> {
+            tickTurret(h, runtime, mount, core, access, weapon, targetA, false, "initial scan");
+        }).thenExecuteFor(39, () -> {
+            // Ticks 1..39 have no lifecycle change. The same station must stay
+            // attached, exclusively taken over, and charged every tick.
+            tickTurret(h, runtime, mount, core, access, weapon, targetA, false, "between scans");
+        }).thenExecute(() -> {
+            assertContinuouslyControlled(h, mount, access, "after first 40 tick window");
+            float errorA = control.cbw$controlledAimErrorDegrees(targetA);
+            if (errorA > 2.0F) {
+                h.fail("turret did not keep tracking direct crosshair target A across scan intervals: error="
+                        + errorA);
+                return;
+            }
+            if (ammoCount(auto) != 5) {
+                h.fail("unheld trigger consumed ammunition while tracking: " + ammoCount(auto));
+            }
+        }).thenExecute(() -> {
+            // A repeated lifecycle notification with unchanged configuration
+            // must retain the live adapter, while the crosshair target changes.
+            lifecycleRevision[0]++;
+            tickTurret(h, runtime, mount, core, access, weapon, targetB, false, "second scan");
+        }).thenExecuteFor(29, () -> {
+            tickTurret(h, runtime, mount, core, access, weapon, targetB, false, "retargeting");
+        }).thenExecute(() -> {
+            assertContinuouslyControlled(h, mount, access, "after retargeting");
+            float errorB = control.cbw$controlledAimErrorDegrees(targetB);
+            if (errorB > 2.0F) {
+                h.fail("turret did not follow the pilot's updated crosshair target B: error=" + errorB);
+                return;
+            }
+            if (ammoCount(auto) != 5) {
+                h.fail("turret consumed ammunition without trigger while retargeting: " + ammoCount(auto));
+            }
+        }).thenExecuteFor(10, () -> {
+            tickTurret(h, runtime, mount, core, access, weapon, targetB, false, "external redstone probe");
+            // Native assembly/disassembly and fire input on every non-scan tick.
+            mount.onRedstoneUpdate(false, true, true, false, 15);
+            if (!mount.isRunning() || !control.cbw$isFireControlTakeover() || ammoCount(auto) != 5) {
+                h.fail("external redstone escaped exclusive control: running=" + mount.isRunning()
+                        + " takeover=" + control.cbw$isFireControlTakeover() + " ammo=" + ammoCount(auto));
+            }
+        }).thenExecuteFor(35, () -> {
+            tickTurret(h, runtime, mount, core, access, weapon, targetB, true, "held trigger");
+            if (!control.cbw$isFireControlTakeover()) {
+                h.fail("held trigger lost exclusive takeover between scans");
+            }
+        }).thenExecute(() -> {
+            assertContinuouslyControlled(h, mount, access, "after firing");
+            if (ammoCount(auto) >= 5) {
+                h.fail("authorized continuously tracked autocannon did not consume native ammunition: "
+                        + ammoCount(auto));
+            }
+            // Stop asking the station to fire, then simulate the mount leaving
+            // the walker's discovered set. Release may wait for the next scan,
+            // but reservations and takeover must clear once it is seen gone.
+            discoverable[0] = false;
+            lifecycleRevision[0]++;
+            mount.getYawInterface().setSpeed(0.0F);
+            mount.getPitchInterface().setSpeed(0.0F);
+        }).thenExecuteFor(45, () -> {
+            long now = level.getGameTime();
+            access.setAimTarget(targetB, now);
+            access.setFireHeld(false, false, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (control.cbw$isFireControlTakeover()) {
+                if (!mount.isRunning() || state == null
+                        || Math.abs(state.cpu() - EXPECTED_CPU) > EPS
+                        || Math.abs(state.powerGrid() - EXPECTED_PG) > EPS) {
+                    h.fail("still-attached turret must keep full CPU/PG reservation and stay running");
+                }
+            } else if (state == null || state.cpu() > EPS || state.powerGrid() > EPS || !mount.isRunning()) {
+                h.fail("released turret leaked CPU/PG or broke the native mount: cpu="
+                        + (state == null ? "null" : state.cpu()) + " pg="
+                        + (state == null ? "null" : state.powerGrid()) + " running=" + mount.isRunning());
+            }
+        }).thenExecute(() -> {
+            CombatWalkerState state = access.getCombatWalkerState();
+            if (control.cbw$isFireControlTakeover() || state == null
+                    || state.cpu() > EPS || state.powerGrid() > EPS) {
+                h.fail("removed turret was not detached at the next scan: takeover="
+                        + control.cbw$isFireControlTakeover() + " cpu="
+                        + (state == null ? "null" : state.cpu()) + " pg="
+                        + (state == null ? "null" : state.powerGrid()));
+                return;
+            }
+            if (resolutions[0] != 3) {
+                h.fail("mounted station resolver ran without lifecycle changes: " + resolutions[0]);
+                return;
+            }
+            runtime.detachAll(core);
+            h.succeed();
+        });
+    }
+
+    private static void tickTurret(GameTestHelper h, ArmamentCoordinator.Runtime runtime,
+                                   CannonMountBlockEntity mount, TestWalkerCore core,
+                                   CombatWalkerAccess access, WalkerWeaponState weapon,
+                                   Vec3 target, boolean holdPrimary, String phase) {
+        long now = h.getLevel().getGameTime();
+        access.setAimTarget(target, now);
+        access.setFireHeld(holdPrimary, false, now);
+        runtime.tick(h.getLevel(), core, access, weapon, access.getCombatWalkerState());
+        // Simulate non-zero external kinetic input on both mount axes. While
+        // taken over these shaft speeds must be ignored, not compete with aim.
+        mount.getYawInterface().setSpeed(32.0F);
+        mount.getPitchInterface().setSpeed(32.0F);
+        if (mount.getYawInterface().getSpeed() == 0.0F || mount.getPitchInterface().getSpeed() == 0.0F) {
+            h.fail("external shaft speed probe was not retained during " + phase);
+        }
+        assertContinuouslyControlled(h, mount, access, phase);
+    }
+
+    private static void assertContinuouslyControlled(GameTestHelper h, CannonMountBlockEntity mount,
+                                                     CombatWalkerAccess access, String phase) {
+        if (!(mount instanceof CbcFireControlMount control)) {
+            h.fail("CBC mount bridge disappeared during " + phase + " at " + mount.getBlockPos());
+            return;
+        }
+        CombatWalkerState state = access.getCombatWalkerState();
+        if (!mount.isRunning() || !control.cbw$isFireControlTakeover() || state == null
+                || Math.abs(state.cpu() - EXPECTED_CPU) > EPS
+                || Math.abs(state.powerGrid() - EXPECTED_PG) > EPS) {
+            h.fail("mounted turret state did not persist during " + phase
+                    + ": running=" + mount.isRunning()
+                    + " takeover=" + control.cbw$isFireControlTakeover()
+                    + " cpu=" + (state == null ? "null" : state.cpu())
+                    + " pg=" + (state == null ? "null" : state.powerGrid()));
+        }
+    }
+
+    private record Rig(CannonMountBlockEntity mount, CbcFireControlMount control,
+                       MountedAutocannonContraption auto) {
+    }
+
+    @Nullable
+    private static Rig placeAssembledAutocannon(GameTestHelper h, BlockPos mountPos) {
+        ServerLevel level = h.getLevel();
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_barrel"));
+        var spring = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_recoil_spring"));
+        var breech = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_breech"));
+        var mountBlock = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cannon_mount"));
+        level.setBlock(mountPos.offset(-2, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(-1, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(0, 2, 0), spring.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing)
+                .setValue(AutocannonBreechBlock.HANDLE, false), 3);
+        for (int dx = -2; dx <= 1; dx++) {
+            AutocannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        if (!(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)
+                || !(mount instanceof CbcFireControlMount control)) {
+            return null;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            return null;
+        }
+        return new Rig(mount, control, auto);
+    }
+
+    @Nullable
+    private static TestWalkerCore combatCore(GameTestHelper h, ServerLevel level) {
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            return null;
+        }
+        access.setFireControlArmed(true);
+        return core;
+    }
+
+    private static ItemStack autocannonCartridges(int count) {
+        return new ItemStack(BuiltInRegistries.ITEM.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), count);
+    }
+
+    private static boolean refillAutocannon(MountedAutocannonContraption auto) {
+        auto.insertItemIntoCannon(autocannonCartridges(5), false);
+        return ammoCount(auto) == 5;
+    }
+
+    private static void armamentTick(ArmamentCoordinator.Runtime runtime, ServerLevel level, TestWalkerCore core,
+                                     CombatWalkerAccess access, WalkerWeaponState weapon, Vec3 target, int mask) {
+        long now = level.getGameTime();
+        access.setAimTarget(target, now);
+        access.setPilotTriggerMask(mask, now);
+        runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+    }
+
+    /**
+     * Dedicated far-away sky lane so the assisted lock's line-of-sight clip
+     * cannot hit blocks of neighbouring GameTest templates. The slot is
+     * exclusive to this test; Sable tests use slots 88/96/97.
+     */
+    private static BlockPos prepareAssistedAimArena(ServerLevel level) {
+        BlockPos pad = new BlockPos(98 * 96, 100, 0);
+        for (int cx = pad.getX() - 32 >> 4; cx <= pad.getX() + 48 >> 4; cx++) {
+            for (int cz = pad.getZ() - 32 >> 4; cz <= pad.getZ() + 96 >> 4; cz++) {
+                level.setChunkForced(cx, cz, true);
+            }
+        }
+        for (int x = -24; x <= 16; x++) {
+            for (int z = -8; z <= 56; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y <= 72; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        return pad;
+    }
+
+    /**
+     * Production coordinator + real assembled autocannon: a moving assisted
+     * lock is routed to the station, the turret converges (<= 2 degrees) on the
+     * predicted lead point while aiming at the lock point alone would not pass,
+     * and turning assist off returns to the direct crosshair target. No client
+     * code is involved.
+     */
+    @GameTest(template = "chair_test", batch = "cbc_mount_runtime", timeoutTicks = 320)
+    public static void assistedAimLeadsMovingAutocannonTargetAndDirectAimRestoresCrosshair(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos mountPos = prepareAssistedAimArena(level).offset(8, 1, 8);
+        Rig rig = placeAssembledAutocannon(h, mountPos);
+        if (rig == null) {
+            h.fail("could not assemble real autocannon rig for assisted lead test");
+            return;
+        }
+        // The fixture starts empty; load the native queue so "all ammunition kept" is actually observable.
+        if (!refillAutocannon(rig.auto())) {
+            h.fail("could not load real autocannon breech for assisted lead test: count=" + ammoCount(rig.auto()));
+            return;
+        }
+        TestWalkerCore core = combatCore(h, level);
+        if (core == null) {
+            h.fail("could not prepare combat walker core for assisted lead test");
+            return;
+        }
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        WalkerWeaponState weapon = access.getWeaponState();
+        if (weapon == null) {
+            h.fail("weapon state missing for assisted lead test");
+            return;
+        }
+        CbcCannonHeadClassifier.Head head = CbcCannonHeadClassifier.classify(rig.auto());
+        if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
+                || !(head.autocannonLeadSpeed() > 1.0D)) {
+            h.fail("assisted lead test needs a classified autocannon with a resolved muzzle speed: " + head);
+            return;
+        }
+        access.setAssistAimEnabled(true);
+        CbcCannonMountStationFactory factory = new CbcCannonMountStationFactory();
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(ignored -> 1L,
+                context -> factory.createStations(level, List.of(mountPos), weapon));
+        Vec3 pivot = rig.mount().getContraption().position();
+        Vec3 startCenter = pivot.add(-14.0D, 4.0D, 0.0D);
+        Vec3 pilotEye = startCenter.add(0.0D, 55.0D, 0.0D);
+        Cow cow = EntityType.COW.create(level);
+        if (cow == null) {
+            h.fail("could not create moving assist target");
+            return;
+        }
+        cow.setNoAi(true);
+        cow.setNoGravity(true);
+        cow.setSilent(true);
+        cow.setPos(startCenter.x, startCenter.y - cow.getBbHeight() / 2.0D, startCenter.z);
+        if (!level.addFreshEntity(cow)) {
+            h.fail("could not spawn moving assist target");
+            return;
+        }
+        double travelPerTick = 0.6D;
+        int leadTicks = 50;
+        int directTicks = 55;
+        Vec3 directDistraction = pivot.add(24.0D, 8.0D, -24.0D);
+        Vec3 directTarget = pivot.add(-8.0D, 3.0D, 4.0D);
+        int[] step = {0};
+        var sequence = h.startSequence();
+        sequence.thenExecuteFor(leadTicks, () -> {
+            long now = level.getGameTime();
+            Vec3 center = startCenter.add(0.0D, 0.0D, travelPerTick * step[0]++);
+            cow.setPos(center.x, center.y - cow.getBbHeight() / 2.0D, center.z);
+            Vec3 visibleCenter = cow.getBoundingBox().getCenter();
+            Vec3 look = visibleCenter.subtract(pilotEye).normalize();
+            access.setPilotAimInput(pilotEye, look, null, now);
+            // The direct crosshair points elsewhere on purpose: only the lock may steer the turret.
+            access.setAimTarget(directDistraction, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        }).thenExecute(() -> {
+            long now = level.getGameTime();
+            AssistAimState assist = access.getAssistAimState(now);
+            if (assist == null) {
+                h.fail("moving target was not locked by the production assist tracker");
+                return;
+            }
+            Vec3 lockPoint = assist.aimPoint();
+            Vec3 predicted = assist.aimPointFor(head.autocannonLeadSpeed());
+            Vec3 cowCenter = cow.getBoundingBox().getCenter();
+            double leadOffset = predicted.distanceTo(lockPoint);
+            float errorPredicted = rig.control().cbw$controlledAimErrorDegrees(predicted);
+            float errorLockPoint = rig.control().cbw$controlledAimErrorDegrees(lockPoint);
+            float errorDirect = rig.control().cbw$controlledAimErrorDegrees(directDistraction);
+            if (assist.velocityPerTick().length() < 0.3D || leadOffset < 1.0D
+                    || lockPoint.distanceTo(cowCenter) > 1.0E-3D) {
+                h.fail("assist lock did not produce a moving, led target: velocity=" + assist.velocityPerTick()
+                        + " leadOffset=" + leadOffset + " lockError=" + lockPoint.distanceTo(cowCenter));
+                return;
+            }
+            if (errorPredicted > 2.0F) {
+                h.fail("assisted autocannon did not converge to the predicted aim point: error=" + errorPredicted
+                        + " lockError=" + errorLockPoint + " predicted=" + predicted + " lock=" + lockPoint);
+                return;
+            }
+            if (errorLockPoint <= 2.0F || errorDirect <= 2.0F) {
+                h.fail("assisted lead/routing was not observable: errorLockPoint=" + errorLockPoint
+                        + " errorDirect=" + errorDirect + " leadOffset=" + leadOffset);
+                return;
+            }
+            if (!rig.mount().isRunning() || !rig.control().cbw$isFireControlTakeover()
+                    || ammoCount(rig.auto()) != 5) {
+                h.fail("assisted aiming without a trigger must keep takeover and all ammunition: ammo="
+                        + ammoCount(rig.auto()));
+                return;
+            }
+            // Direct fallback: assist off clears the assisted state and aims at the crosshair point again.
+            access.setAssistAimEnabled(false);
+            cow.discard();
+        }).thenExecuteFor(directTicks, () -> {
+            long now = level.getGameTime();
+            access.setAimTarget(directTarget, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        }).thenExecute(() -> {
+            long now = level.getGameTime();
+            float errorDirect = rig.control().cbw$controlledAimErrorDegrees(directTarget);
+            if (access.getAssistAimState(now) != null) {
+                h.fail("disabling assist aim did not clear the assisted lock state");
+                return;
+            }
+            if (errorDirect > 2.0F) {
+                h.fail("direct aim after assist-off did not converge back to the crosshair point: error="
+                        + errorDirect);
+                return;
+            }
+            if (!rig.mount().isRunning() || !rig.control().cbw$isFireControlTakeover()
+                    || ammoCount(rig.auto()) != 5) {
+                h.fail("direct aim after assisted tracking broke the live mount or consumed ammunition");
+                return;
+            }
+            runtime.detachAll(core);
+            h.succeed();
+        });
+    }
+
+    /**
+     * Production-style runtime driven with a real assembled autocannon and the
+     * state-aware station factory. A cannonConfigRevision change alone must
+     * refresh discovery; binding changes rebuild the station and clear toggle
+     * latches, while a filter-only change refreshes the candidates yet keeps
+     * the cached station instance and its active autonomous latch.
+     */
+    @GameTest(template = "chair_test", batch = "cbc_mount_runtime", timeoutTicks = 520)
+    public static void cannonConfigRevisionRebuildsStationsAndKeepsLatchesOnFilterOnlyChange(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Rig rig = placeAssembledAutocannon(h, mountPos);
+        if (rig == null) {
+            h.fail("could not assemble real autocannon rig for config revision test");
+            return;
+        }
+        if (!refillAutocannon(rig.auto())) {
+            h.fail("could not load real autocannon breech: count=" + ammoCount(rig.auto()));
+            return;
+        }
+        TestWalkerCore core = combatCore(h, level);
+        if (core == null) {
+            h.fail("could not prepare combat walker core for config revision test");
+            return;
+        }
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        WalkerWeaponState weapon = access.getWeaponState();
+        if (weapon == null) {
+            h.fail("weapon state missing for config revision test");
+            return;
+        }
+        CbcCannonMountStationFactory factory = new CbcCannonMountStationFactory();
+        int[] resolutions = {0};
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(ignored -> 1L, context -> {
+            resolutions[0]++;
+            return factory.createStations(level, List.of(mountPos), weapon);
+        });
+        Vec3 pivot = rig.mount().getContraption().position();
+        Vec3 target = pivot.add(-8.0D, 3.0D, 4.0D);
+        String stationKey = "cbc_mount:" + mountPos.asLong();
+        String nameKey = "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron";
+        StationReadout followReadout = new StationReadout(stationKey, nameKey, List.of("2"),
+                TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
+        StationReadout autoReadout = new StationReadout(stationKey, nameKey, List.of("2"),
+                TriggerGroup.AUTONOMOUS_3, ActivationMode.TOGGLE, false);
+        StationReadout auto2Readout = new StationReadout(stationKey, nameKey, List.of("2"),
+                TriggerGroup.AUTONOMOUS_2, ActivationMode.TOGGLE, false);
+        int autoBit = TriggerGroup.AUTONOMOUS_3.bit();
+        var sequence = h.startSequence();
+        // Phase 0: initial discovery (both revisions are seen for the first time in one refresh).
+        sequence.thenExecute(() -> {
+            armamentTick(runtime, level, core, access, weapon, target, 0);
+            ArmamentReadout readout = access.getArmamentReadout();
+            if (resolutions[0] != 1 || readout == null || readout.stations().size() != 1
+                    || !followReadout.equals(readout.stations().get(0))
+                    || readout.followers(TriggerGroup.PRIMARY).size() != 1
+                    || !readout.followers(TriggerGroup.SECONDARY).isEmpty()
+                    || weapon.cannonConfigRevision() != 0L
+                    || !rig.mount().isRunning() || !rig.control().cbw$isFireControlTakeover()) {
+                h.fail("initial discovery must expose the default FOLLOW_LEFT/PRIMARY/HOLD follower readout: "
+                        + readout + " resolutions=" + resolutions[0]);
+            }
+        });
+        // Unchanged revisions: no further refresh and no shots without a trigger while aligning.
+        sequence.thenExecuteFor(40, () -> armamentTick(runtime, level, core, access, weapon, target, 0))
+                .thenExecute(() -> {
+                    if (resolutions[0] != 1 || ammoCount(rig.auto()) != 5) {
+                        h.fail("unchanged revisions must not refresh mounted stations or consume ammo: resolutions="
+                                + resolutions[0] + " ammo=" + ammoCount(rig.auto()));
+                    }
+                });
+        // Phase 1: explicit legal binding AUTONOMOUS_3 rebuilds the station; TOGGLE fires while held.
+        sequence.thenExecute(() -> {
+                    if (!weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_3)
+                            || weapon.cannonConfigRevision() != 1L) {
+                        h.fail("saving AUTONOMOUS_3 must bump cannonConfigRevision to 1");
+                    }
+                })
+                .thenExecuteFor(20, () -> armamentTick(runtime, level, core, access, weapon, target, autoBit))
+                .thenExecute(() -> {
+                    ArmamentReadout readout = access.getArmamentReadout();
+                    if (resolutions[0] != 2 || ammoCount(rig.auto()) >= 5
+                            || readout == null || readout.stations().size() != 1
+                            || !autoReadout.equals(readout.stations().get(0))
+                            || !readout.followers(TriggerGroup.PRIMARY).isEmpty()
+                            || weapon.cannonAssignment(mountPos) != FireAssignment.AUTONOMOUS_3) {
+                        h.fail("config revision must rebuild the station and let the held AUTONOMOUS_3 key fire: "
+                                + readout + " resolutions=" + resolutions[0] + " ammo=" + ammoCount(rig.auto()));
+                    }
+                });
+        // Phase 2: rebind to AUTONOMOUS_2 while only the AUTONOMOUS_3 key stays held: latches clear,
+        // the freshly bound TOGGLE station must not fire.
+        sequence.thenExecute(() -> {
+                    if (!refillAutocannon(rig.auto())
+                            || !weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_2)
+                            || weapon.cannonConfigRevision() != 2L) {
+                        h.fail("could not refill/reassign to AUTONOMOUS_2: ammo=" + ammoCount(rig.auto()));
+                    }
+                })
+                .thenExecuteFor(20, () -> armamentTick(runtime, level, core, access, weapon, target, autoBit))
+                .thenExecute(() -> {
+                    ArmamentReadout readout = access.getArmamentReadout();
+                    if (resolutions[0] != 3 || ammoCount(rig.auto()) != 5 || readout == null
+                            || readout.stations().size() != 1 || !auto2Readout.equals(readout.stations().get(0))) {
+                        h.fail("AUTONOMOUS_2 station must not fire while only AUTONOMOUS_3 is held: " + readout
+                                + " resolutions=" + resolutions[0] + " ammo=" + ammoCount(rig.auto()));
+                    }
+                });
+        // Phase 3: rebind back to AUTONOMOUS_3 while the key is still held: the cleared latch must not
+        // be refabricated by the still-held key.
+        sequence.thenExecute(() -> {
+                    if (!weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_3)
+                            || weapon.cannonConfigRevision() != 3L) {
+                        h.fail("rebinding AUTONOMOUS_3 must bump cannonConfigRevision to 3");
+                    }
+                })
+                .thenExecuteFor(20, () -> armamentTick(runtime, level, core, access, weapon, target, autoBit))
+                .thenExecute(() -> {
+                    ArmamentReadout readout = access.getArmamentReadout();
+                    if (resolutions[0] != 4 || ammoCount(rig.auto()) != 5 || readout == null
+                            || !autoReadout.equals(readout.stations().get(0))) {
+                        h.fail("a still-held key must not toggle a freshly rebound AUTONOMOUS_3 station on: "
+                                + readout + " resolutions=" + resolutions[0] + " ammo=" + ammoCount(rig.auto()));
+                    }
+                });
+        // Phase 4: releasing the key and pressing it again toggles the autonomous station on.
+        sequence.thenExecuteFor(2, () -> armamentTick(runtime, level, core, access, weapon, target, 0))
+                .thenExecute(() -> {
+                    if (!refillAutocannon(rig.auto())) {
+                        h.fail("could not refill autocannon before the fresh-press phase");
+                    }
+                })
+                .thenExecuteFor(20, () -> armamentTick(runtime, level, core, access, weapon, target, autoBit))
+                .thenExecute(() -> {
+                    if (resolutions[0] != 4 || ammoCount(rig.auto()) >= 5) {
+                        h.fail("release + fresh AUTONOMOUS_3 press must toggle fire on: resolutions="
+                                + resolutions[0] + " ammo=" + ammoCount(rig.auto()));
+                    }
+                });
+        // Phase 5: a filter-only revision change refreshes the candidate list but keeps the cached
+        // instance and its active latch: with the key released the latched station keeps firing.
+        sequence.thenExecute(() -> {
+                    if (!refillAutocannon(rig.auto())
+                            || !weapon.setCannonAmmoFilter(mountPos, autocannonCartridges(1))
+                            || weapon.cannonConfigRevision() != 4L
+                            || weapon.cannonAmmoFilter(mountPos).getCount() != 1) {
+                        h.fail("saving the cannon filter must bump cannonConfigRevision to 4");
+                    }
+                })
+                .thenExecuteFor(20, () -> armamentTick(runtime, level, core, access, weapon, target, 0))
+                .thenExecute(() -> {
+                    ArmamentReadout readout = access.getArmamentReadout();
+                    if (resolutions[0] != 5 || ammoCount(rig.auto()) >= 5 || readout == null
+                            || readout.stations().size() != 1 || !autoReadout.equals(readout.stations().get(0))
+                            || weapon.cannonAssignment(mountPos) != FireAssignment.AUTONOMOUS_3
+                            || !weapon.cannonAmmoFilter(mountPos).is(autocannonCartridges(1).getItem())) {
+                        h.fail("filter-only revision must refresh (resolutions=5) while keeping the cached station,"
+                                + " its active latch and its binding: ammo=" + ammoCount(rig.auto())
+                                + " resolutions=" + resolutions[0] + " readout=" + readout);
+                        return;
+                    }
+                    runtime.detachAll(core);
+                    h.succeed();
+                });
+    }
+
+    private static int ammoCount(MountedAutocannonContraption auto) {
+        return auto.presentBlockEntities.get(auto.getStartPos()) instanceof AbstractAutocannonBreechBlockEntity breech
+                ? breech.getInputBuffer().size() : -1;
+    }
+}

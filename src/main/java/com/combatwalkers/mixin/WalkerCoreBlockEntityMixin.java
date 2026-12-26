@@ -1,13 +1,17 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
-import com.combatwalkers.content.WalkerWeaponCombat;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
 import dev.ryanhcode.sable.Sable;
@@ -66,14 +70,37 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private Vec3 cbw$aimTarget;
     @Unique
     private long cbw$aimTime = Long.MIN_VALUE;
+    // Transient unified pilot trigger input (PLAN 4.4): 10-bit mask, receive
+    // time, explicit-reset revision and armament display snapshot. None of
+    // these are persisted; a read resets them so a saved game never restores
+    // an auto-fire latch.
     @Unique
-    private boolean cbw$fireLeft;
+    private int cbw$pilotTriggerMask;
     @Unique
-    private boolean cbw$fireRight;
+    private long cbw$pilotTriggerTime = Long.MIN_VALUE;
     @Unique
-    private long cbw$fireTime = Long.MIN_VALUE;
+    private int cbw$triggerResetRevision;
+    @Unique
+    @Nullable
+    private ArmamentReadout cbw$armamentReadout;
     @Unique
     private boolean cbw$fireControlArmed;
+    @Unique
+    private boolean cbw$assistAimEnabled;
+    @Unique
+    @Nullable
+    private Vec3 cbw$pilotAimOrigin;
+    @Unique
+    @Nullable
+    private Vec3 cbw$pilotAimDirection;
+    @Unique
+    @Nullable
+    private UUID cbw$pilotAimPlayer;
+    @Unique
+    private long cbw$pilotAimTime = Long.MIN_VALUE;
+    @Unique
+    @Nullable
+    private AssistAimState cbw$assistAimState;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -369,28 +396,108 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
+    public void setPilotTriggerMask(int mask, long gameTime) {
+        cbw$pilotTriggerMask = mask & CombatWalkerAccess.PILOT_TRIGGER_MASK;
+        cbw$pilotTriggerTime = gameTime;
+    }
+
+    @Override
+    @Unique
+    public int pilotTriggerMask(long gameTime) {
+        if (!cbw$hasReceivedPilotTrigger() || gameTime < cbw$pilotTriggerTime
+                || gameTime - cbw$pilotTriggerTime > CombatWalkerAccess.FIRE_TIMEOUT_TICKS) {
+            return 0;
+        }
+        return cbw$pilotTriggerMask;
+    }
+
+    @Override
+    @Unique
+    public boolean hasFreshPilotTriggerInput(long gameTime) {
+        if (!cbw$hasReceivedPilotTrigger()) {
+            // Nothing recorded since the last reset/read: neutral zero input.
+            return true;
+        }
+        return gameTime >= cbw$pilotTriggerTime
+                && gameTime - cbw$pilotTriggerTime <= CombatWalkerAccess.FIRE_TIMEOUT_TICKS;
+    }
+
+    @Unique
+    private boolean cbw$hasReceivedPilotTrigger() {
+        return cbw$pilotTriggerTime != Long.MIN_VALUE;
+    }
+
+    @Unique
+    private long cbw$currentGameTime() {
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        return self.getLevel() != null ? self.getLevel().getGameTime() : Long.MIN_VALUE;
+    }
+
+    @Override
+    @Unique
+    public void clearPilotTriggers() {
+        cbw$pilotTriggerMask = 0;
+        long now = cbw$currentGameTime();
+        // Fresh zero input when the current time is known; otherwise neutral.
+        cbw$pilotTriggerTime = now;
+        cbw$triggerResetRevision++;
+    }
+
+    @Override
+    @Unique
+    public void resetPilotTriggers() {
+        cbw$pilotTriggerMask = 0;
+        cbw$pilotTriggerTime = Long.MIN_VALUE;
+        cbw$triggerResetRevision++;
+    }
+
+    @Override
+    @Unique
+    public int triggerResetRevision() {
+        return cbw$triggerResetRevision;
+    }
+
+    @Override
+    @Unique
+    public void setArmamentReadout(@Nullable ArmamentReadout readout) {
+        cbw$armamentReadout = readout;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public ArmamentReadout getArmamentReadout() {
+        return cbw$armamentReadout;
+    }
+
+    @Override
+    @Unique
+    public void clearArmamentReadout() {
+        cbw$armamentReadout = null;
+    }
+
+    @Override
+    @Unique
     public void setFireHeld(boolean left, boolean right, long gameTime) {
-        cbw$fireLeft = left;
-        cbw$fireRight = right;
-        cbw$fireTime = gameTime;
+        int lowBits = (left ? TriggerGroup.PRIMARY.bit() : 0) | (right ? TriggerGroup.SECONDARY.bit() : 0);
+        int keep = ~(TriggerGroup.PRIMARY.bit() | TriggerGroup.SECONDARY.bit());
+        cbw$pilotTriggerMask = (cbw$pilotTriggerMask & keep) | lowBits;
+        cbw$pilotTriggerTime = gameTime;
     }
 
     @Override
     @Unique
     public boolean isFireHeld(boolean rightHand, long gameTime) {
-        if (cbw$fireTime == Long.MIN_VALUE || gameTime < cbw$fireTime
-                || gameTime - cbw$fireTime > CombatWalkerAccess.FIRE_TIMEOUT_TICKS) {
-            return false;
-        }
-        return rightHand ? cbw$fireRight : cbw$fireLeft;
+        int bit = rightHand ? TriggerGroup.SECONDARY.bit() : TriggerGroup.PRIMARY.bit();
+        return (pilotTriggerMask(gameTime) & bit) != 0;
     }
 
     @Override
     @Unique
     public void clearFireHeld() {
-        cbw$fireLeft = false;
-        cbw$fireRight = false;
-        cbw$fireTime = Long.MIN_VALUE;
+        cbw$pilotTriggerMask = 0;
+        cbw$pilotTriggerTime = Long.MIN_VALUE;
+        cbw$triggerResetRevision++;
     }
 
     @Override
@@ -407,7 +514,65 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             // Insurance ON: release triggers and drop the crosshair target at once.
             clearFireHeld();
             clearAimTarget();
+            clearAssistAim();
         }
+    }
+
+    @Override
+    @Unique
+    public boolean isAssistAimEnabled() {
+        return cbw$assistAimEnabled;
+    }
+
+    @Override
+    @Unique
+    public void setAssistAimEnabled(boolean enabled) {
+        cbw$assistAimEnabled = enabled;
+        if (!enabled) {
+            clearAssistAim();
+        }
+    }
+
+    @Override
+    @Unique
+    public void setPilotAimInput(Vec3 origin, Vec3 direction, @Nullable UUID pilotId, long gameTime) {
+        cbw$pilotAimOrigin = origin;
+        cbw$pilotAimDirection = direction;
+        cbw$pilotAimPlayer = pilotId;
+        cbw$pilotAimTime = gameTime;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public PilotAimInput getPilotAimInput(long gameTime) {
+        if (cbw$pilotAimOrigin == null || cbw$pilotAimDirection == null
+                || cbw$pilotAimTime == Long.MIN_VALUE || gameTime < cbw$pilotAimTime
+                || gameTime - cbw$pilotAimTime > CombatWalkerAccess.AIM_TIMEOUT_TICKS) {
+            return null;
+        }
+        return new PilotAimInput(cbw$pilotAimOrigin, cbw$pilotAimDirection,
+                cbw$pilotAimPlayer, cbw$pilotAimTime);
+    }
+
+    @Override
+    @Unique
+    public void setAssistAimState(@Nullable AssistAimState state) {
+        cbw$assistAimState = state;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public AssistAimState getAssistAimState(long gameTime) {
+        return cbw$assistAimState != null && cbw$assistAimState.isFresh(gameTime)
+                ? cbw$assistAimState : null;
+    }
+
+    @Override
+    @Unique
+    public void clearAssistAim() {
+        cbw$assistAimState = null;
     }
 
     @Override
@@ -468,7 +633,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             cbw$combatState.addBurstHeat(cbw$prevDashCharge);
         }
 
-        WalkerWeaponCombat.tick(self);
+        ArmamentCoordinator.tick(self);
 
         if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat
                 || cbw$combatState.capacitance() != beforeCapacitance) {
@@ -546,6 +711,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Inject(method = "read", at = @At("TAIL"))
     private void cbw$readPoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
+        // Transient pilot input / readout: never restored from disk or client sync.
+        // Advancing the reset revision guarantees a running coordinator drops its
+        // tracker (and therefore every toggle latch) after a re-read.
+        cbw$pilotTriggerMask = 0;
+        cbw$pilotTriggerTime = Long.MIN_VALUE;
+        cbw$triggerResetRevision++;
+        cbw$armamentReadout = null;
         cbw$torsoHeightStabilized = !tag.contains(CBW_TORSO_HEIGHT_STABILIZED_TAG)
                 || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
         cbw$combatState = tag.contains(CBW_COMBAT_STATE_TAG, 10)

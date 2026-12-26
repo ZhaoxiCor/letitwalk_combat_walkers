@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Persistent per-hand and per-mounted-weapon configuration stored on the
@@ -25,6 +26,8 @@ import java.util.Map;
 public final class WalkerWeaponState {
     private static final String TAG_HANDS = "Hands";
     private static final String TAG_MOUNTED = "Mounted";
+    private static final String TAG_CANNONS = "Cannons";
+    private static final String TAG_ASSIGNMENT = "Assignment";
     private static final String TAG_PROXY_POS = "ProxyPos";
     private static final String TAG_POS = "Pos";
     private static final String TAG_WEAPON = "Weapon";
@@ -36,8 +39,10 @@ public final class WalkerWeaponState {
 
     private final Map<BlockPos, HandEntry> hands = new LinkedHashMap<>();
     private final Map<BlockPos, MountedEntry> mounted = new LinkedHashMap<>();
+    private final Map<BlockPos, CannonEntry> cannons = new LinkedHashMap<>();
     @Nullable
     private BlockPos proxyPos;
+    private long cannonConfigRevision;
 
     public static final class HandEntry {
         private final BlockPos pos;
@@ -47,6 +52,7 @@ public final class WalkerWeaponState {
         private int magazine;
         private int fireCooldown;
         private int reloadTicks;
+        private final WeaponDispersionState dispersionState = new WeaponDispersionState();
 
         private HandEntry(BlockPos pos) {
             this.pos = pos;
@@ -80,6 +86,10 @@ public final class WalkerWeaponState {
             return reloadTicks;
         }
 
+        public WeaponDispersionState dispersionState() {
+            return dispersionState;
+        }
+
         public void setMagazine(int value) {
             magazine = Math.max(0, value);
         }
@@ -101,6 +111,7 @@ public final class WalkerWeaponState {
             magazine = 0;
             fireCooldown = 0;
             reloadTicks = 0;
+            dispersionState.reset();
             // An ammo mark is only valid while a compatible weapon is gripped.
             if (!ammoFilter.isEmpty()
                     && (weapon.isEmpty() || !WalkerWeaponRules.isCompatibleAmmo(weapon, ammoFilter))) {
@@ -124,6 +135,7 @@ public final class WalkerWeaponState {
             magazine = 0;
             fireCooldown = 0;
             reloadTicks = 0;
+            dispersionState.reset();
             ammoBuffer = ItemStack.EMPTY;
             return true;
         }
@@ -178,8 +190,46 @@ public final class WalkerWeaponState {
         }
     }
 
+    /**
+     * Sparse per-mount cannon configuration (PLAN 4.3): an optional explicit
+     * fire assignment (null means never configured, so the runtime default
+     * alternation applies) and an optional single-item ammo filter. Entries are
+     * keyed by the mount's plot-local block position, exactly like the CBC
+     * mount block entity position and the mounted station id. The class is a
+     * read-only view for callers: only {@link WalkerWeaponState} mutates it.
+     */
+    public static final class CannonEntry {
+        private final BlockPos pos;
+        @Nullable
+        private FireAssignment assignment;
+        private ItemStack ammoFilter = ItemStack.EMPTY;
+
+        private CannonEntry(BlockPos pos) {
+            this.pos = pos;
+        }
+
+        public BlockPos pos() {
+            return pos;
+        }
+
+        /** Explicit saved binding, or null when this mount was never configured. */
+        @Nullable
+        public FireAssignment assignment() {
+            return assignment;
+        }
+
+        /** Single-item copy of the ammo filter, or {@link ItemStack#EMPTY}. */
+        public ItemStack ammoFilter() {
+            return ammoFilter.copy();
+        }
+
+        private boolean isEmpty() {
+            return assignment == null && ammoFilter.isEmpty();
+        }
+    }
+
     public boolean isEmpty() {
-        return hands.isEmpty() && mounted.isEmpty() && proxyPos == null;
+        return hands.isEmpty() && mounted.isEmpty() && cannons.isEmpty() && proxyPos == null;
     }
 
     @Nullable
@@ -254,6 +304,112 @@ public final class WalkerWeaponState {
         return getOrCreateMounted(pos).setAmmoBuffer(stack);
     }
 
+    /**
+     * Read-only view of one saved cannon configuration entry.
+     *
+     * @return the entry, or null when this mount has neither a saved assignment nor a filter
+     */
+    @Nullable
+    public CannonEntry cannonEntry(BlockPos pos) {
+        return cannons.get(pos);
+    }
+
+    /**
+     * The explicit binding saved for this mount position.
+     *
+     * @return the saved binding, or null when never configured (runtime default applies)
+     */
+    @Nullable
+    public FireAssignment cannonAssignment(BlockPos pos) {
+        CannonEntry entry = cannons.get(pos);
+        return entry == null ? null : entry.assignment;
+    }
+
+    /**
+     * Stores or clears the explicit binding of one cannon mount. The value is
+     * kept verbatim even when it is illegal for the mount's current family, so
+     * a later model swap can restore the player's choice; the runtime resolves
+     * legality and falls back to the default alternation.
+     *
+     * @param assignment the binding to save, or null to clear the explicit binding
+     * @return whether the stored configuration changed
+     */
+    public boolean setCannonAssignment(BlockPos pos, @Nullable FireAssignment assignment) {
+        Objects.requireNonNull(pos, "pos");
+        CannonEntry existing = cannons.get(pos);
+        if (existing == null) {
+            if (assignment == null) {
+                return false;
+            }
+            CannonEntry entry = new CannonEntry(pos.immutable());
+            entry.assignment = assignment;
+            cannons.put(entry.pos, entry);
+            cannonConfigRevision++;
+            return true;
+        }
+        if (existing.assignment == assignment) {
+            return false;
+        }
+        existing.assignment = assignment;
+        cannonConfigRevision++;
+        if (existing.isEmpty()) {
+            cannons.remove(existing.pos);
+        }
+        return true;
+    }
+
+    /**
+     * Single-item copy of the ammo filter saved for this mount position, or
+     * {@link ItemStack#EMPTY} when none is configured.
+     */
+    public ItemStack cannonAmmoFilter(BlockPos pos) {
+        CannonEntry entry = cannons.get(pos);
+        return entry == null ? ItemStack.EMPTY : entry.ammoFilter.copy();
+    }
+
+    /**
+     * Stores or clears the cannon ammo filter. Any non-empty stack is reduced
+     * to a single-item copy (the given count is ignored and the supplied stack
+     * is never retained); comparison includes item components.
+     *
+     * @return whether the stored configuration changed
+     */
+    public boolean setCannonAmmoFilter(BlockPos pos, ItemStack stack) {
+        Objects.requireNonNull(pos, "pos");
+        ItemStack next = single(stack);
+        CannonEntry existing = cannons.get(pos);
+        if (existing == null) {
+            if (next.isEmpty()) {
+                return false;
+            }
+            CannonEntry entry = new CannonEntry(pos.immutable());
+            entry.ammoFilter = next;
+            cannons.put(entry.pos, entry);
+            cannonConfigRevision++;
+            return true;
+        }
+        if (ItemStack.matches(existing.ammoFilter, next)) {
+            return false;
+        }
+        existing.ammoFilter = next;
+        cannonConfigRevision++;
+        if (existing.isEmpty()) {
+            cannons.remove(existing.pos);
+        }
+        return true;
+    }
+
+    /**
+     * Transient revision advanced whenever a cannon assignment or filter
+     * actually changes. Starts at zero after construction/load and is never
+     * persisted; the armament coordinator watches it to rebuild mounted
+     * stations. Reading this value is side-effect free because reading a
+     * never-configured mount must not create or bump anything.
+     */
+    public long cannonConfigRevision() {
+        return cannonConfigRevision;
+    }
+
     public CompoundTag save(HolderLookup.Provider registries) {
         CompoundTag root = new CompoundTag();
         if (proxyPos != null) {
@@ -294,6 +450,20 @@ public final class WalkerWeaponState {
             mountedList.add(tag);
         }
         root.put(TAG_MOUNTED, mountedList);
+        ListTag cannonList = new ListTag();
+        for (CannonEntry entry : cannons.values()) {
+            if (entry.isEmpty()) {
+                continue;
+            }
+            CompoundTag tag = new CompoundTag();
+            tag.putLong(TAG_POS, entry.pos.asLong());
+            if (entry.assignment != null) {
+                tag.putString(TAG_ASSIGNMENT, entry.assignment.serializedName());
+            }
+            putStack(tag, TAG_AMMO_FILTER, entry.ammoFilter, registries);
+            cannonList.add(tag);
+        }
+        root.put(TAG_CANNONS, cannonList);
         return root;
     }
 
@@ -334,6 +504,29 @@ public final class WalkerWeaponState {
             if (entry.ammoFilter.isEmpty() && entry.ammoBuffer.isEmpty()) {
                 state.mounted.remove(pos);
             }
+        }
+        // Sparse cannon configuration. Unknown assignment names are treated as
+        // "never configured" while keeping the filter; broken or stacked
+        // filters are sanitised to a single item or EMPTY; entries without any
+        // usable value are dropped. Loading never advances the transient
+        // revision, which always starts at zero.
+        ListTag cannonList = root.getList(TAG_CANNONS, Tag.TAG_COMPOUND);
+        for (int i = 0; i < cannonList.size(); i++) {
+            CompoundTag tag = cannonList.getCompound(i);
+            if (!tag.contains(TAG_POS, Tag.TAG_LONG)) {
+                continue;
+            }
+            BlockPos pos = BlockPos.of(tag.getLong(TAG_POS));
+            FireAssignment assignment = tag.contains(TAG_ASSIGNMENT, Tag.TAG_STRING)
+                    ? FireAssignment.byName(tag.getString(TAG_ASSIGNMENT)) : null;
+            ItemStack filter = single(readStack(tag, TAG_AMMO_FILTER, registries));
+            if (assignment == null && filter.isEmpty()) {
+                continue;
+            }
+            CannonEntry entry = new CannonEntry(pos);
+            entry.assignment = assignment;
+            entry.ammoFilter = filter;
+            state.cannons.put(pos, entry);
         }
         return state;
     }

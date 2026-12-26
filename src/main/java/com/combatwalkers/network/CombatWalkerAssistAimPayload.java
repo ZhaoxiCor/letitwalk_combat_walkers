@@ -1,0 +1,133 @@
+package com.combatwalkers.network;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.client.CombatWalkerPilotHud;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Server -> client: crosshair-assist mode and current locked target box.
+ * Sent only while a player is seated on a control chair and only on change.
+ */
+public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
+                                           double minX, double minY, double minZ,
+                                           double maxX, double maxY, double maxZ)
+        implements CustomPacketPayload {
+    public static final Type<CombatWalkerAssistAimPayload> TYPE =
+            new Type<>(ModRegistry.id("combat_walker_assist_aim"));
+
+    public static final CombatWalkerAssistAimPayload INACTIVE =
+            new CombatWalkerAssistAimPayload(false, false, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
+
+    public static final StreamCodec<ByteBuf, CombatWalkerAssistAimPayload> STREAM_CODEC =
+            StreamCodec.of(CombatWalkerAssistAimPayload::encode, CombatWalkerAssistAimPayload::decode);
+
+    private static final Map<UUID, CombatWalkerAssistAimPayload> LAST_SENT = new HashMap<>();
+
+    private static void encode(ByteBuf buf, CombatWalkerAssistAimPayload payload) {
+        buf.writeBoolean(payload.enabled());
+        buf.writeBoolean(payload.hasTarget());
+        buf.writeDouble(payload.minX());
+        buf.writeDouble(payload.minY());
+        buf.writeDouble(payload.minZ());
+        buf.writeDouble(payload.maxX());
+        buf.writeDouble(payload.maxY());
+        buf.writeDouble(payload.maxZ());
+    }
+
+    private static CombatWalkerAssistAimPayload decode(ByteBuf buf) {
+        return new CombatWalkerAssistAimPayload(
+                buf.readBoolean(), buf.readBoolean(),
+                buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                buf.readDouble(), buf.readDouble(), buf.readDouble());
+    }
+
+    public static void register(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar("1");
+        registrar.playToClient(TYPE, STREAM_CODEC, CombatWalkerAssistAimPayload::handle);
+    }
+
+    public static void handle(CombatWalkerAssistAimPayload payload, IPayloadContext context) {
+        if (!FMLEnvironment.dist.isClient()) {
+            return;
+        }
+        context.enqueueWork(() -> CombatWalkerPilotHud.applyAssistAim(
+                payload.enabled(), payload.hasTarget(),
+                payload.minX(), payload.minY(), payload.minZ(),
+                payload.maxX(), payload.maxY(), payload.maxZ()));
+    }
+
+    public static void tick(ServerTickEvent.Post event) {
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            Entity vehicle = player.getVehicle();
+            if (!(vehicle instanceof com.combatwalkers.entity.ControlChairSeatEntity seat)
+                    || seat.chairPos() == null) {
+                LAST_SENT.remove(player.getUUID());
+                continue;
+            }
+            CombatWalkerAssistAimPayload payload = forChair(player.serverLevel(), seat.chairPos());
+            CombatWalkerAssistAimPayload previous = LAST_SENT.put(player.getUUID(), payload);
+            if (!payload.equals(previous)) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+        }
+    }
+
+    public static CombatWalkerAssistAimPayload forChair(ServerLevel level, BlockPos chairPos) {
+        if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
+            return INACTIVE;
+        }
+        if (!chair.isAimAssistEnabled()) {
+            return INACTIVE;
+        }
+        if (!chair.isFireControlUnlocked()) {
+            return new CombatWalkerAssistAimPayload(true, false, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
+        }
+        WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
+        if (core instanceof CombatWalkerAccess access && access.isCombatWalker()
+                && access.isAssistAimEnabled()) {
+            AssistAimState state = access.getAssistAimState(level.getGameTime());
+            if (state != null) {
+                AABB bounds = state.bounds();
+                return new CombatWalkerAssistAimPayload(true, true,
+                        bounds.minX, bounds.minY, bounds.minZ,
+                        bounds.maxX, bounds.maxY, bounds.maxZ);
+            }
+        }
+        return new CombatWalkerAssistAimPayload(true, false, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
+    }
+
+    public static void clearPlayer(UUID playerId) {
+        LAST_SENT.remove(playerId);
+    }
+
+    public static void clearAll() {
+        LAST_SENT.clear();
+    }
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+}

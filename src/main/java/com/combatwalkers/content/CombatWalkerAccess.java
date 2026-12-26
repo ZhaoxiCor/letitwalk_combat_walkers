@@ -1,9 +1,14 @@
 package com.combatwalkers.content;
 
+import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.UUID;
 
 /**
  * Duck interface mixed into let_it_walk's WalkerCoreBlockEntity so the
@@ -86,17 +91,103 @@ public interface CombatWalkerAccess {
     }
 
     int FIRE_TIMEOUT_TICKS = 10;
+    /** Number of bits in the unified pilot trigger mask (PLAN 4.4). */
+    int PILOT_TRIGGER_BITS = 10;
+    /** Mask of every defined pilot trigger bit ({@code 0x3FF}). */
+    int PILOT_TRIGGER_MASK = (1 << PILOT_TRIGGER_BITS) - 1;
 
     /**
-     * Stores the pilot's current mouse fire buttons (left/right hand) transiently.
+     * Stores the unified 10-bit pilot trigger mask transiently together with
+     * the server game time it was received. Only the low
+     * {@link #PILOT_TRIGGER_BITS} bits are kept. Never persisted.
+     */
+    default void setPilotTriggerMask(int mask, long gameTime) {
+    }
+
+    /**
+     * The pilot trigger mask when the stored input is fresh
+     * ({@code 0 <= gameTime - time <= FIRE_TIMEOUT_TICKS}), otherwise 0.
+     */
+    default int pilotTriggerMask(long gameTime) {
+        return 0;
+    }
+
+    /**
+     * Alias of {@link #pilotTriggerMask(long)} using the PLAN 6.1 coordinator
+     * spelling.
+     */
+    default int getPilotTriggerMask(long gameTime) {
+        return pilotTriggerMask(gameTime);
+    }
+
+    /**
+     * Whether the stored pilot input stream may drive the trigger tracker on
+     * this tick. Fresh input is true; an input stream that was received and
+     * has since timed out or whose timestamp lies in the future is false and
+     * must be fed through
+     * {@code TriggerTracker.updateSuspended}. A cleared or never received
+     * stream (nothing recorded since reset/read) is neutral: it reports true
+     * with a zero mask so armed stations keep aiming without any held input.
+     */
+    default boolean hasFreshPilotTriggerInput(long gameTime) {
+        return true;
+    }
+
+    /**
+     * Explicit release of every held key and latch: zeroes the mask, records a
+     * fresh zero input at the current game time and advances
+     * {@link #triggerResetRevision()} so the coordinator resets its tracker.
+     */
+    default void clearPilotTriggers() {
+    }
+
+    /**
+     * Hard clear used for safety lock / seat change / forced clearing: zeroes
+     * the mask and drops the input timestamp so no input is considered
+     * received, and advances {@link #triggerResetRevision()}.
+     */
+    default void resetPilotTriggers() {
+    }
+
+    /**
+     * Monotonic transient revision advanced by every explicit trigger reset
+     * (including {@link #clearFireHeld()}). The coordinator compares it each
+     * tick and resets its trigger tracker when it changes.
+     */
+    default int triggerResetRevision() {
+        return 0;
+    }
+
+    /** Stores the coordinator's display snapshot transiently. Never persisted. */
+    default void setArmamentReadout(@Nullable ArmamentReadout readout) {
+    }
+
+    @Nullable
+    default ArmamentReadout getArmamentReadout() {
+        return null;
+    }
+
+    default void clearArmamentReadout() {
+    }
+
+    /**
+     * Stores the pilot's current mouse fire buttons (left/right hand) transiently
+     * as the low two bits ({@code PRIMARY}/{@code SECONDARY}) of the unified
+     * trigger mask, preserving the higher group bits, and refreshes its time.
      */
     void setFireHeld(boolean left, boolean right, long gameTime);
 
     /**
-     * @param rightHand true for mech-right (right mouse), false for mech-left (left mouse)
+     * Reads the corresponding bit of the fresh unified trigger mask.
+     *
+     * @param rightHand true for mech-right (right mouse = SECONDARY), false for mech-left (PRIMARY)
      */
     boolean isFireHeld(boolean rightHand, long gameTime);
 
+    /**
+     * Zeroes the unified trigger mask (including all group bits) and advances
+     * {@link #triggerResetRevision()} so every toggle latch is cleared.
+     */
     void clearFireHeld();
 
     /**
@@ -112,4 +203,42 @@ public interface CombatWalkerAccess {
      * no weapon can fire and the arms return to stock motion.
      */
     void setFireControlArmed(boolean armed);
+
+    /**
+     * Whether the pilot has selected crosshair-assisted aiming (fire control 2)
+     * instead of direct crosshair aiming (fire control 1).
+     */
+    default boolean isAssistAimEnabled() {
+        return false;
+    }
+
+    default void setAssistAimEnabled(boolean enabled) {
+    }
+
+    /**
+     * Stores the server-captured pilot crosshair ray used for assist target
+     * selection. The direct aim point stays separate for tools.
+     */
+    default void setPilotAimInput(Vec3 origin, Vec3 direction, @Nullable UUID pilotId, long gameTime) {
+    }
+
+    @Nullable
+    default PilotAimInput getPilotAimInput(long gameTime) {
+        return null;
+    }
+
+    /**
+     * Stores the assist target resolved for this tick, consumed by arm IK and
+     * the HUD target-box sync. Null means no assist lock.
+     */
+    default void setAssistAimState(@Nullable AssistAimState state) {
+    }
+
+    @Nullable
+    default AssistAimState getAssistAimState(long gameTime) {
+        return null;
+    }
+
+    default void clearAssistAim() {
+    }
 }
