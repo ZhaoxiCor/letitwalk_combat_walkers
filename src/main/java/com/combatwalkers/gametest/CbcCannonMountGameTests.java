@@ -3,6 +3,7 @@ package com.combatwalkers.gametest;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ExecutionResult;
@@ -202,6 +203,15 @@ public final class CbcCannonMountGameTests {
                 || head.barrelLength() != 2 || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
                 || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
             h.fail("assembled autocannon classification mismatch: " + head);
+            return;
+        }
+        var resolved = new CbcCannonMountStationFactory().createStations(level, List.of(mountPos));
+        if (resolved.size() != 1 || !(resolved.get(0) instanceof CbcCannonMountStation mountedStation)
+                || mountedStation.descriptor().triggerGroup() != TriggerGroup.PRIMARY
+                || mountedStation.descriptor().activationMode() != ActivationMode.HOLD
+                || Math.abs(mountedStation.loadRequirement().cpu() - 1.2D) > 1.0E-9D
+                || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.4D) > 1.0E-9D) {
+            h.fail("CBC mount factory did not publish the real contraption as one reserving HOLD station");
             return;
         }
         ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(

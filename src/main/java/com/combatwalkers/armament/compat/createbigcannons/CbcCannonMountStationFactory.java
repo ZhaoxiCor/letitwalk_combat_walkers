@@ -11,6 +11,7 @@ import com.simibubi.create.content.contraptions.Contraption;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
@@ -47,11 +48,27 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
                 }
             }
         }
+        return createStations(context.level(), positions);
+    }
+
+    /**
+     * Builds logical stations from hull-owned positions. Kept separate from
+     * Sable traversal so the classification-to-station wiring can be exercised
+     * with a real assembled CBC mount in focused tests.
+     */
+    public List<WeaponStation> createStations(ServerLevel level, Iterable<BlockPos> candidates) {
+        List<BlockPos> positions = new ArrayList<>();
+        for (BlockPos candidate : candidates) {
+            if (level.getBlockEntity(candidate) instanceof CannonMountBlockEntity mount
+                    && mountedHead(mount) != null) {
+                positions.add(candidate.immutable());
+            }
+        }
         positions.sort(Comparator.comparingLong(BlockPos::asLong));
         List<WeaponStation> result = new ArrayList<>(positions.size());
         int order = 0;
         for (BlockPos pos : positions) {
-            if (!(context.level().getBlockEntity(pos) instanceof CannonMountBlockEntity mount)) {
+            if (!(level.getBlockEntity(pos) instanceof CannonMountBlockEntity mount)) {
                 continue;
             }
             CbcCannonHeadClassifier.Head head = mountedHead(mount);
