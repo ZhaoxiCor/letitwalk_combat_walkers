@@ -4,10 +4,16 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifie
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
 import com.combatwalkers.armament.contract.AimIntent;
+import com.combatwalkers.armament.contract.ActivationMode;
+import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.LoadRequirement;
+import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationTickContext;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
+import com.combatwalkers.armament.contract.WeaponStation;
+import com.combatwalkers.armament.runtime.LoadAdmission;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -35,6 +41,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.items.IItemHandler;
 
 import static com.combatwalkers.ModRegistry.MOD_ID;
+import java.util.List;
 
 @GameTestHolder(MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -83,6 +90,28 @@ public final class CbcCannonMountGameTests {
         state.setLoadReservations(999.0D, -5.0D);
         if (Math.abs(state.cpu() - state.maxCpu()) > 1.0E-9D || state.powerGrid() != 0.0D) {
             h.fail("reservation input must clamp into available load capacity");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_mount_turret")
+    public static void capacityAllocatorDeniesUnfitStationWithoutChargingIt(GameTestHelper h) {
+        WeaponStation first = fakeStation("first", 6.0D, 4.0D);
+        WeaponStation overCpu = fakeStation("over_cpu", 5.0D, 1.0D);
+        WeaponStation afterDenial = fakeStation("after_denial", 2.0D, 2.0D);
+        WeaponStation overPg = fakeStation("over_pg", 1.0D, 5.0D);
+        var result = LoadAdmission.evaluate(List.of(first, overCpu, afterDenial, overPg), 10.0D, 10.0D);
+        if (!result.isAdmitted(new StationId("first")) || result.isAdmitted(new StationId("over_cpu"))
+                || !result.isAdmitted(new StationId("after_denial")) || result.isAdmitted(new StationId("over_pg"))
+                || Math.abs(result.cpu() - 8.0D) > 1.0E-9D || Math.abs(result.powerGrid() - 6.0D) > 1.0E-9D) {
+            h.fail("CPU/PG admission leaked capacity to a denied station: " + result);
+            return;
+        }
+        CombatWalkerState state = new CombatWalkerState();
+        state.setLoadReservations(result.cpu(), result.powerGrid());
+        if (Math.abs(state.cpu() - 8.0D) > 1.0E-9D || Math.abs(state.powerGrid() - 6.0D) > 1.0E-9D) {
+            h.fail("only admitted reservations may be written into walker load state");
             return;
         }
         h.succeed();
@@ -233,5 +262,27 @@ public final class CbcCannonMountGameTests {
     private static int ammoCount(MountedAutocannonContraption auto) {
         return auto.presentBlockEntities.get(auto.getStartPos()) instanceof AbstractAutocannonBreechBlockEntity breech
                 ? breech.getInputBuffer().size() : -1;
+    }
+
+    private static WeaponStation fakeStation(String id, double cpu, double powerGrid) {
+        StationId stationId = new StationId(id);
+        StationDescriptor descriptor = new StationDescriptor(stationId, ResourceLocation.parse("test:" + id),
+                TriggerGroup.PRIMARY, ActivationMode.HOLD, true, false);
+        return new WeaponStation() {
+            @Override
+            public StationDescriptor descriptor() {
+                return descriptor;
+            }
+
+            @Override
+            public LoadRequirement loadRequirement() {
+                return new LoadRequirement(cpu, powerGrid);
+            }
+
+            @Override
+            public ExecutionResult tick(StationTickContext context, TriggerIntent trigger) {
+                return ExecutionResult.idle(com.combatwalkers.armament.contract.ExecutionReason.NONE);
+            }
+        };
     }
 }

@@ -3,7 +3,6 @@ package com.combatwalkers.armament.runtime;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
-import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationTickContext;
 import com.combatwalkers.armament.contract.TriggerGroup;
@@ -183,20 +182,9 @@ public final class ArmamentCoordinator {
             // Derived, idempotent reservations. A station that does not fit
             // reserves nothing and receives no authorized trigger; existing
             // zero-load hand stations are unaffected.
-            double reservedCpu = 0.0D;
-            double reservedGrid = 0.0D;
-            Map<StationId, Boolean> admitted = new LinkedHashMap<>();
-            for (WeaponStation station : stations.values()) {
-                LoadRequirement need = station.loadRequirement();
-                boolean fits = reservedCpu + need.cpu() <= combat.maxCpu() + 1.0E-9D
-                        && reservedGrid + need.powerGrid() <= combat.maxPowerGrid() + 1.0E-9D;
-                admitted.put(station.descriptor().id(), fits);
-                if (fits) {
-                    reservedCpu += need.cpu();
-                    reservedGrid += need.powerGrid();
-                }
-            }
-            boolean dirty = combat.setLoadReservations(reservedCpu, reservedGrid);
+            LoadAdmission.Result reservation = LoadAdmission.evaluate(stations.values(),
+                    combat.maxCpu(), combat.maxPowerGrid());
+            boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
             long gameTime = server.getGameTime();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
             AssistAimState assistState = null;
@@ -219,7 +207,7 @@ public final class ArmamentCoordinator {
             }
             for (WeaponStation station : stations.values()) {
                 TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
-                if (!Boolean.TRUE.equals(admitted.get(station.descriptor().id()))) {
+                if (!reservation.isAdmitted(station.descriptor().id())) {
                     trigger = new TriggerIntent(trigger.group(), trigger.held(), trigger.pressed(), trigger.released(),
                             trigger.toggledOn(), false);
                 }
