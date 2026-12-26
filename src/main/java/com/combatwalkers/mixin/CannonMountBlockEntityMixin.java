@@ -1,0 +1,203 @@
+package com.combatwalkers.mixin;
+
+import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountInterfaceBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
+
+/**
+ * Version-pinned CBC 5.11.7 bridge. The walker takes exclusive control by
+ * zeroing native shaft input, refusing redstone, and writing rate-limited
+ * targets through CBC's own rotation application. Native recoil/ammo stay intact.
+ */
+@Mixin(CannonMountBlockEntity.class)
+public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount {
+    @Unique
+    private static final String COMBATWALKERS_CONTROLLED_TAG = "CombatWalkersFireControl";
+
+    @Shadow
+    protected PitchOrientedContraptionEntity mountedContraption;
+    @Shadow
+    private boolean running;
+    @Shadow
+    protected float cannonYaw;
+    @Shadow
+    protected float cannonPitch;
+
+    @Shadow
+    protected abstract void applyRotation();
+
+    @Unique
+    private boolean combatwalkers$takeover;
+    @Unique
+    private float combatwalkers$targetYaw;
+    @Unique
+    private float combatwalkers$targetPitchEntity;
+    @Unique
+    private float combatwalkers$maxYawStep = 4.0F;
+    @Unique
+    private float combatwalkers$maxPitchStep = 3.0F;
+
+    @Override
+    public void cbw$setFireControlTakeover(boolean active) {
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        if (combatwalkers$takeover == active) {
+            return;
+        }
+        combatwalkers$takeover = active;
+        if (active) {
+            combatwalkers$targetYaw = cannonYaw;
+            combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
+        }
+        self.sendData();
+    }
+
+    @Override
+    public boolean cbw$isFireControlTakeover() {
+        return combatwalkers$takeover;
+    }
+
+    @Override
+    public void cbw$aimControlledCannon(Vec3 target, float maxYawStepDegrees, float maxPitchStepDegrees) {
+        if (mountedContraption == null || target == null) {
+            return;
+        }
+        Vec3 pivot = mountedContraption.position();
+        double dx = target.x - pivot.x;
+        double dy = target.y - pivot.y;
+        double dz = target.z - pivot.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        if (horizontal < 1.0E-5D && Math.abs(dy) < 1.0E-5D) {
+            return;
+        }
+        combatwalkers$targetYaw = Mth.wrapDegrees((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0D));
+        combatwalkers$targetPitchEntity = Mth.clamp(
+                (float) -Math.toDegrees(Math.atan2(dy, horizontal)), -90.0F, 90.0F);
+        combatwalkers$maxYawStep = Math.max(0.01F, maxYawStepDegrees);
+        combatwalkers$maxPitchStep = Math.max(0.01F, maxPitchStepDegrees);
+    }
+
+    @Override
+    public float cbw$controlledAimErrorDegrees(Vec3 target) {
+        if (mountedContraption == null || target == null) {
+            return 180.0F;
+        }
+        Vec3 origin = mountedContraption.position();
+        Vec3 desired = target.subtract(origin);
+        if (desired.lengthSqr() < 1.0E-8D) {
+            return 180.0F;
+        }
+        float entityYaw = (float) Math.toRadians(cannonYaw);
+        float entityPitch = (float) Math.toRadians(cannonPitch * combatwalkers$nativePitchSign());
+        Vec3 current = new Vec3(-Mth.sin(entityYaw) * Mth.cos(entityPitch), -Mth.sin(entityPitch),
+                Mth.cos(entityYaw) * Mth.cos(entityPitch));
+        double dot = Mth.clamp(current.dot(desired.normalize()), -1.0D, 1.0D);
+        return (float) Math.toDegrees(Math.acos(dot));
+    }
+
+    @Override
+    public boolean cbw$fireAuthorizedShot() {
+        if (!combatwalkers$takeover || !running || mountedContraption == null || !mountedContraption.isAlive()) {
+            return false;
+        }
+        if (!(mountedContraption.level() instanceof ServerLevel server)) {
+            return false;
+        }
+        if (!(mountedContraption.getContraption() instanceof AbstractMountedCannonContraption cannon)) {
+            return false;
+        }
+        // Calling native fireShot directly deliberately bypasses only the
+        // player/native-auto gate installed on those entry points. CBC still
+        // checks ammunition, breech state, cooldown and applies recoil/failure.
+        cannon.fireShot(server, mountedContraption);
+        return true;
+    }
+
+    @Inject(method = "onRedstoneUpdate", at = @At("HEAD"), cancellable = true)
+    private void combatwalkers$ignoreRedstone(boolean assembly, boolean wasAssembly, boolean fire,
+                                              boolean wasFire, int power, CallbackInfo ci) {
+        if (combatwalkers$takeover) {
+            ci.cancel();
+        }
+    }
+
+    @Redirect(method = "tick", at = @At(value = "INVOKE",
+            target = "Lrbasamoyai/createbigcannons/cannon_control/cannon_mount/CannonMountInterfaceBlockEntity;getSpeed()F"))
+    private float combatwalkers$ignoreNativeShaftInput(CannonMountInterfaceBlockEntity iface) {
+        return combatwalkers$takeover ? 0.0F : iface.getSpeed();
+    }
+
+    @Redirect(method = {"getYawOffset", "getPitchOffset"}, at = @At(value = "INVOKE",
+            target = "Lrbasamoyai/createbigcannons/cannon_control/cannon_mount/CannonMountInterfaceBlockEntity;getSpeed()F"))
+    private float combatwalkers$ignoreShaftForDisplay(CannonMountInterfaceBlockEntity iface) {
+        return combatwalkers$takeover ? 0.0F : iface.getSpeed();
+    }
+
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void combatwalkers$applyPoweredAim(CallbackInfo ci) {
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        if (!combatwalkers$takeover || self.getLevel() == null || self.getLevel().isClientSide
+                || !running || mountedContraption == null || !mountedContraption.isAlive()) {
+            return;
+        }
+        if (!mountedContraption.getInitialOrientation().getAxis().isHorizontal()) {
+            return; // first prototype supports horizontal barrel mounts
+        }
+        float oldYaw = cannonYaw;
+        float oldPitch = cannonPitch;
+        float yawDelta = Mth.clamp(Mth.wrapDegrees(combatwalkers$targetYaw - cannonYaw),
+                -combatwalkers$maxYawStep, combatwalkers$maxYawStep);
+        float targetInternalPitch = Mth.clamp(combatwalkers$targetPitchEntity / combatwalkers$nativePitchSign(),
+                -mountedContraption.maximumDepression(), mountedContraption.maximumElevation());
+        float pitchDelta = Mth.clamp(targetInternalPitch - cannonPitch,
+                -combatwalkers$maxPitchStep, combatwalkers$maxPitchStep);
+        cannonYaw = Mth.wrapDegrees(cannonYaw + yawDelta);
+        cannonPitch = Mth.clamp(cannonPitch + pitchDelta,
+                -mountedContraption.maximumDepression(), mountedContraption.maximumElevation());
+        applyRotation();
+        if (Math.abs(oldYaw - cannonYaw) > 1.0E-5F || Math.abs(oldPitch - cannonPitch) > 1.0E-5F) {
+            self.sendData();
+        }
+    }
+
+    @Inject(method = "write", at = @At("TAIL"))
+    private void combatwalkers$writeTakeover(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
+                                             CallbackInfo ci) {
+        if (combatwalkers$takeover) {
+            tag.putBoolean(COMBATWALKERS_CONTROLLED_TAG, true);
+        }
+    }
+
+    @Inject(method = "read", at = @At("TAIL"))
+    private void combatwalkers$readTakeover(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
+                                            CallbackInfo ci) {
+        combatwalkers$takeover = tag.getBoolean(COMBATWALKERS_CONTROLLED_TAG);
+        combatwalkers$targetYaw = cannonYaw;
+        combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
+    }
+
+    @Unique
+    private float combatwalkers$nativePitchSign() {
+        if (mountedContraption == null) {
+            return 1.0F;
+        }
+        var direction = mountedContraption.getInitialOrientation();
+        boolean positive = direction.getAxisDirection() == net.minecraft.core.Direction.AxisDirection.POSITIVE;
+        boolean xAxis = direction.getAxis() == net.minecraft.core.Direction.Axis.X;
+        return positive == xAxis ? 1.0F : -1.0F;
+    }
+}

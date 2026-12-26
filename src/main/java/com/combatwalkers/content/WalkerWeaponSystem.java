@@ -213,7 +213,12 @@ public final class WalkerWeaponSystem {
         return null;
     }
 
-    private static Set<SubLevel> walkerSubLevels(WalkerCoreBlockEntity core, Level level) {
+    /**
+     * Hull and limb sub-levels belonging to this walker. Exposed so mounted
+     * station adapters use exactly the same body ownership boundary as the
+     * existing weapon discovery.
+     */
+    public static Set<SubLevel> walkerSubLevels(WalkerCoreBlockEntity core, Level level) {
         Set<SubLevel> subs = new LinkedHashSet<>();
         SubLevel hull = Sable.HELPER.getContaining(level, core.getBlockPos());
         if (hull != null && !hull.isRemoved()) {

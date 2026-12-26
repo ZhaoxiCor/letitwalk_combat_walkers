@@ -3,6 +3,7 @@ package com.combatwalkers.armament.runtime;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationTickContext;
 import com.combatwalkers.armament.contract.TriggerGroup;
@@ -10,6 +11,7 @@ import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.station.ArmamentStations;
 import com.combatwalkers.armament.station.HandStationDiscoveryContext;
+import com.combatwalkers.armament.station.MountedStationDiscoveryContext;
 import com.combatwalkers.armament.station.TriggerTracker;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
@@ -80,7 +82,7 @@ public final class ArmamentCoordinator {
             return;
         }
         runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
-        runtime.tick(server, core, access, state);
+        runtime.tick(server, core, access, state, combat);
     }
 
     /**
@@ -139,9 +141,11 @@ public final class ArmamentCoordinator {
         private final TriggerTracker triggers = new TriggerTracker();
         private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
+        private static final int MOUNT_SCAN_INTERVAL_TICKS = 10;
+        private int mountScanCooldown;
 
         void tick(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
-                  WalkerWeaponState state) {
+                  WalkerWeaponState state, CombatWalkerState combat) {
             Map<StationId, WeaponStation> discovered = new LinkedHashMap<>();
             WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
             for (int side = 0; side < WalkerWeaponSystem.HAND_COUNT; side++) {
@@ -152,6 +156,13 @@ public final class ArmamentCoordinator {
                 HandStationDiscoveryContext discovery = new HandStationDiscoveryContext(
                         server, core, access, state, side, handPos);
                 for (WeaponStation station : ArmamentStations.resolveHand(discovery)) {
+                    discovered.putIfAbsent(station.descriptor().id(), station);
+                }
+            }
+            if (mountScanCooldown-- <= 0) {
+                mountScanCooldown = MOUNT_SCAN_INTERVAL_TICKS - 1;
+                MountedStationDiscoveryContext mounted = new MountedStationDiscoveryContext(server, core, access);
+                for (WeaponStation station : ArmamentStations.resolveMounted(mounted)) {
                     discovered.putIfAbsent(station.descriptor().id(), station);
                 }
             }
@@ -167,6 +178,23 @@ public final class ArmamentCoordinator {
             stations.putAll(discovered);
 
             boolean authorized = fireControlAllowsFire(access);
+            // Derived, idempotent reservations. A station that does not fit
+            // reserves nothing and receives no authorized trigger; existing
+            // zero-load hand stations are unaffected.
+            double reservedCpu = 0.0D;
+            double reservedGrid = 0.0D;
+            Map<StationId, Boolean> admitted = new LinkedHashMap<>();
+            for (WeaponStation station : stations.values()) {
+                LoadRequirement need = station.loadRequirement();
+                boolean fits = reservedCpu + need.cpu() <= combat.maxCpu() + 1.0E-9D
+                        && reservedGrid + need.powerGrid() <= combat.maxPowerGrid() + 1.0E-9D;
+                admitted.put(station.descriptor().id(), fits);
+                if (fits) {
+                    reservedCpu += need.cpu();
+                    reservedGrid += need.powerGrid();
+                }
+            }
+            boolean dirty = combat.setLoadReservations(reservedCpu, reservedGrid);
             long gameTime = server.getGameTime();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
             AssistAimState assistState = null;
@@ -187,9 +215,12 @@ public final class ArmamentCoordinator {
             for (TriggerGroup group : TriggerGroup.values()) {
                 intents.put(group, triggers.update(group, isHeld(access, group, gameTime), authorized));
             }
-            boolean dirty = false;
             for (WeaponStation station : stations.values()) {
                 TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
+                if (!Boolean.TRUE.equals(admitted.get(station.descriptor().id()))) {
+                    trigger = new TriggerIntent(trigger.group(), trigger.held(), trigger.pressed(), trigger.released(),
+                            trigger.toggledOn(), false);
+                }
                 AimIntent stationAim = assistedAim != null && station.descriptor().supportsAimAssist()
                         ? assistedAim : directAim;
                 StationTickContext context = new StationTickContext(
@@ -209,7 +240,12 @@ public final class ArmamentCoordinator {
             stations.clear();
             triggers.reset();
             assistAim.reset();
+            mountScanCooldown = 0;
             if (core instanceof CombatWalkerAccess access) {
+                CombatWalkerState combat = access.getCombatWalkerState();
+                if (combat != null && combat.setLoadReservations(0.0D, 0.0D)) {
+                    core.setChanged();
+                }
                 access.clearAssistAim();
             }
         }

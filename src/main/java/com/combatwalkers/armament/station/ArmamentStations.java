@@ -1,6 +1,7 @@
 package com.combatwalkers.armament.station;
 
 import com.combatwalkers.armament.compat.offroad.OffroadBoreheadStationFactory;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.own.TrainingFirearmStationFactory;
 
@@ -17,6 +18,9 @@ public final class ArmamentStations {
             new OffroadBoreheadStationFactory(),
             new TrainingFirearmStationFactory()
     );
+    private static final List<MountedStationFactory> MOUNTED_FACTORIES = List.of(
+            new CbcCannonMountStationFactory()
+    );
 
     private ArmamentStations() {
     }
@@ -28,6 +32,14 @@ public final class ArmamentStations {
             if (station != null) {
                 stations.add(station);
             }
+        }
+        return List.copyOf(stations);
+    }
+
+    public static List<WeaponStation> resolveMounted(MountedStationDiscoveryContext context) {
+        List<WeaponStation> stations = new ArrayList<>();
+        for (MountedStationFactory factory : MOUNTED_FACTORIES) {
+            stations.addAll(factory.create(context));
         }
         return List.copyOf(stations);
     }

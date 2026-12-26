@@ -5,9 +5,12 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BlockStateBaseMixin",
+    "CannonMountBlockEntityMixin",
     "JetMountBlockEntityMixin",
     "LevelDestroyBlockMixin",
     "LimbInertiaMixin",
+    "MountedAutocannonContraptionMixin",
+    "PitchOrientedContraptionEntityMixin",
     "WalkerBrainMixin",
     "WalkerFlightMixin",
     "WalkerGaitBodyMixin",
