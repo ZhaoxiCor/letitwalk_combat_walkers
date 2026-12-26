@@ -89,7 +89,7 @@ public final class CombatWalkerPilotHud {
     private static final int ASSIST_RING_UNLOCKED_GLOW = 0x337DFFA0;
     private static final int ASSIST_RING_LOCKED_COLOR = 0xE65CD6FF;
     private static final int ASSIST_RING_LOCKED_GLOW = 0x4D5CD6FF;
-    private static final int ASSIST_TARGET_FRAME_COLOR = 0x805CD6FF;
+    private static final int ASSIST_TARGET_FRAME_COLOR = 0x80FFC857;
 
     private CombatWalkerPilotHud() {
     }

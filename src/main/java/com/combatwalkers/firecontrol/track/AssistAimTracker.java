@@ -29,7 +29,7 @@ import java.util.List;
 public final class AssistAimTracker {
     public static final double MAX_RANGE = 64.0D;
     public static final double CAPTURE_ANGLE_DEGREES = 8.0D;
-    public static final double RELEASE_ANGLE_DEGREES = 12.0D;
+    public static final double RELEASE_ANGLE_DEGREES = 10.0D;
     public static final double CAPTURE_ANGLE_RADIANS = Math.toRadians(CAPTURE_ANGLE_DEGREES);
     public static final double RELEASE_ANGLE_RADIANS = Math.toRadians(RELEASE_ANGLE_DEGREES);
     private static final double VELOCITY_SMOOTHING = 0.35D;

@@ -160,38 +160,38 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        Cow cow = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
+        LivingEntity target = spawnChicken(h, origin.add(3.0D, 0.0D, 0.0D));
         AssistAimTracker tracker = new AssistAimTracker();
 
         AssistAimState acquired = tracker.update(level, core, input(origin, look, 100L));
         if (acquired == null || tracker.lockedKey() == null
-                || !tracker.lockedKey().id().equals(cow.getUUID())) {
+                || !tracker.lockedKey().id().equals(target.getUUID())) {
             h.fail("initial assist lock failed");
             return;
         }
-        // 10.5 degrees lies outside the 8-degree capture cone but inside the 12-degree release cone,
-        // and the crosshair ray no longer intersects this cow's bounding box.
-        cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
-                origin.z + Math.tan(Math.toRadians(10.5D)) * 3.0D);
+        // 9 degrees lies outside the 8-degree capture cone but inside the 10-degree release cone,
+        // and the crosshair ray no longer intersects this chicken's bounding box.
+        target.setPos(origin.x + 3.0D, origin.y - target.getBbHeight() / 2.0D,
+                origin.z + Math.tan(Math.toRadians(9.0D)) * 3.0D);
         AssistAimState held = tracker.update(level, core, input(origin, look, 101L));
         if (held == null || tracker.lockedKey() == null
-                || !tracker.lockedKey().id().equals(cow.getUUID())) {
+                || !tracker.lockedKey().id().equals(target.getUUID())) {
             h.fail("assist lock did not hold inside the release hysteresis cone");
             return;
         }
-        cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
-                origin.z + Math.tan(Math.toRadians(12.5D)) * 3.0D);
+        target.setPos(origin.x + 3.0D, origin.y - target.getBbHeight() / 2.0D,
+                origin.z + Math.tan(Math.toRadians(10.5D)) * 3.0D);
         AssistAimState released = tracker.update(level, core, input(origin, look, 102L));
         if (released != null || tracker.lockedKey() != null) {
             h.fail("assist lock did not release beyond the release cone");
             return;
         }
-        cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
+        target.setPos(origin.x + 3.0D, origin.y - target.getBbHeight() / 2.0D,
                 origin.z + Math.tan(Math.toRadians(7.0D)) * 3.0D);
         AssistAimState reacquired = tracker.update(level, core, input(origin, look, 103L));
         if (reacquired == null || tracker.lockedKey() == null
-                || !tracker.lockedKey().id().equals(cow.getUUID())) {
-            h.fail("assist did not reacquire the cow inside the capture cone");
+                || !tracker.lockedKey().id().equals(target.getUUID())) {
+            h.fail("assist did not reacquire the target inside the capture cone");
             return;
         }
         h.succeed();
@@ -205,15 +205,15 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 lookA = new Vec3(1.0D, 0.0D, 0.0D);
-        Cow locked = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
+        LivingEntity locked = spawnChicken(h, origin.add(3.0D, 0.0D, 0.0D));
         Cow pointed = spawnCow(h, origin.add(4.0D, 0.0D,
-                Math.tan(Math.toRadians(11.0D)) * 4.0D));
+                Math.tan(Math.toRadians(9.0D)) * 4.0D));
         AssistAimTracker tracker = new AssistAimTracker();
 
         AssistAimState first = tracker.update(level, core, input(origin, lookA, 100L));
         if (first == null || tracker.lockedKey() == null
                 || !tracker.lockedKey().id().equals(locked.getUUID())) {
-            h.fail("assist did not initially lock the cow under the crosshair");
+            h.fail("assist did not initially lock the chicken under the crosshair");
             return;
         }
         Vec3 lookB = pointed.getBoundingBox().getCenter().subtract(origin).normalize();
