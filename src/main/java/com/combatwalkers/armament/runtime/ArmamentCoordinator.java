@@ -29,7 +29,9 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
+import java.util.function.Function;
 
 /**
  * Server-side armament coordinator for combat walkers.
@@ -136,14 +138,27 @@ public final class ArmamentCoordinator {
         };
     }
 
-    private static final class Runtime {
+    static final class Runtime {
+        private final Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery;
         private final TriggerTracker triggers = new TriggerTracker();
         private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
+        // Mount discovery is deliberately slow. Keep the last discovered
+        // mounted stations alive between scans instead of treating the scan
+        // interval as disappearance.
+        private final Map<StationId, WeaponStation> mountedStations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
         // Mount discovery walks Sable hulls/limbs, so keep it much slower than
         // hand discovery. The first tick still scans immediately.
         private static final int MOUNT_SCAN_INTERVAL_TICKS = 40;
         private int mountScanCooldown;
+
+        Runtime() {
+            this(ArmamentStations::resolveMounted);
+        }
+
+        Runtime(Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery) {
+            this.mountedDiscovery = Objects.requireNonNull(mountedDiscovery, "mountedDiscovery");
+        }
 
         void tick(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                   WalkerWeaponState state, CombatWalkerState combat) {
@@ -162,10 +177,10 @@ public final class ArmamentCoordinator {
             }
             if (mountScanCooldown-- <= 0) {
                 mountScanCooldown = MOUNT_SCAN_INTERVAL_TICKS - 1;
-                MountedStationDiscoveryContext mounted = new MountedStationDiscoveryContext(server, core, access);
-                for (WeaponStation station : ArmamentStations.resolveMounted(mounted)) {
-                    discovered.putIfAbsent(station.descriptor().id(), station);
-                }
+                refreshMountedStations(server, core, access);
+            }
+            for (WeaponStation station : mountedStations.values()) {
+                discovered.putIfAbsent(station.descriptor().id(), station);
             }
 
             for (Map.Entry<StationId, WeaponStation> previous : stations.entrySet()) {
@@ -223,11 +238,43 @@ public final class ArmamentCoordinator {
             }
         }
 
+        /**
+         * Refreshes the slow mounted-weapon poll without churning live
+         * adapters. An unchanged station keeps its instance (and therefore its
+         * takeover actuator state) across scans; removed or reconfigured
+         * stations are detached exactly once here.
+         */
+        private void refreshMountedStations(ServerLevel server, WalkerCoreBlockEntity core,
+                                            CombatWalkerAccess access) {
+            Map<StationId, WeaponStation> refreshed = new LinkedHashMap<>();
+            MountedStationDiscoveryContext mounted = new MountedStationDiscoveryContext(server, core, access);
+            for (WeaponStation candidate : mountedDiscovery.apply(mounted)) {
+                StationId id = candidate.descriptor().id();
+                WeaponStation existing = mountedStations.get(id);
+                WeaponStation selected = existing != null
+                        && existing.descriptor().equals(candidate.descriptor())
+                        && existing.loadRequirement().equals(candidate.loadRequirement())
+                        ? existing : candidate;
+                refreshed.putIfAbsent(id, selected);
+            }
+            for (Map.Entry<StationId, WeaponStation> old : mountedStations.entrySet()) {
+                if (refreshed.get(old.getKey()) != old.getValue()) {
+                    old.getValue().onDetached(core);
+                    if (stations.get(old.getKey()) == old.getValue()) {
+                        stations.remove(old.getKey());
+                    }
+                }
+            }
+            mountedStations.clear();
+            mountedStations.putAll(refreshed);
+        }
+
         void detachAll(WalkerCoreBlockEntity core) {
             for (WeaponStation station : stations.values()) {
                 station.onDetached(core);
             }
             stations.clear();
+            mountedStations.clear();
             triggers.reset();
             assistAim.reset();
             mountScanCooldown = 0;
