@@ -85,6 +85,11 @@ public final class CombatWalkerPilotHud {
     private static final int HORIZON_LINE_COLOR = 0x88B7F0C4;
     private static final int TELEMETRY_COLOR = 0xCCB7F0C4;
     private static final double HORIZON_MAX_PITCH_OFFSET = 12.0D;
+    private static final int ASSIST_RING_UNLOCKED_COLOR = 0xB37DFFA0;
+    private static final int ASSIST_RING_UNLOCKED_GLOW = 0x337DFFA0;
+    private static final int ASSIST_RING_LOCKED_COLOR = 0xE65CD6FF;
+    private static final int ASSIST_RING_LOCKED_GLOW = 0x4D5CD6FF;
+    private static final int ASSIST_TARGET_FRAME_COLOR = 0x805CD6FF;
 
     private CombatWalkerPilotHud() {
     }
@@ -378,8 +383,8 @@ public final class CombatWalkerPilotHud {
             radius = 1.0D;
         }
         double clampedRadius = Math.min(radius, Math.max(width, height));
-        int color = hasAssistTarget ? 0xDD7DFFA0 : 0xCC5CD6FF;
-        int glow = 0x445CD6FF;
+        int color = hasAssistTarget ? ASSIST_RING_LOCKED_COLOR : ASSIST_RING_UNLOCKED_COLOR;
+        int glow = hasAssistTarget ? ASSIST_RING_LOCKED_GLOW : ASSIST_RING_UNLOCKED_GLOW;
         drawCircle(graphics, cx, cy, clampedRadius + 1.0D, glow);
         drawCircle(graphics, cx, cy, clampedRadius, color);
     }
@@ -409,60 +414,40 @@ public final class CombatWalkerPilotHud {
                 {assistMaxX, assistMaxY, assistMaxZ},
                 {assistMinX, assistMaxY, assistMaxZ}
         };
-        int[][] edges = {
-                {0, 1}, {1, 2}, {2, 3}, {3, 0},
-                {4, 5}, {5, 6}, {6, 7}, {7, 4},
-                {0, 4}, {1, 5}, {2, 6}, {3, 7}
-        };
-        double[][] screen = new double[8][];
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < 8; i++) {
-            screen[i] = projectToGui(corners[i][0], corners[i][1], corners[i][2], width, height);
-            if (screen[i] == null) {
+            double[] point = projectToGui(corners[i][0], corners[i][1], corners[i][2], width, height);
+            if (point == null) {
                 return;
             }
+            minX = Math.min(minX, point[0]);
+            minY = Math.min(minY, point[1]);
+            maxX = Math.max(maxX, point[0]);
+            maxY = Math.max(maxY, point[1]);
         }
-        int color = 0xFFFFC857;
-        for (int[] edge : edges) {
-            double[] a = screen[edge[0]];
-            double[] b = screen[edge[1]];
-            double[] clipped = clipLine(a[0], a[1], b[0], b[1],
-                    -2.0D, -2.0D, width + 2.0D, height + 2.0D);
-            if (clipped != null) {
-                drawLine(graphics, clipped[0], clipped[1], clipped[2], clipped[3], color);
-            }
+        double clampedMinX = clamp(minX, 0.0D, width);
+        double clampedMinY = clamp(minY, 0.0D, height);
+        double clampedMaxX = clamp(maxX, 0.0D, width);
+        double clampedMaxY = clamp(maxY, 0.0D, height);
+        if (!(clampedMaxX > clampedMinX) || !(clampedMaxY > clampedMinY)) {
+            return;
         }
-    }
-
-    @Nullable
-    private static double[] clipLine(double x0, double y0, double x1, double y1,
-                                     double minX, double minY, double maxX, double maxY) {
-        double dx = x1 - x0;
-        double dy = y1 - y0;
-        double t0 = 0.0D;
-        double t1 = 1.0D;
-        double[] p = {-dx, dx, -dy, dy};
-        double[] q = {x0 - minX, maxX - x0, y0 - minY, maxY - y0};
-        for (int i = 0; i < 4; i++) {
-            if (Math.abs(p[i]) < 1.0E-12D) {
-                if (q[i] < 0.0D) {
-                    return null;
-                }
-                continue;
-            }
-            double ratio = q[i] / p[i];
-            if (p[i] < 0.0D) {
-                if (ratio > t1) {
-                    return null;
-                }
-                t0 = Math.max(t0, ratio);
-            } else {
-                if (ratio < t0) {
-                    return null;
-                }
-                t1 = Math.min(t1, ratio);
-            }
+        int left = (int) Math.floor(clampedMinX);
+        int top = (int) Math.floor(clampedMinY);
+        int right = Math.max(left + 1, (int) Math.ceil(clampedMaxX));
+        int bottom = Math.max(top + 1, (int) Math.ceil(clampedMaxY));
+        right = Math.min(right, width);
+        bottom = Math.min(bottom, height);
+        int color = ASSIST_TARGET_FRAME_COLOR;
+        graphics.fill(left, top, right, top + 1, color);
+        graphics.fill(left, bottom - 1, right, bottom, color);
+        if (bottom - top > 2) {
+            graphics.fill(left, top + 1, left + 1, bottom - 1, color);
+            graphics.fill(right - 1, top + 1, right, bottom - 1, color);
         }
-        return new double[]{x0 + dx * t0, y0 + dy * t0, x0 + dx * t1, y0 + dy * t1};
     }
 
     @Nullable

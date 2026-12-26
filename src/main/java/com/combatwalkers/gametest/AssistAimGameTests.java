@@ -37,6 +37,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -92,6 +94,18 @@ public final class AssistAimGameTests {
         return cow;
     }
 
+    private static LivingEntity spawnChicken(GameTestHelper h, Vec3 center) {
+        Mob chicken = EntityType.CHICKEN.create(h.getLevel());
+        if (chicken == null) {
+            throw new IllegalStateException("could not create chicken");
+        }
+        chicken.setNoAi(true);
+        chicken.setNoGravity(true);
+        chicken.setPos(center.x, center.y - chicken.getBbHeight() / 2.0D, center.z);
+        h.getLevel().addFreshEntity(chicken);
+        return chicken;
+    }
+
     private static PilotAimInput input(Vec3 origin, Vec3 direction, long time) {
         return new PilotAimInput(origin, direction, null, time);
     }
@@ -104,25 +118,26 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        Cow onCrosshair = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
-        Cow offCrosshairButCloser = spawnCow(h, origin.add(
-                2.0D, 0.0D, Math.tan(Math.toRadians(5.0D)) * 2.0D));
+        LivingEntity bestAngle = spawnChicken(h, origin.add(
+                3.0D, 0.0D, Math.tan(Math.toRadians(6.0D)) * 3.0D));
+        LivingEntity closerButWiderAngle = spawnChicken(h, origin.add(
+                2.0D, 0.0D, Math.tan(Math.toRadians(7.5D)) * 2.0D));
 
         AssistAimTracker tracker = new AssistAimTracker();
         AssistAimState state = tracker.update(level, core, input(origin, look, 100L));
         if (state == null || tracker.lockedKey() == null) {
-            h.fail("assist tracker did not acquire a cow under the crosshair");
+            h.fail("assist tracker did not acquire a target inside the capture cone");
             return;
         }
-        if (!tracker.lockedKey().id().equals(onCrosshair.getUUID())
+        if (!tracker.lockedKey().id().equals(bestAngle.getUUID())
                 || tracker.lockedKey().kind() != AssistTargetKind.LIVING) {
-            h.fail("assist should pick the smallest angular error even when another cow is closer: "
-                    + tracker.lockedKey() + " expected=" + onCrosshair.getUUID()
-                    + " closer=" + offCrosshairButCloser.getUUID());
+            h.fail("assist should pick the smallest angular error even when another target is closer: "
+                    + tracker.lockedKey() + " expected=" + bestAngle.getUUID()
+                    + " closer=" + closerButWiderAngle.getUUID());
             return;
         }
-        if (state.targetCenter().distanceTo(onCrosshair.getBoundingBox().getCenter()) > 1.0E-4D) {
-            h.fail("assist aim point did not follow the selected cow centre: " + state.targetCenter());
+        if (state.targetCenter().distanceTo(bestAngle.getBoundingBox().getCenter()) > 1.0E-4D) {
+            h.fail("assist aim point did not follow the selected target centre: " + state.targetCenter());
             return;
         }
         if (state.bounds().maxX <= state.bounds().minX) {
@@ -154,9 +169,10 @@ public final class AssistAimGameTests {
             h.fail("initial assist lock failed");
             return;
         }
-        // 8 degrees lies outside the 6-degree capture cone but inside the 10-degree release cone.
+        // 10.5 degrees lies outside the 8-degree capture cone but inside the 12-degree release cone,
+        // and the crosshair ray no longer intersects this cow's bounding box.
         cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
-                origin.z + Math.tan(Math.toRadians(8.0D)) * 3.0D);
+                origin.z + Math.tan(Math.toRadians(10.5D)) * 3.0D);
         AssistAimState held = tracker.update(level, core, input(origin, look, 101L));
         if (held == null || tracker.lockedKey() == null
                 || !tracker.lockedKey().id().equals(cow.getUUID())) {
@@ -164,18 +180,59 @@ public final class AssistAimGameTests {
             return;
         }
         cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
-                origin.z + Math.tan(Math.toRadians(11.0D)) * 3.0D);
+                origin.z + Math.tan(Math.toRadians(12.5D)) * 3.0D);
         AssistAimState released = tracker.update(level, core, input(origin, look, 102L));
         if (released != null || tracker.lockedKey() != null) {
             h.fail("assist lock did not release beyond the release cone");
             return;
         }
         cow.setPos(origin.x + 3.0D, origin.y - cow.getBbHeight() / 2.0D,
-                origin.z + Math.tan(Math.toRadians(5.0D)) * 3.0D);
+                origin.z + Math.tan(Math.toRadians(7.0D)) * 3.0D);
         AssistAimState reacquired = tracker.update(level, core, input(origin, look, 103L));
         if (reacquired == null || tracker.lockedKey() == null
                 || !tracker.lockedKey().id().equals(cow.getUUID())) {
             h.fail("assist did not reacquire the cow inside the capture cone");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "assist_aim")
+    public static void assistRetargetsWhenCrosshairPointsAtAnotherUnit(GameTestHelper h) {
+        clearTestVolume(h);
+        ServerLevel level = h.getLevel();
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(4, 1, 4)));
+        core.setLevel(level);
+        Vec3 origin = clearOrigin(h);
+        Vec3 lookA = new Vec3(1.0D, 0.0D, 0.0D);
+        Cow locked = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
+        Cow pointed = spawnCow(h, origin.add(4.0D, 0.0D,
+                Math.tan(Math.toRadians(11.0D)) * 4.0D));
+        AssistAimTracker tracker = new AssistAimTracker();
+
+        AssistAimState first = tracker.update(level, core, input(origin, lookA, 100L));
+        if (first == null || tracker.lockedKey() == null
+                || !tracker.lockedKey().id().equals(locked.getUUID())) {
+            h.fail("assist did not initially lock the cow under the crosshair");
+            return;
+        }
+        Vec3 lookB = pointed.getBoundingBox().getCenter().subtract(origin).normalize();
+        AssistAimState switched = tracker.update(level, core, input(origin, lookB, 101L));
+        if (switched == null || tracker.lockedKey() == null
+                || !tracker.lockedKey().id().equals(pointed.getUUID())) {
+            h.fail("assist stayed on the sticky lock instead of switching to the unit directly under the crosshair: "
+                    + tracker.lockedKey() + " expected=" + pointed.getUUID());
+            return;
+        }
+        double oldTargetAngle = Math.toDegrees(Math.acos(lookB.dot(new Vec3(1.0D, 0.0D, 0.0D))));
+        if (oldTargetAngle > AssistAimTracker.RELEASE_ANGLE_DEGREES) {
+            h.fail("test setup invalid: old target was not inside the release cone: " + oldTargetAngle);
+            return;
+        }
+        AssistAimState sustained = tracker.update(level, core, input(origin, lookB, 102L));
+        if (sustained == null || tracker.lockedKey() == null
+                || !tracker.lockedKey().id().equals(pointed.getUUID())) {
+            h.fail("assist did not keep the newly pointed-at unit locked on the next tick");
             return;
         }
         h.succeed();
