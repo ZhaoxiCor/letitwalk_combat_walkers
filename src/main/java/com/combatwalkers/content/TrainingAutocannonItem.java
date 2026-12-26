@@ -12,7 +12,7 @@ import net.minecraft.world.item.Items;
 public class TrainingAutocannonItem extends TrainingHandWeaponItem {
     public static final double PROJECTILE_SPEED = 6.0D;
     public static final WeaponDispersion DISPERSION = new WeaponDispersion(
-            0.40D, 0.85D, 0.22D, 1.50D, 0.65D, 3.90D, 10, 0.24D);
+            0.34D, 1.00D, 0.187D, 1.275D, 0.65D, 3.90D, 10, 0.24D);
 
     public TrainingAutocannonItem(Item.Properties properties) {
         super(properties, Items.IRON_INGOT, 10, 10, 30, 3.0F, 1.0F, 2.0F, 0.80D, DISPERSION);

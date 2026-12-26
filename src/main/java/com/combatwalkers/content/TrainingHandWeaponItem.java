@@ -125,7 +125,6 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
                 String.format("%.2f", fireIntervalTicks / 20.0D), reloadTicks).withStyle(ChatFormatting.DARK_GRAY));
         if (dispersion.hasDispersion()) {
             tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.dispersion",
-                    fmt(dispersion.baseSpreadDegrees()), fmt(dispersion.spreadScale()),
                     fmt(dispersion.stableSpreadDegrees())).withStyle(ChatFormatting.GRAY));
             tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.training_weapon.bloom",
                     fmt(dispersion.bloomPerShotDegrees()), fmt(dispersion.maxBloomDegrees()),
@@ -143,6 +142,11 @@ public abstract class TrainingHandWeaponItem extends Item implements WalkerFirea
     }
 
     private static String fmt(double value) {
-        return String.format(Locale.ROOT, "%.2f", value);
+        String text = String.format(Locale.ROOT, "%.3f", value);
+        int dot = text.indexOf('.');
+        while (dot >= 0 && text.length() - dot > 3 && text.endsWith("0")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return text;
     }
 }

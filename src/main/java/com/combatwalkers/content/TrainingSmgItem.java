@@ -9,7 +9,7 @@ import net.minecraft.world.item.Items;
  */
 public class TrainingSmgItem extends TrainingHandWeaponItem {
     public static final WeaponDispersion DISPERSION = new WeaponDispersion(
-            0.80D, 1.25D, 0.14D, 1.80D, 0.35D, 3.00D, 8, 0.20D);
+            1.00D, 1.00D, 0.175D, 2.25D, 0.35D, 3.00D, 8, 0.20D);
 
     public TrainingSmgItem(Item.Properties properties) {
         super(properties, Items.IRON_NUGGET, 30, 3, 30, 1.0F, 0.0F, 0.0F, 0.80D, DISPERSION);

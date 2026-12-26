@@ -200,7 +200,7 @@
   "tooltip.letitwalk_combat_walkers.combat_walker_core.hint": "Insert into the slot on the controller's Walker Core page to raise only the capacities and maximum speed gear above. Current values are not refilled; removing the core restores every value to the controller's initial defaults.",
   "tooltip.letitwalk_combat_walkers.training_weapon.ammo": "Ammo: %s",
   "tooltip.letitwalk_combat_walkers.training_weapon.stats": "Magazine %s | Damage %s | Fire rate %s s/shot | Reload %s ticks",
-  "tooltip.letitwalk_combat_walkers.training_weapon.dispersion": "Spread: base half-angle %s° × coefficient %s = stable half-angle %s°",
+  "tooltip.letitwalk_combat_walkers.training_weapon.dispersion": "Spread: base half-angle %s°",
   "tooltip.letitwalk_combat_walkers.training_weapon.bloom": "Sustained bloom: +%s°/shot, cap +%s° (max spread half-angle %s°)",
   "tooltip.letitwalk_combat_walkers.training_weapon.recoil": "Recoil: upward +%s°/shot, cap %s°; after %s ticks idle, recovers %s°/tick",
   "tooltip.letitwalk_combat_walkers.training_weapon.power": "Per shot: energy %s | heat %s",

@@ -200,7 +200,7 @@
   "tooltip.letitwalk_combat_walkers.combat_walker_core.hint": "放入控制器的“步行机核心”页对应槽位后，仅提高以上各项上限与最高速度档位，不补充当前数值；取下核心后各项数值恢复控制器初始值。",
   "tooltip.letitwalk_combat_walkers.training_weapon.ammo": "弹药：%s",
   "tooltip.letitwalk_combat_walkers.training_weapon.stats": "弹匣 %s | 伤害 %s | 射速 %s 秒/发 | 装填 %s tick",
-  "tooltip.letitwalk_combat_walkers.training_weapon.dispersion": "散布：基础半角 %s° × 系数 %s = 稳定半角 %s°",
+  "tooltip.letitwalk_combat_walkers.training_weapon.dispersion": "散布：基础半角 %s°",
   "tooltip.letitwalk_combat_walkers.training_weapon.bloom": "连射膨胀：+%s°/发，上限 +%s°（最大散布半角 %s°）",
   "tooltip.letitwalk_combat_walkers.training_weapon.recoil": "后坐：上跳 +%s°/发，上限 %s°；停火 %s tick 后按 %s°/tick 回落",
   "tooltip.letitwalk_combat_walkers.training_weapon.power": "每次开火：耗电 %s | 产热 %s",

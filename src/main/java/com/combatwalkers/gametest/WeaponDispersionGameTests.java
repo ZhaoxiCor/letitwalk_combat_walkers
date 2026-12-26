@@ -58,6 +58,11 @@ public final class WeaponDispersionGameTests {
             h.fail("training firearm items did not expose their configured dispersion profile");
             return;
         }
+        if (smgProfile.spreadScale() != 1.0D || cannonProfile.spreadScale() != 1.0D) {
+            h.fail("training firearm spread coefficients should be normalized to 1.0: smg="
+                    + smgProfile.spreadScale() + " cannon=" + cannonProfile.spreadScale());
+            return;
+        }
         if (Math.abs(smgProfile.stableSpreadDegrees() - 1.00D) > EPS
                 || Math.abs(smgProfile.maxSpreadDegrees() - 3.25D) > EPS) {
             h.fail("SMG spread values mismatch: stable=" + smgProfile.stableSpreadDegrees()
@@ -94,7 +99,7 @@ public final class WeaponDispersionGameTests {
             state.recordShot(lastShot, smg);
         }
         if (Math.abs(state.recoilDegrees() - 3.00D) > EPS
-                || Math.abs(state.bloomDegrees() - 1.80D) > EPS
+                || Math.abs(state.bloomDegrees() - 2.25D) > EPS
                 || Math.abs(state.effectiveSpreadDegrees(smg) - 3.25D) > EPS) {
             h.fail("sustained SMG fire did not reach capped recoil/bloom: recoil="
                     + state.recoilDegrees() + " bloom=" + state.bloomDegrees()
@@ -108,7 +113,7 @@ public final class WeaponDispersionGameTests {
         }
         state.advance(lastShot + smg.recoveryDelayTicks() + 1L, smg);
         if (Math.abs(state.recoilDegrees() - 2.80D) > EPS
-                || Math.abs(state.bloomDegrees() - 1.60D) > EPS) {
+                || Math.abs(state.bloomDegrees() - 2.05D) > EPS) {
             h.fail("first recovery tick should remove 0.20 degrees: recoil="
                     + state.recoilDegrees() + " bloom=" + state.bloomDegrees());
             return;
@@ -181,7 +186,7 @@ public final class WeaponDispersionGameTests {
             return;
         }
         if (Math.abs(entry.dispersionState().recoilDegrees() - 0.65D) > EPS
-                || Math.abs(entry.dispersionState().bloomDegrees() - 0.22D) > EPS) {
+                || Math.abs(entry.dispersionState().bloomDegrees() - 0.187D) > EPS) {
             h.fail("first accepted shot did not record recoil/bloom: recoil="
                     + entry.dispersionState().recoilDegrees() + " bloom="
                     + entry.dispersionState().bloomDegrees());
