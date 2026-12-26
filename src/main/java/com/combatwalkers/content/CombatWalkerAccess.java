@@ -1,9 +1,13 @@
 package com.combatwalkers.content;
 
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.UUID;
 
 /**
  * Duck interface mixed into let_it_walk's WalkerCoreBlockEntity so the
@@ -112,4 +116,42 @@ public interface CombatWalkerAccess {
      * no weapon can fire and the arms return to stock motion.
      */
     void setFireControlArmed(boolean armed);
+
+    /**
+     * Whether the pilot has selected crosshair-assisted aiming (fire control 2)
+     * instead of direct crosshair aiming (fire control 1).
+     */
+    default boolean isAssistAimEnabled() {
+        return false;
+    }
+
+    default void setAssistAimEnabled(boolean enabled) {
+    }
+
+    /**
+     * Stores the server-captured pilot crosshair ray used for assist target
+     * selection. The direct aim point stays separate for tools.
+     */
+    default void setPilotAimInput(Vec3 origin, Vec3 direction, @Nullable UUID pilotId, long gameTime) {
+    }
+
+    @Nullable
+    default PilotAimInput getPilotAimInput(long gameTime) {
+        return null;
+    }
+
+    /**
+     * Stores the assist target resolved for this tick, consumed by arm IK and
+     * the HUD target-box sync. Null means no assist lock.
+     */
+    default void setAssistAimState(@Nullable AssistAimState state) {
+    }
+
+    @Nullable
+    default AssistAimState getAssistAimState(long gameTime) {
+        return null;
+    }
+
+    default void clearAssistAim() {
+    }
 }

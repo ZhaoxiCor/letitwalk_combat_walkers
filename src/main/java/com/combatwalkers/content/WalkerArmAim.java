@@ -1,5 +1,6 @@
 package com.combatwalkers.content;
 
+import com.combatwalkers.firecontrol.model.AssistAimState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.core.JointChain;
 import dev.letitwalk.walker.BuiltLeg;
@@ -106,22 +107,13 @@ public final class WalkerArmAim {
             clearAimTracking(be);
             return;
         }
-        Vec3 targetWorld = access.getAimTarget(time);
-        if (targetWorld == null) {
+        Vec3 directWorld = access.getAimTarget(time);
+        AssistAimState assistState = access.isAssistAimEnabled()
+                ? access.getAssistAimState(time) : null;
+        if (directWorld == null && assistState == null) {
             clearAimTracking(be);
             return;
         }
-        Vec3 targetLocalVec = pose.transformPositionInverse(targetWorld).subtract(Vec3.atLowerCornerOf(core));
-        if (!finite(targetLocalVec)) {
-            clearAimTracking(be);
-            return;
-        }
-        double[] target = {targetLocalVec.x, targetLocalVec.y, targetLocalVec.z};
-        double targetLen = targetLocalVec.length();
-        double dirX = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.x / targetLen : 0.0D;
-        double dirY = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.y / targetLen : 0.0D;
-        double dirZ = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.z / targetLen : 0.0D;
-        boolean hasDir = targetLen > AIM_DIRECTION_EPSILON;
         Vec3 fwdPlot = Vec3.atLowerCornerOf(facing.getNormal());
         // Note: swingArms receives only walking legs; arms live in be.legs.
         for (LegRuntime leg : be.legs) {
@@ -157,6 +149,28 @@ public final class WalkerArmAim {
             // neighbouring block). Otherwise it lets the stock hanging/swing
             // motion run instead of stretching straight toward a distant point.
             boolean toolHand = WalkerMiningRules.isBorehead(be.getLevel().getBlockState(info.plotPos));
+            Vec3 targetWorld = toolHand ? directWorld : assistWorldForHand(access, info.plotPos, assistState);
+            if (targetWorld == null) {
+                targetWorld = directWorld;
+            }
+            if (targetWorld == null) {
+                aim.dead = false;
+                aim.angles = null;
+                continue;
+            }
+            Vec3 targetLocalVec = pose.transformPositionInverse(targetWorld)
+                    .subtract(Vec3.atLowerCornerOf(core));
+            if (!finite(targetLocalVec)) {
+                aim.dead = false;
+                aim.angles = null;
+                continue;
+            }
+            double[] target = {targetLocalVec.x, targetLocalVec.y, targetLocalVec.z};
+            double targetLen = targetLocalVec.length();
+            double dirX = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.x / targetLen : 0.0D;
+            double dirY = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.y / targetLen : 0.0D;
+            double dirZ = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.z / targetLen : 0.0D;
+            boolean hasDir = targetLen > AIM_DIRECTION_EPSILON;
             if (toolHand) {
                 aim.dead = false;
                 List<double[]> toolPoints = toolRestPoints(be, leg);
@@ -265,7 +279,9 @@ public final class WalkerArmAim {
         if (state == null || state.isDestroyed()) {
             return;
         }
-        if (access.getAimTarget(be.getLevel().getGameTime()) == null) {
+        long now = be.getLevel().getGameTime();
+        if (access.getAimTarget(now) == null
+                && (!access.isAssistAimEnabled() || access.getAssistAimState(now) == null)) {
             return;
         }
         for (LegRuntime leg : be.legs) {
@@ -429,6 +445,23 @@ public final class WalkerArmAim {
             }
         }
         return 0.0D;
+    }
+
+    @Nullable
+    private static Vec3 assistWorldForHand(CombatWalkerAccess access, BlockPos handPlot,
+                                            @Nullable AssistAimState assist) {
+        if (assist == null) {
+            return null;
+        }
+        double projectileSpeed = 0.0D;
+        WalkerWeaponState weapons = access.getWeaponState();
+        if (weapons != null) {
+            net.minecraft.world.item.ItemStack stack = weapons.weapon(handPlot);
+            if (!stack.isEmpty() && stack.getItem() instanceof WalkerFirearm firearm) {
+                projectileSpeed = firearm.projectileSpeed(stack);
+            }
+        }
+        return assist.aimPointFor(projectileSpeed);
     }
 
     private static double[] solve(BuiltLeg built, LegRuntime leg, double[] handRest, double[] facingRest,

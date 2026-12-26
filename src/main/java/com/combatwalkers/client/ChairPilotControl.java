@@ -8,6 +8,7 @@ import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
+import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -389,6 +390,19 @@ public final class ChairPilotControl {
                     mc.player.displayClientMessage(Component.translatable(unlocked
                             ? "message.letitwalk_combat_walkers.fire_control.unlocked"
                             : "message.letitwalk_combat_walkers.fire_control.locked"), true);
+                    messageTimer = 60;
+                }
+            }
+            if (isEdge(PilotFunction.AIM_ASSIST_TOGGLE)) {
+                ControlChairBlockEntity chair = activeControlChair();
+                if (chair != null) {
+                    boolean assist = !chair.isAimAssistEnabled();
+                    chair.setAimAssistEnabled(assist);
+                    CombatWalkerPilotHud.applyAssistEnabled(assist);
+                    PacketDistributor.sendToServer(new ControlChairAimModePayload(active, assist));
+                    mc.player.displayClientMessage(Component.translatable(assist
+                            ? "message.letitwalk_combat_walkers.aim_assist.on"
+                            : "message.letitwalk_combat_walkers.aim_assist.off"), true);
                     messageTimer = 60;
                 }
             }

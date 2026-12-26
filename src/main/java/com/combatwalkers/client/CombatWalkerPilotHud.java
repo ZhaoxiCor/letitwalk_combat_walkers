@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.CombatWalkerGear;
+import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -9,6 +10,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
 
 import java.util.Locale;
 
@@ -27,6 +32,21 @@ public final class CombatWalkerPilotHud {
     private static boolean active;
     private static boolean flying;
     private static boolean fireControlUnlocked;
+    private static boolean aimAssistEnabled;
+    private static boolean hasAssistTarget;
+    private static double assistMinX;
+    private static double assistMinY;
+    private static double assistMinZ;
+    private static double assistMaxX;
+    private static double assistMaxY;
+    private static double assistMaxZ;
+    @Nullable
+    private static Matrix4f worldProjection;
+    @Nullable
+    private static Matrix4f worldModelView;
+    private static double assistCameraX;
+    private static double assistCameraY;
+    private static double assistCameraZ;
     private static double armor;
     private static double maxArmor = 1.0D;
     private static double shield;
@@ -117,6 +137,41 @@ public final class CombatWalkerPilotHud {
         fireControlUnlocked = unlocked;
     }
 
+    public static void applyAssistEnabled(boolean enabled) {
+        aimAssistEnabled = enabled;
+        if (!enabled) {
+            hasAssistTarget = false;
+        }
+    }
+
+    public static void applyAssistAim(boolean enabled, boolean hasTarget,
+                                      double minX, double minY, double minZ,
+                                      double maxX, double maxY, double maxZ) {
+        aimAssistEnabled = enabled;
+        hasAssistTarget = enabled && hasTarget;
+        if (!hasAssistTarget) {
+            return;
+        }
+        assistMinX = minX;
+        assistMinY = minY;
+        assistMinZ = minZ;
+        assistMaxX = maxX;
+        assistMaxY = maxY;
+        assistMaxZ = maxZ;
+    }
+
+    public static void onRenderLevel(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        worldProjection = new Matrix4f(event.getProjectionMatrix());
+        worldModelView = new Matrix4f(event.getModelViewMatrix());
+        var camera = event.getCamera().getPosition();
+        assistCameraX = camera.x;
+        assistCameraY = camera.y;
+        assistCameraZ = camera.z;
+    }
+
     public static void applyHandWeapons(String leftId, int leftAmmo, int leftMaxAmmo, int leftReloadTicks,
                                         String rightId, int rightAmmo, int rightMaxAmmo, int rightReloadTicks) {
         CombatWalkerPilotHud.leftWeaponId = leftId == null ? "" : leftId;
@@ -133,6 +188,8 @@ public final class CombatWalkerPilotHud {
         active = false;
         flying = false;
         fireControlUnlocked = false;
+        aimAssistEnabled = false;
+        hasAssistTarget = false;
         maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
         footClearance = -1.0F;
         leftWeaponId = "";
@@ -188,6 +245,7 @@ public final class CombatWalkerPilotHud {
         renderJetAssistIndicators(graphics, font, height);
         renderCenterInstrumentHud(graphics, font, width, height);
         renderHandWeaponIndicators(graphics, font, width, height);
+        renderAimAssistOverlay(graphics, mc, width, height);
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
@@ -276,6 +334,164 @@ public final class CombatWalkerPilotHud {
         renderToggleIndicator(graphics, font, x, y + (TOGGLE_PANEL_H + 3) * 2,
                 "hud.letitwalk_combat_walkers.fire_control",
                 fireControlUnlocked, 0xFFFFC857);
+        renderAimModeIndicator(graphics, font, x, y + (TOGGLE_PANEL_H + 3) * 3);
+    }
+
+    private static void renderAimModeIndicator(GuiGraphics graphics, Font font, int x, int y) {
+        graphics.fill(x, y, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, 0x407AD9A0);
+        int border = aimAssistEnabled ? 0xDD5CD6FF : 0xCC9BE8B5;
+        graphics.fill(x, y, x + TOGGLE_PANEL_W, y + 1, border);
+        graphics.fill(x, y + TOGGLE_PANEL_H - 1, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, border);
+        graphics.fill(x, y, x + 1, y + TOGGLE_PANEL_H, border);
+        graphics.fill(x + TOGGLE_PANEL_W - 1, y, x + TOGGLE_PANEL_W, y + TOGGLE_PANEL_H, border);
+        String label = Component.translatable("hud.letitwalk_combat_walkers.aim_assist").getString();
+        String state = Component.translatable(aimAssistEnabled
+                ? "hud.letitwalk_combat_walkers.aim_assist.assist"
+                : "hud.letitwalk_combat_walkers.aim_assist.direct").getString();
+        graphics.drawString(font, label, x + 7, y + 3,
+                aimAssistEnabled ? 0xFFE8FFF0 : 0xFFB4C7BA, true);
+        graphics.drawString(font, state, x + TOGGLE_PANEL_W - 4 - font.width(state), y + 3,
+                aimAssistEnabled ? 0xFF5CD6FF : 0xFF9AA5B1, true);
+    }
+
+    private static void renderAimAssistOverlay(GuiGraphics graphics, Minecraft mc,
+                                               int width, int height) {
+        if (!aimAssistEnabled) {
+            return;
+        }
+        Matrix4f projection = worldProjection != null
+                ? worldProjection
+                : mc.gameRenderer.getProjectionMatrix(mc.options.fov().get().doubleValue());
+        renderAssistCaptureCircle(graphics, width, height, projection);
+        if (hasAssistTarget && worldModelView != null && worldProjection != null) {
+            renderAssistTargetBox(graphics, width, height);
+        }
+    }
+
+    private static void renderAssistCaptureCircle(GuiGraphics graphics, int width, int height,
+                                                  Matrix4f projection) {
+        int cx = width / 2;
+        int cy = height / 2;
+        double radius = Math.tan(AssistAimTracker.CAPTURE_ANGLE_RADIANS)
+                * projection.m11() * (height / 2.0D);
+        if (!(radius > 1.0D) || !Double.isFinite(radius)) {
+            radius = 1.0D;
+        }
+        double clampedRadius = Math.min(radius, Math.max(width, height));
+        int color = hasAssistTarget ? 0xDD7DFFA0 : 0xCC5CD6FF;
+        int glow = 0x445CD6FF;
+        drawCircle(graphics, cx, cy, clampedRadius + 1.0D, glow);
+        drawCircle(graphics, cx, cy, clampedRadius, color);
+    }
+
+    private static void drawCircle(GuiGraphics graphics, int cx, int cy, double radius, int color) {
+        int segments = Math.max(32, Math.min(144, (int) Math.ceil(radius * 1.5D)));
+        double previousX = cx + radius;
+        double previousY = cy;
+        for (int i = 1; i <= segments; i++) {
+            double angle = Math.PI * 2.0D * i / segments;
+            double x = cx + Math.cos(angle) * radius;
+            double y = cy + Math.sin(angle) * radius;
+            drawLine(graphics, previousX, previousY, x, y, color);
+            previousX = x;
+            previousY = y;
+        }
+    }
+
+    private static void renderAssistTargetBox(GuiGraphics graphics, int width, int height) {
+        double[][] corners = {
+                {assistMinX, assistMinY, assistMinZ},
+                {assistMaxX, assistMinY, assistMinZ},
+                {assistMaxX, assistMaxY, assistMinZ},
+                {assistMinX, assistMaxY, assistMinZ},
+                {assistMinX, assistMinY, assistMaxZ},
+                {assistMaxX, assistMinY, assistMaxZ},
+                {assistMaxX, assistMaxY, assistMaxZ},
+                {assistMinX, assistMaxY, assistMaxZ}
+        };
+        int[][] edges = {
+                {0, 1}, {1, 2}, {2, 3}, {3, 0},
+                {4, 5}, {5, 6}, {6, 7}, {7, 4},
+                {0, 4}, {1, 5}, {2, 6}, {3, 7}
+        };
+        double[][] screen = new double[8][];
+        for (int i = 0; i < 8; i++) {
+            screen[i] = projectToGui(corners[i][0], corners[i][1], corners[i][2], width, height);
+            if (screen[i] == null) {
+                return;
+            }
+        }
+        int color = 0xFFFFC857;
+        for (int[] edge : edges) {
+            double[] a = screen[edge[0]];
+            double[] b = screen[edge[1]];
+            double[] clipped = clipLine(a[0], a[1], b[0], b[1],
+                    -2.0D, -2.0D, width + 2.0D, height + 2.0D);
+            if (clipped != null) {
+                drawLine(graphics, clipped[0], clipped[1], clipped[2], clipped[3], color);
+            }
+        }
+    }
+
+    @Nullable
+    private static double[] clipLine(double x0, double y0, double x1, double y1,
+                                     double minX, double minY, double maxX, double maxY) {
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double t0 = 0.0D;
+        double t1 = 1.0D;
+        double[] p = {-dx, dx, -dy, dy};
+        double[] q = {x0 - minX, maxX - x0, y0 - minY, maxY - y0};
+        for (int i = 0; i < 4; i++) {
+            if (Math.abs(p[i]) < 1.0E-12D) {
+                if (q[i] < 0.0D) {
+                    return null;
+                }
+                continue;
+            }
+            double ratio = q[i] / p[i];
+            if (p[i] < 0.0D) {
+                if (ratio > t1) {
+                    return null;
+                }
+                t0 = Math.max(t0, ratio);
+            } else {
+                if (ratio < t0) {
+                    return null;
+                }
+                t1 = Math.min(t1, ratio);
+            }
+        }
+        return new double[]{x0 + dx * t0, y0 + dy * t0, x0 + dx * t1, y0 + dy * t1};
+    }
+
+    @Nullable
+    private static double[] projectToGui(double x, double y, double z, int width, int height) {
+        if (worldModelView == null || worldProjection == null) {
+            return null;
+        }
+        Vector4f view = new Vector4f(
+                (float) (x - assistCameraX),
+                (float) (y - assistCameraY),
+                (float) (z - assistCameraZ), 1.0F);
+        worldModelView.transform(view);
+        if (view.z >= -0.05F || !Float.isFinite(view.x) || !Float.isFinite(view.y)) {
+            return null;
+        }
+        Vector4f clip = worldProjection.transform(new Vector4f(view));
+        if (!Float.isFinite(clip.w) || clip.w <= 1.0E-4F) {
+            return null;
+        }
+        double ndcX = clip.x / clip.w;
+        double ndcY = clip.y / clip.w;
+        if (!Double.isFinite(ndcX) || !Double.isFinite(ndcY)
+                || Math.abs(ndcX) > 1.0E6D || Math.abs(ndcY) > 1.0E6D) {
+            return null;
+        }
+        return new double[]{
+                (ndcX * 0.5D + 0.5D) * width,
+                (-ndcY * 0.5D + 0.5D) * height
+        };
     }
 
     private static void renderToggleIndicator(GuiGraphics graphics, Font font, int x, int y,

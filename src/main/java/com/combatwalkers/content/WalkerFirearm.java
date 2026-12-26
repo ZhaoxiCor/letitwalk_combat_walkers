@@ -63,4 +63,12 @@ public interface WalkerFirearm {
     default float explosionDamage(ItemStack stack) {
         return 0.0F;
     }
+
+    /**
+     * Projectile speed in blocks per tick for assist lead. Zero means the
+     * weapon is hitscan and should aim at the target's current point.
+     */
+    default double projectileSpeed(ItemStack stack) {
+        return 0.0D;
+    }
 }

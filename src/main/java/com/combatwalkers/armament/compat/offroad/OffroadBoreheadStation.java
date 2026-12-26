@@ -30,6 +30,7 @@ public final class OffroadBoreheadStation implements WeaponStation {
                 ModRegistry.id("offroad_borehead_tool"),
                 handSide == WalkerWeaponSystem.HAND_RIGHT ? TriggerGroup.SECONDARY : TriggerGroup.PRIMARY,
                 ActivationMode.HOLD,
+                false,
                 false);
     }
 

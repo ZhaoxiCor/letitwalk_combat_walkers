@@ -15,6 +15,9 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
+import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -135,6 +138,7 @@ public final class ArmamentCoordinator {
     private static final class Runtime {
         private final TriggerTracker triggers = new TriggerTracker();
         private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
+        private final AssistAimTracker assistAim = new AssistAimTracker();
 
         void tick(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                   WalkerWeaponState state) {
@@ -164,15 +168,32 @@ public final class ArmamentCoordinator {
 
             boolean authorized = fireControlAllowsFire(access);
             long gameTime = server.getGameTime();
+            AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
+            AssistAimState assistState = null;
+            if (authorized && access.isAssistAimEnabled()) {
+                PilotAimInput input = access.getPilotAimInput(gameTime);
+                if (input != null && input.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS)) {
+                    assistState = assistAim.update(server, core, input);
+                } else {
+                    assistAim.reset();
+                }
+            } else {
+                assistAim.reset();
+            }
+            access.setAssistAimState(assistState);
+            AimIntent assistedAim = assistState == null ? null : new AimIntent.Assisted(
+                    assistState.aimPoint(), assistState.velocityPerTick(), assistState.observerEye());
             Map<TriggerGroup, TriggerIntent> intents = new EnumMap<>(TriggerGroup.class);
             for (TriggerGroup group : TriggerGroup.values()) {
                 intents.put(group, triggers.update(group, isHeld(access, group, gameTime), authorized));
             }
-            AimIntent aim = AimIntent.fromNullable(access.getAimTarget(gameTime));
-            StationTickContext context = new StationTickContext(server, core, access, gameTime, aim);
             boolean dirty = false;
             for (WeaponStation station : stations.values()) {
                 TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
+                AimIntent stationAim = assistedAim != null && station.descriptor().supportsAimAssist()
+                        ? assistedAim : directAim;
+                StationTickContext context = new StationTickContext(
+                        server, core, access, gameTime, stationAim);
                 ExecutionResult result = station.tick(context, trigger);
                 dirty |= result.stateChanged();
             }
@@ -187,6 +208,10 @@ public final class ArmamentCoordinator {
             }
             stations.clear();
             triggers.reset();
+            assistAim.reset();
+            if (core instanceof CombatWalkerAccess access) {
+                access.clearAssistAim();
+            }
         }
     }
 }

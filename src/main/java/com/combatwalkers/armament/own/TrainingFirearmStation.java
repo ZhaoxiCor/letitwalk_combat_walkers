@@ -2,6 +2,7 @@ package com.combatwalkers.armament.own;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.ActivationMode;
+import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
 import com.combatwalkers.armament.contract.StationDescriptor;
@@ -65,7 +66,8 @@ import java.util.function.Predicate;
 public final class TrainingFirearmStation implements WeaponStation {
     private static final double SMG_RANGE = 160.0D;
     private static final float SMG_TRACER_SPEED = 16.0F;
-    private static final double AUTOCANNON_SPEED = 6.0D; // 1.5x the previous 4.0 speed.
+    private static final double AUTOCANNON_SPEED = TrainingAutocannonItem.PROJECTILE_SPEED;
+    private static final double ASSIST_ALIGN_TOLERANCE_COS = Math.cos(Math.toRadians(4.0D));
 
     private record Shot(Vec3 muzzle, Vec3 direction) {
     }
@@ -82,6 +84,7 @@ public final class TrainingFirearmStation implements WeaponStation {
                 ModRegistry.id("training_firearm"),
                 handSide == WalkerWeaponSystem.HAND_RIGHT ? TriggerGroup.SECONDARY : TriggerGroup.PRIMARY,
                 ActivationMode.HOLD,
+                true,
                 true);
     }
 
@@ -143,6 +146,14 @@ public final class TrainingFirearmStation implements WeaponStation {
         Shot shot = aimShot(server, core, handPos);
         if (shot == null) {
             return ExecutionResult.blocked(ExecutionReason.NO_AIM_TARGET, dirty);
+        }
+        if (context.aimIntent() instanceof AimIntent.Assisted assisted) {
+            Vec3 desired = assisted.aimPointFor(firearm.projectileSpeed(weapon));
+            Vec3 toDesired = desired.subtract(shot.muzzle());
+            if (toDesired.lengthSqr() > 1.0E-8D
+                    && shot.direction().dot(toDesired.normalize()) < ASSIST_ALIGN_TOLERANCE_COS) {
+                return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, dirty);
+            }
         }
         if (wouldHitOwnWalker(server, core, shot)) {
             // Shot would hit our own hull/limbs: suppress this trigger

@@ -1,6 +1,7 @@
 package com.combatwalkers.content;
 
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /**
@@ -9,7 +10,14 @@ import net.minecraft.world.item.Items;
  * dealing 2 damage to nearby entities.
  */
 public class TrainingAutocannonItem extends TrainingHandWeaponItem {
+    public static final double PROJECTILE_SPEED = 6.0D;
+
     public TrainingAutocannonItem(Item.Properties properties) {
         super(properties, Items.IRON_INGOT, 10, 10, 30, 3.0F, 1.0F, 2.0F, 0.80D);
+    }
+
+    @Override
+    public double projectileSpeed(ItemStack stack) {
+        return PROJECTILE_SPEED;
     }
 }

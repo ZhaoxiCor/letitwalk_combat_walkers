@@ -16,6 +16,7 @@ public enum ExecutionReason {
     NO_CUTTERS,
     TOOL_DISENGAGED,
     OWN_BODY_BLOCKED,
+    NOT_ALIGNED,
     TOOL_UNAVAILABLE,
     DESTROYED
 }

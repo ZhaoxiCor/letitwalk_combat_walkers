@@ -8,6 +8,8 @@ import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
 import dev.ryanhcode.sable.Sable;
@@ -74,6 +76,22 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private long cbw$fireTime = Long.MIN_VALUE;
     @Unique
     private boolean cbw$fireControlArmed;
+    @Unique
+    private boolean cbw$assistAimEnabled;
+    @Unique
+    @Nullable
+    private Vec3 cbw$pilotAimOrigin;
+    @Unique
+    @Nullable
+    private Vec3 cbw$pilotAimDirection;
+    @Unique
+    @Nullable
+    private UUID cbw$pilotAimPlayer;
+    @Unique
+    private long cbw$pilotAimTime = Long.MIN_VALUE;
+    @Unique
+    @Nullable
+    private AssistAimState cbw$assistAimState;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -407,7 +425,65 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             // Insurance ON: release triggers and drop the crosshair target at once.
             clearFireHeld();
             clearAimTarget();
+            clearAssistAim();
         }
+    }
+
+    @Override
+    @Unique
+    public boolean isAssistAimEnabled() {
+        return cbw$assistAimEnabled;
+    }
+
+    @Override
+    @Unique
+    public void setAssistAimEnabled(boolean enabled) {
+        cbw$assistAimEnabled = enabled;
+        if (!enabled) {
+            clearAssistAim();
+        }
+    }
+
+    @Override
+    @Unique
+    public void setPilotAimInput(Vec3 origin, Vec3 direction, @Nullable UUID pilotId, long gameTime) {
+        cbw$pilotAimOrigin = origin;
+        cbw$pilotAimDirection = direction;
+        cbw$pilotAimPlayer = pilotId;
+        cbw$pilotAimTime = gameTime;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public PilotAimInput getPilotAimInput(long gameTime) {
+        if (cbw$pilotAimOrigin == null || cbw$pilotAimDirection == null
+                || cbw$pilotAimTime == Long.MIN_VALUE || gameTime < cbw$pilotAimTime
+                || gameTime - cbw$pilotAimTime > CombatWalkerAccess.AIM_TIMEOUT_TICKS) {
+            return null;
+        }
+        return new PilotAimInput(cbw$pilotAimOrigin, cbw$pilotAimDirection,
+                cbw$pilotAimPlayer, cbw$pilotAimTime);
+    }
+
+    @Override
+    @Unique
+    public void setAssistAimState(@Nullable AssistAimState state) {
+        cbw$assistAimState = state;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public AssistAimState getAssistAimState(long gameTime) {
+        return cbw$assistAimState != null && cbw$assistAimState.isFresh(gameTime)
+                ? cbw$assistAimState : null;
+    }
+
+    @Override
+    @Unique
+    public void clearAssistAim() {
+        cbw$assistAimState = null;
     }
 
     @Override

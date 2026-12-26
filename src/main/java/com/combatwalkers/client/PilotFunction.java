@@ -26,6 +26,7 @@ public enum PilotFunction {
     JET_ASSIST_BOOST("jet_assist_boost", 0),
     JET_ASSIST_STEER("jet_assist_steer", 0),
     FIRE_CONTROL_TOGGLE("fire_control_toggle", 0),
+    AIM_ASSIST_TOGGLE("aim_assist_toggle", 0),
     LEAN("lean", 0),
     LEAN_MODE("lean_mode", 0),
     LIMB_1("limb_1", 0),

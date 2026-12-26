@@ -68,6 +68,8 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
             if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
                 return;
             }
+            access.setPilotAimInput(player.getEyePosition(), player.getViewVector(1.0F),
+                    player.getUUID(), level.getGameTime());
             applyAim(chair, access, payload.hasTarget(), payload.target(), level.getGameTime());
         });
     }
@@ -82,6 +84,7 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
         if (access == null) {
             return;
         }
+        access.setAssistAimEnabled(chair != null && chair.isAimAssistEnabled());
         boolean armed = chair != null && chair.isFireControlUnlocked();
         access.setFireControlArmed(armed);
         if (!armed) {
