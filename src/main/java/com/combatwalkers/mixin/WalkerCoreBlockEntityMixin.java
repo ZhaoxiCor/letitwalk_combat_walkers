@@ -1,12 +1,12 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
-import com.combatwalkers.content.WalkerWeaponCombat;
 import com.combatwalkers.content.WalkerWeaponState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
@@ -468,7 +468,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             cbw$combatState.addBurstHeat(cbw$prevDashCharge);
         }
 
-        WalkerWeaponCombat.tick(self);
+        ArmamentCoordinator.tick(self);
 
         if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat
                 || cbw$combatState.capacitance() != beforeCapacitance) {

@@ -1,5 +1,10 @@
 package com.combatwalkers.content;
 
+import com.combatwalkers.armament.contract.ActivationMode;
+import com.combatwalkers.armament.contract.ExecutionReason;
+import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.StationTickContext;
+import com.combatwalkers.armament.contract.TriggerIntent;
 import com.simibubi.create.content.kinetics.base.BlockBreakingKineticBlockEntity;
 import com.combatwalkers.network.CombatWalkerMiningPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -143,19 +148,26 @@ public final class WalkerMiningHand {
     }
 
     /**
-     * Ticks one borehead hand. Called from {@link WalkerWeaponCombat#tickHand}
-     * for both hands every server tick; only a hand whose plot block is an
-     * Offroad borehead bearing runs the mining logic.
+     * Ticks one Offroad borehead hand tool using neutral trigger and direct-aim
+     * intent supplied by its station adapter. Mining rules, power/heat, wheel
+     * contact and Offroad progress delegation are unchanged from the previous
+     * hand-specific path.
      */
-    public static boolean tickHand(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
-                                   WalkerWeaponState state, int side, BlockPos handPos, long gameTime) {
-        if (server == null || core == null || access == null || state == null || handPos == null) {
-            return false;
+    public static ExecutionResult tickHand(StationTickContext context, TriggerIntent trigger, BlockPos handPos) {
+        if (context == null || trigger == null || handPos == null) {
+            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
+        }
+        ServerLevel server = context.level();
+        WalkerCoreBlockEntity core = context.core();
+        CombatWalkerAccess access = context.access();
+        WalkerWeaponState state = access.getWeaponState();
+        if (state == null) {
+            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
         BlockState handState = server.getBlockState(handPos);
         if (!WalkerMiningRules.isBorehead(handState)) {
             clearRuntime(core, handPos);
-            return false;
+            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
         Runtime runtime = runtime(core, handPos);
         runtime.level = server;
@@ -165,12 +177,12 @@ public final class WalkerMiningHand {
         LegRuntime leg = legForHand(core, handPos);
         if (leg == null) {
             stop(runtime, 1);
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.TOOL_UNAVAILABLE, false);
         }
         CombatWalkerState combat = access.getCombatWalkerState();
         if (combat == null || combat.isDestroyed()) {
             stop(runtime, 1);
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.DESTROYED, false);
         }
 
         List<WheelMount> wheels = findWheelMounts(server, core, leg);
@@ -181,11 +193,16 @@ public final class WalkerMiningHand {
         }
         broadcastSpin(server, runtime, runtime.powered ? runtime.rpm : 0.0F, runtime.visualAngle,
                 runtime.wheelPlots);
-        boolean held = WalkerWeaponCombat.fireControlAllowsFire(access)
-                && access.isFireHeld(side == WalkerWeaponSystem.HAND_RIGHT, gameTime);
+        boolean held = trigger.activeFor(ActivationMode.HOLD);
         if (!held || wheels.isEmpty()) {
             stop(runtime, Math.max(1, wheels.size()));
-            return false;
+            if (trigger.blockedBySafety()) {
+                return ExecutionResult.blocked(ExecutionReason.SAFETY_LOCKED, false);
+            }
+            if (!held) {
+                return ExecutionResult.idle(ExecutionReason.TRIGGER_INACTIVE);
+            }
+            return ExecutionResult.blocked(ExecutionReason.NO_CUTTERS, false);
         }
 
         // Charge first, using last tick's work load. Without the full amount
@@ -197,7 +214,7 @@ public final class WalkerMiningHand {
             runtime.rpm = WalkerMiningRules.spinDown(runtime.rpm, wheels.size());
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.INSUFFICIENT_POWER, false);
         }
         runtime.powered = true;
         runtime.rpm = WalkerMiningRules.spinUp(runtime.rpm, wheels.size());
@@ -211,14 +228,14 @@ public final class WalkerMiningHand {
         if (runtime.rpm < WalkerMiningRules.MIN_MINING_RPM) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
-            return false;
+            return ExecutionResult.active(false);
         }
 
-        Vec3 aimTarget = access.getAimTarget(gameTime);
+        Vec3 aimTarget = context.aimIntent().pointOrNull();
         if (aimTarget == null) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.NO_AIM_TARGET, false);
         }
         // Only cut while the positional IK has actually engaged: if the wheels
         // cannot press on/near the crosshair target the arm is left to hang and
@@ -227,7 +244,7 @@ public final class WalkerMiningHand {
         if (!WalkerArmAim.isToolEngaged(leg)) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.TOOL_DISENGAGED, false);
         }
         if (runtime.supplier == null) {
             runtime.supplier = OffroadMiningBridge.createSupplier(runtime);
@@ -235,7 +252,7 @@ public final class WalkerMiningHand {
         if (runtime.supplier == null) {
             runtime.activeTargets = 0;
             runtime.visitedCount = 0;
-            return false;
+            return ExecutionResult.blocked(ExecutionReason.TOOL_UNAVAILABLE, false);
         }
         // Cutting happens at the wheels' actual front sampling centres, exactly
         // like Offroad's RockCuttingWheelActor registers them. The arm aim for a
@@ -280,7 +297,7 @@ public final class WalkerMiningHand {
         }
         runtime.visitedCount = visited;
         runtime.activeTargets = visited;
-        return false;
+        return ExecutionResult.active(false);
     }
 
     /** Offroad's breakability filter, additionally excluding the walker itself. */

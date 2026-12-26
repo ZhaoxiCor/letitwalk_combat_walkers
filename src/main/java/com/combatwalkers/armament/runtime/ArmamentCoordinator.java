@@ -1,0 +1,192 @@
+package com.combatwalkers.armament.runtime;
+
+import com.combatwalkers.armament.contract.AimIntent;
+import com.combatwalkers.armament.contract.ExecutionReason;
+import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.StationId;
+import com.combatwalkers.armament.contract.StationTickContext;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.armament.contract.TriggerIntent;
+import com.combatwalkers.armament.contract.WeaponStation;
+import com.combatwalkers.armament.station.ArmamentStations;
+import com.combatwalkers.armament.station.HandStationDiscoveryContext;
+import com.combatwalkers.armament.station.TriggerTracker;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerWeaponSystem;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+/**
+ * Server-side armament coordinator for combat walkers.
+ *
+ * <p>One runtime belongs to each walker core. It discovers logical weapon and
+ * tool stations on the hands, derives trigger-group intent, applies the single
+ * fire-control safety gate, feeds direct aim intent, ticks stations and
+ * releases adapters that disappear. It knows no concrete firearm, tool,
+ * vendor or block class.</p>
+ */
+public final class ArmamentCoordinator {
+    private static final Map<WalkerCoreBlockEntity, Runtime> RUNTIMES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private ArmamentCoordinator() {
+    }
+
+    /**
+     * The single fire-control insurance check. A station is only authorized
+     * through trigger intent produced while this returns true.
+     */
+    public static boolean fireControlAllowsFire(@Nullable CombatWalkerAccess access) {
+        return access != null && access.isFireControlArmed();
+    }
+
+    /**
+     * Production tick entry, called from the walker core after its combat
+     * resource updates.
+     */
+    public static void tick(@Nullable WalkerCoreBlockEntity core) {
+        if (core == null || !(core.getLevel() instanceof ServerLevel server)) {
+            return;
+        }
+        Runtime runtime = RUNTIMES.get(core);
+        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+            if (runtime != null) {
+                runtime.detachAll(core);
+                RUNTIMES.remove(core);
+            }
+            return;
+        }
+        CombatWalkerState combat = access.getCombatWalkerState();
+        WalkerWeaponState state = access.getWeaponState();
+        if (combat == null || combat.isDestroyed() || state == null) {
+            if (runtime != null) {
+                runtime.detachAll(core);
+                RUNTIMES.remove(core);
+            }
+            return;
+        }
+        runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
+        runtime.tick(server, core, access, state);
+    }
+
+    /**
+     * Direct one-hand entry retained as a compatibility facade for focused
+     * regression tests of station execution. Production always uses
+     * {@link #tick(WalkerCoreBlockEntity)} and its stateful trigger tracker.
+     * This entry still derives authorization through the same coordinator gate
+     * but keeps no edge or toggle memory across separate calls; both
+     * first-phase adapters are HOLD stations, so production semantics live in
+     * the per-walker runtime above.
+     */
+    public static ExecutionResult tickHand(ServerLevel level, WalkerCoreBlockEntity core,
+                                           CombatWalkerAccess access, WalkerWeaponState state,
+                                           int side, BlockPos handPos, long gameTime) {
+        if (level == null || core == null || access == null || state == null || handPos == null) {
+            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
+        }
+        HandStationDiscoveryContext discovery = new HandStationDiscoveryContext(
+                level, core, access, state, side, handPos);
+        List<WeaponStation> stations = ArmamentStations.resolveHand(discovery);
+        if (stations.isEmpty()) {
+            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
+        }
+        WeaponStation station = stations.get(0);
+        TriggerTracker tracker = new TriggerTracker();
+        TriggerIntent trigger = tracker.update(
+                station.descriptor().triggerGroup(),
+                isHeld(access, station.descriptor().triggerGroup(), gameTime),
+                fireControlAllowsFire(access));
+        StationTickContext context = new StationTickContext(
+                level, core, access, gameTime, AimIntent.fromNullable(access.getAimTarget(gameTime)));
+        ExecutionResult result = station.tick(context, trigger);
+        if (result.stateChanged()) {
+            core.setChanged();
+        }
+        return result;
+    }
+
+    public static void clearAll() {
+        synchronized (RUNTIMES) {
+            for (Map.Entry<WalkerCoreBlockEntity, Runtime> entry : RUNTIMES.entrySet()) {
+                entry.getValue().detachAll(entry.getKey());
+            }
+            RUNTIMES.clear();
+        }
+    }
+
+    private static boolean isHeld(CombatWalkerAccess access, TriggerGroup group, long gameTime) {
+        return switch (group) {
+            case PRIMARY -> access.isFireHeld(false, gameTime);
+            case SECONDARY -> access.isFireHeld(true, gameTime);
+        };
+    }
+
+    private static final class Runtime {
+        private final TriggerTracker triggers = new TriggerTracker();
+        private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
+
+        void tick(ServerLevel server, WalkerCoreBlockEntity core, CombatWalkerAccess access,
+                  WalkerWeaponState state) {
+            Map<StationId, WeaponStation> discovered = new LinkedHashMap<>();
+            WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
+            for (int side = 0; side < WalkerWeaponSystem.HAND_COUNT; side++) {
+                BlockPos handPos = hands.hand(side);
+                if (handPos == null) {
+                    continue;
+                }
+                HandStationDiscoveryContext discovery = new HandStationDiscoveryContext(
+                        server, core, access, state, side, handPos);
+                for (WeaponStation station : ArmamentStations.resolveHand(discovery)) {
+                    discovered.putIfAbsent(station.descriptor().id(), station);
+                }
+            }
+
+            for (Map.Entry<StationId, WeaponStation> previous : stations.entrySet()) {
+                WeaponStation next = discovered.get(previous.getKey());
+                if (next == null
+                        || !next.descriptor().driverId().equals(previous.getValue().descriptor().driverId())) {
+                    previous.getValue().onDetached(core);
+                }
+            }
+            stations.clear();
+            stations.putAll(discovered);
+
+            boolean authorized = fireControlAllowsFire(access);
+            long gameTime = server.getGameTime();
+            Map<TriggerGroup, TriggerIntent> intents = new EnumMap<>(TriggerGroup.class);
+            for (TriggerGroup group : TriggerGroup.values()) {
+                intents.put(group, triggers.update(group, isHeld(access, group, gameTime), authorized));
+            }
+            AimIntent aim = AimIntent.fromNullable(access.getAimTarget(gameTime));
+            StationTickContext context = new StationTickContext(server, core, access, gameTime, aim);
+            boolean dirty = false;
+            for (WeaponStation station : stations.values()) {
+                TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
+                ExecutionResult result = station.tick(context, trigger);
+                dirty |= result.stateChanged();
+            }
+            if (dirty) {
+                core.setChanged();
+            }
+        }
+
+        void detachAll(WalkerCoreBlockEntity core) {
+            for (WeaponStation station : stations.values()) {
+                station.onDetached(core);
+            }
+            stations.clear();
+            triggers.reset();
+        }
+    }
+}

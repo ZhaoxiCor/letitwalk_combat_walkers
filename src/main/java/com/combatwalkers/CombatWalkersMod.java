@@ -1,5 +1,6 @@
 package com.combatwalkers;
 
+import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.client.ClientSetup;
 import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ChairRedstoneChannels;
@@ -92,6 +93,7 @@ public final class CombatWalkersMod {
     private static void onServerStopped(ServerStoppedEvent event) {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
+        ArmamentCoordinator.clearAll();
         CombatWalkerPilotHudPayload.clearAll();
     }
 
