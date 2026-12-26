@@ -11,9 +11,11 @@ public interface CbcFireControlMount {
 
     boolean cbw$isFireControlTakeover();
 
-    void cbw$aimControlledCannon(Vec3 target, float maxYawStepDegrees, float maxPitchStepDegrees);
+    /** Aim toward a logical world-space target, converted into the mount's Sable plot frame. */
+    void cbw$aimControlledCannon(Vec3 worldTarget, float maxYawStepDegrees, float maxPitchStepDegrees);
 
-    float cbw$controlledAimErrorDegrees(Vec3 target);
+    /** Angular error between the barrel and a logical world-space target. */
+    float cbw$controlledAimErrorDegrees(Vec3 worldTarget);
 
     /** Invokes CBC's native fireShot on the server; native ammo/cadence checks still apply. */
     boolean cbw$fireAuthorizedShot();

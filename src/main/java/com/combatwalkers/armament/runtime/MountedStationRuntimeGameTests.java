@@ -32,7 +32,8 @@ import static com.combatwalkers.ModRegistry.MOD_ID;
 
 /**
  * Drives the real mounted-station runtime every tick against a real assembled
- * CBC autocannon. The 40-tick Sable scan cadence is the behavior under test.
+ * CBC autocannon. Lifecycle revisions are the only mounted-station update
+ * source; unchanged revisions must not resolve or replace stations.
  */
 @GameTestHolder(MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -113,19 +114,24 @@ public final class MountedStationRuntimeGameTests {
         }
         access.setFireControlArmed(true);
         boolean[] discoverable = {true};
+        long[] lifecycleRevision = {1L};
+        int[] resolutions = {0};
         CbcCannonMountStationFactory factory = new CbcCannonMountStationFactory();
-        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(context ->
-                discoverable[0] ? factory.createStations(level, List.of(mountPos)) : List.of());
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(ignored -> lifecycleRevision[0],
+                context -> {
+                    resolutions[0]++;
+                    return discoverable[0] ? factory.createStations(level, List.of(mountPos)) : List.of();
+                });
         Vec3 pivot = mount.getContraption().position();
         Vec3 targetA = pivot.add(-8.0D, 3.0D, 4.0D);
         Vec3 targetB = pivot.add(-8.0D, 3.0D, -4.0D);
 
         var sequence = h.startSequence();
-        // Tick 0 scans immediately and discovers the native autocannon.
+        // Tick 0 consumes the initial assembly event and discovers the native autocannon.
         sequence.thenExecute(() -> {
             tickTurret(h, runtime, mount, core, access, weapon, targetA, false, "initial scan");
         }).thenExecuteFor(39, () -> {
-            // Ticks 1..39 have no Sable rescan. The same station must stay
+            // Ticks 1..39 have no lifecycle change. The same station must stay
             // attached, exclusively taken over, and charged every tick.
             tickTurret(h, runtime, mount, core, access, weapon, targetA, false, "between scans");
         }).thenExecute(() -> {
@@ -140,7 +146,9 @@ public final class MountedStationRuntimeGameTests {
                 h.fail("unheld trigger consumed ammunition while tracking: " + ammoCount(auto));
             }
         }).thenExecute(() -> {
-            // Tick 40 rescans and changes the pilot's direct crosshair target.
+            // A repeated lifecycle notification with unchanged configuration
+            // must retain the live adapter, while the crosshair target changes.
+            lifecycleRevision[0]++;
             tickTurret(h, runtime, mount, core, access, weapon, targetB, false, "second scan");
         }).thenExecuteFor(29, () -> {
             tickTurret(h, runtime, mount, core, access, weapon, targetB, false, "retargeting");
@@ -177,6 +185,7 @@ public final class MountedStationRuntimeGameTests {
             // the walker's discovered set. Release may wait for the next scan,
             // but reservations and takeover must clear once it is seen gone.
             discoverable[0] = false;
+            lifecycleRevision[0]++;
             mount.getYawInterface().setSpeed(0.0F);
             mount.getPitchInterface().setSpeed(0.0F);
         }).thenExecuteFor(45, () -> {
@@ -204,6 +213,10 @@ public final class MountedStationRuntimeGameTests {
                         + control.cbw$isFireControlTakeover() + " cpu="
                         + (state == null ? "null" : state.cpu()) + " pg="
                         + (state == null ? "null" : state.powerGrid()));
+                return;
+            }
+            if (resolutions[0] != 3) {
+                h.fail("mounted station resolver ran without lifecycle changes: " + resolutions[0]);
                 return;
             }
             runtime.detachAll(core);

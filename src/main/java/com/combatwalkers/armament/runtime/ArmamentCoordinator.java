@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 /**
  * Server-side armament coordinator for combat walkers.
@@ -129,6 +130,7 @@ public final class ArmamentCoordinator {
             }
             RUNTIMES.clear();
         }
+        ArmamentStations.clearMountedRegistry();
     }
 
     private static boolean isHeld(CombatWalkerAccess access, TriggerGroup group, long gameTime) {
@@ -139,24 +141,23 @@ public final class ArmamentCoordinator {
     }
 
     static final class Runtime {
+        private final ToLongFunction<ServerLevel> mountedRevision;
         private final Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery;
         private final TriggerTracker triggers = new TriggerTracker();
         private final Map<StationId, WeaponStation> stations = new LinkedHashMap<>();
-        // Mount discovery is deliberately slow. Keep the last discovered
-        // mounted stations alive between scans instead of treating the scan
-        // interval as disappearance.
+        // Event-fed mounted stations stay resident until a lifecycle revision
+        // says the active mount set changed.
         private final Map<StationId, WeaponStation> mountedStations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
-        // Mount discovery walks Sable hulls/limbs, so keep it much slower than
-        // hand discovery. The first tick still scans immediately.
-        private static final int MOUNT_SCAN_INTERVAL_TICKS = 40;
-        private int mountScanCooldown;
+        private long mountedRevisionSeen = Long.MIN_VALUE;
 
         Runtime() {
-            this(ArmamentStations::resolveMounted);
+            this(ArmamentStations::mountedRevision, ArmamentStations::resolveMounted);
         }
 
-        Runtime(Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery) {
+        Runtime(ToLongFunction<ServerLevel> mountedRevision,
+                Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery) {
+            this.mountedRevision = Objects.requireNonNull(mountedRevision, "mountedRevision");
             this.mountedDiscovery = Objects.requireNonNull(mountedDiscovery, "mountedDiscovery");
         }
 
@@ -175,8 +176,9 @@ public final class ArmamentCoordinator {
                     discovered.putIfAbsent(station.descriptor().id(), station);
                 }
             }
-            if (mountScanCooldown-- <= 0) {
-                mountScanCooldown = MOUNT_SCAN_INTERVAL_TICKS - 1;
+            long mountedRevisionNow = mountedRevision.applyAsLong(server);
+            if (mountedRevisionNow != mountedRevisionSeen) {
+                mountedRevisionSeen = mountedRevisionNow;
                 refreshMountedStations(server, core, access);
             }
             for (WeaponStation station : mountedStations.values()) {
@@ -239,10 +241,10 @@ public final class ArmamentCoordinator {
         }
 
         /**
-         * Refreshes the slow mounted-weapon poll without churning live
-         * adapters. An unchanged station keeps its instance (and therefore its
-         * takeover actuator state) across scans; removed or reconfigured
-         * stations are detached exactly once here.
+         * Reconciles cached mounted adapters only when CBC's lifecycle feed
+         * reports a change. An unchanged station keeps its instance (and
+         * takeover actuator state); removed or reconfigured stations are
+         * detached exactly once here.
          */
         private void refreshMountedStations(ServerLevel server, WalkerCoreBlockEntity core,
                                             CombatWalkerAccess access) {
@@ -277,7 +279,7 @@ public final class ArmamentCoordinator {
             mountedStations.clear();
             triggers.reset();
             assistAim.reset();
-            mountScanCooldown = 0;
+            mountedRevisionSeen = Long.MIN_VALUE;
             if (core instanceof CombatWalkerAccess access) {
                 CombatWalkerState combat = access.getCombatWalkerState();
                 if (combat != null && combat.setLoadReservations(0.0D, 0.0D)) {

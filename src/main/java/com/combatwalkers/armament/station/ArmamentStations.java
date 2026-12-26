@@ -1,9 +1,11 @@
 package com.combatwalkers.armament.station;
 
 import com.combatwalkers.armament.compat.offroad.OffroadBoreheadStationFactory;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.own.TrainingFirearmStationFactory;
+import net.minecraft.server.level.ServerLevel;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,5 +44,18 @@ public final class ArmamentStations {
             stations.addAll(factory.create(context));
         }
         return List.copyOf(stations);
+    }
+
+    /**
+     * Monotonic revision of CBC's lifecycle-fed mounted-mount registry for this
+     * level. The coordinator only re-resolves mounted stations when it changes.
+     */
+    public static long mountedRevision(ServerLevel level) {
+        return CbcCannonMountRegistry.revision(level);
+    }
+
+    /** Drops cached mount lifecycle state when the server stops. */
+    public static void clearMountedRegistry() {
+        CbcCannonMountRegistry.clearAll();
     }
 }

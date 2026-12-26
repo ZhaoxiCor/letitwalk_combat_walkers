@@ -1,12 +1,16 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -72,7 +76,8 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     }
 
     @Override
-    public void cbw$aimControlledCannon(Vec3 target, float maxYawStepDegrees, float maxPitchStepDegrees) {
+    public void cbw$aimControlledCannon(Vec3 worldTarget, float maxYawStepDegrees, float maxPitchStepDegrees) {
+        Vec3 target = combatwalkers$toMountLocal(worldTarget);
         if (mountedContraption == null || target == null) {
             return;
         }
@@ -92,7 +97,8 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     }
 
     @Override
-    public float cbw$controlledAimErrorDegrees(Vec3 target) {
+    public float cbw$controlledAimErrorDegrees(Vec3 worldTarget) {
+        Vec3 target = combatwalkers$toMountLocal(worldTarget);
         if (mountedContraption == null || target == null) {
             return 180.0F;
         }
@@ -135,6 +141,33 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         }
     }
 
+    @Inject(method = "onRedstoneUpdate", at = @At("RETURN"))
+    private void combatwalkers$afterRedstoneUpdate(boolean assembly, boolean wasAssembly, boolean fire,
+                                                   boolean wasFire, int power, CallbackInfo ci) {
+        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+    }
+
+    @Inject(method = "attach", at = @At("RETURN"))
+    private void combatwalkers$afterAttach(PitchOrientedContraptionEntity entity, CallbackInfo ci) {
+        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+    }
+
+    @Inject(method = "disassemble", at = @At("RETURN"))
+    private void combatwalkers$afterDisassemble(CallbackInfo ci) {
+        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+    }
+
+    @Inject(method = "remove", at = @At("RETURN"))
+    private void combatwalkers$afterRemove(CallbackInfo ci) {
+        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+    }
+
+    @Inject(method = "read", at = @At("RETURN"))
+    private void combatwalkers$afterRead(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
+                                         CallbackInfo ci) {
+        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+    }
+
     @Redirect(method = "tick", at = @At(value = "INVOKE",
             target = "Lrbasamoyai/createbigcannons/cannon_control/cannon_mount/CannonMountInterfaceBlockEntity;getSpeed()F"))
     private float combatwalkers$ignoreNativeShaftInput(CannonMountInterfaceBlockEntity iface) {
@@ -150,6 +183,10 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     @Inject(method = "tick", at = @At("TAIL"))
     private void combatwalkers$applyPoweredAim(CallbackInfo ci) {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        if (running && (mountedContraption == null || !mountedContraption.isAlive())) {
+            CbcCannonMountRegistry.refresh(self);
+            return;
+        }
         if (!combatwalkers$takeover || self.getLevel() == null || self.getLevel().isClientSide
                 || !running || mountedContraption == null || !mountedContraption.isAlive()) {
             return;
@@ -199,5 +236,27 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         boolean positive = direction.getAxisDirection() == net.minecraft.core.Direction.AxisDirection.POSITIVE;
         boolean xAxis = direction.getAxis() == net.minecraft.core.Direction.Axis.X;
         return positive == xAxis ? 1.0F : -1.0F;
+    }
+
+    /**
+     * Pilot crosshair targets are logical world positions while CBC's mounted
+     * contraption position and yaw/pitch live in its Sable plot frame. Convert
+     * the target into that frame before deriving local aim angles; in a normal
+     * level without a sub-level this is the identity transform.
+     */
+    @Unique
+    private Vec3 combatwalkers$toMountLocal(@Nullable Vec3 worldTarget) {
+        if (worldTarget == null) {
+            return null;
+        }
+        SubLevel sub = mountedContraption == null ? null : Sable.HELPER.getContaining(mountedContraption);
+        if (sub == null || sub.isRemoved()) {
+            CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+            sub = Sable.HELPER.getContaining(self);
+        }
+        if (sub == null || sub.isRemoved()) {
+            return worldTarget;
+        }
+        return sub.logicalPose().transformPositionInverse(worldTarget);
     }
 }

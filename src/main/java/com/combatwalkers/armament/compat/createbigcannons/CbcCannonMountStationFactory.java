@@ -8,11 +8,9 @@ import com.combatwalkers.armament.station.MountedStationDiscoveryContext;
 import com.combatwalkers.armament.station.MountedStationFactory;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.simibubi.create.content.contraptions.Contraption;
-import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
@@ -20,32 +18,27 @@ import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContr
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /**
- * Discovers native CBC cannon mounts mounted on this walker's hull or limbs.
- * It never scans other Sable contraptions and only creates a station once a
- * supported cannon has really been assembled.
+ * Publishes native CBC cannon mounts from the event-fed lifecycle registry
+ * when they belong to this walker's hull or limbs. No Sable block volumes are
+ * scanned here; only active positions already reported by CBC are classified.
  */
 public final class CbcCannonMountStationFactory implements MountedStationFactory {
     @Override
     public List<WeaponStation> create(MountedStationDiscoveryContext context) {
-        List<BlockPos> positions = new ArrayList<>();
+        Set<UUID> ownedSubLevels = new HashSet<>();
         for (SubLevel sub : WalkerWeaponSystem.walkerSubLevels(context.core(), context.level())) {
-            BoundingBox3ic box = sub.getPlot().getBoundingBox();
-            if (box == null) {
-                continue;
-            }
-            for (int x = box.minX(); x <= box.maxX(); x++) {
-                for (int y = box.minY(); y <= box.maxY(); y++) {
-                    for (int z = box.minZ(); z <= box.maxZ(); z++) {
-                        BlockPos pos = new BlockPos(x, y, z);
-                        if (context.level().getBlockEntity(pos) instanceof CannonMountBlockEntity mount
-                                && mountedHead(mount) != null) {
-                            positions.add(pos.immutable());
-                        }
-                    }
-                }
+            ownedSubLevels.add(sub.getUniqueId());
+        }
+        List<BlockPos> positions = new ArrayList<>();
+        for (CbcCannonMountRegistry.Entry entry : CbcCannonMountRegistry.snapshot(context.level()).entries()) {
+            if (ownedSubLevels.contains(entry.subLevelId())) {
+                positions.add(entry.mountPos());
             }
         }
         return createStations(context.level(), positions);
@@ -85,7 +78,7 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
     }
 
     @Nullable
-    private static CbcCannonHeadClassifier.Head mountedHead(CannonMountBlockEntity mount) {
+    static CbcCannonHeadClassifier.Head mountedHead(CannonMountBlockEntity mount) {
         if (!mount.isRunning()) {
             return null;
         }
