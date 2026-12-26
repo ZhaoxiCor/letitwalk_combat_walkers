@@ -1,0 +1,791 @@
+package com.combatwalkers.armament.compat.createbigcannons;
+
+import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerWeaponSystem;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.items.IItemHandler;
+import org.jetbrains.annotations.Nullable;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
+import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.CannonMountPoint;
+import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.QuickfiringBreechBlockEntity;
+import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
+import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
+import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlock;
+import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.Objects;
+import java.util.WeakHashMap;
+
+/**
+ * Ordnance logistics for walker-mounted CBC cannons (PLAN 6.4, slices S5/S6).
+ *
+ * <p>The single supply endpoint is the walker's current weapon proxy
+ * ({@link WalkerWeaponState#proxyPos()}), never a per-mount binding. Only the
+ * six direct neighbours of that proxy, in {@link Direction#values()} order and
+ * slot order, are ever consulted; handlers are fetched fresh for each
+ * operation and never cached. No ammunition is stored in the walker: rounds
+ * move one at a time from a container directly into CBC's native autocannon
+ * queue through the public {@link IItemHandler} API
+ * ({@code MountedAutocannonContraption#getItemStorage()} slot 1).</p>
+ *
+ * <p>Autocannons (S5) receive single rounds through CBC's public item-handler
+ * queue. Big cannons (S6) have no item-handler inventory: they are loaded
+ * exclusively through CBC 5.11.7's own
+ * {@code CannonMountPoint.bigCannonInsert(ItemStack, boolean, MountedBigCannonContraption, PitchOrientedContraptionEntity)}
+ * public static entry point, one item per requested tick. This class never
+ * writes cannon block-entity NBT, never calls {@code loadBlock} and never
+ * keeps a second ammunition store: the projectile or cartridge only leaves
+ * the source container in the same transaction that hands it to CBC.</p>
+ *
+ * <p>CBC's {@code bigCannonInsert} return value is not a pure remainder. When
+ * a projectile is pushed into a fired chamber, CBC loads the new projectile
+ * and returns the spent cartridge it displaced (simulation returns a copy of
+ * that old cartridge too). Such a non-empty return whose item/components
+ * differ from the single input is therefore a successful load with a
+ * by-product: the by-product is recovered through the containers adjacent to
+ * the same supply proxy, or dropped as a normal pickup at the proxy's visible
+ * world position when it cannot be stored. Only a non-empty return matching
+ * the input's item and components is an unaccepted remainder.</p>
+ */
+public final class CbcOrdnanceSupply {
+    /** CBC's {@code AutocannonBreechInterface} queue slot; slot 0 is the output buffer and never touched. */
+    public static final int AUTOCANNON_QUEUE_SLOT = 1;
+    /** Native autocannon input queue limit: at most this many rounds are supplied per requested tick. */
+    public static final int MAX_AUTOCANNON_ROUNDS_PER_TICK = 5;
+    /** A cached "no proxy" answer is re-resolved at most this often (server game time). */
+    static final long PROXY_MISS_RECHECK_TICKS = 20L;
+
+    private static final int ROUND_NONE = 0;
+    private static final int ROUND_DELIVERED = 1;
+    private static final int ROUND_REFUSED = -1;
+    /** Big-cannon transaction result: nothing was extracted, the cartridge stage may still run. */
+    private static final int BIG_NOT_LOADED = 0;
+    /** Big-cannon transaction result: exactly one input item was accepted by CBC (possibly with a by-product). */
+    private static final int BIG_LOADED = 1;
+    /** Big-cannon transaction result: a committed extraction could not be completed; stop this tick. */
+    private static final int BIG_ABORTED = 2;
+
+    private record CachedProxy(BlockPos pointer, @Nullable BlockPos resolved, long missGameTime) {
+    }
+
+    /**
+     * Weakly keyed by weapon state (owned by the walker core) so server
+     * restarts / discarded cores drop their cache entry automatically. Only
+     * the server thread touches it; the synchronized wrapper is defensive.
+     */
+    private static final Map<WalkerWeaponState, CachedProxy> PROXY_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private CbcOrdnanceSupply() {
+    }
+
+    /**
+     * Per-tick cached view of {@link WalkerWeaponSystem#resolveSupplyProxy}.
+     * A resolved proxy is reused while {@code state.proxyPos()} is unchanged
+     * and the target block entity is still a live, walker-owned weapon proxy;
+     * only a changed pointer or an invalid target triggers re-resolution (and
+     * therefore a possible fallback plot scan). A "no proxy" answer is cached
+     * for a short window so an empty firing path does not scan Sable plots on
+     * every tick; it is re-resolved after the window, or immediately after
+     * {@link #invalidate(WalkerWeaponState)} / a pointer change.
+     */
+    @Nullable
+    public static BlockPos supplyProxy(@Nullable ServerLevel level, @Nullable WalkerCoreBlockEntity core,
+                                       @Nullable WalkerWeaponState state) {
+        if (level == null || core == null || state == null) {
+            return null;
+        }
+        BlockPos pointer = state.proxyPos();
+        CachedProxy cached = PROXY_CACHE.get(state);
+        if (cached != null && Objects.equals(cached.pointer(), pointer)) {
+            if (cached.resolved() != null) {
+                if (isLiveOwnedProxy(level, core, cached.resolved())) {
+                    return cached.resolved();
+                }
+            } else {
+                long now = level.getGameTime();
+                long elapsed = now - cached.missGameTime();
+                if (elapsed >= 0L && elapsed < PROXY_MISS_RECHECK_TICKS) {
+                    return null;
+                }
+            }
+        }
+        BlockPos resolved = WalkerWeaponSystem.resolveSupplyProxy(level, core, state);
+        // resolveSupplyProxy may have written the fallback proxy back into the
+        // state; cache the post-resolution pointer so that write is not treated
+        // as a pointer change on the next call.
+        PROXY_CACHE.put(state, new CachedProxy(state.proxyPos(), resolved, level.getGameTime()));
+        return resolved;
+    }
+
+    /** Drops the cached supply-proxy resolution of one weapon state. */
+    public static void invalidate(@Nullable WalkerWeaponState state) {
+        if (state != null) {
+            PROXY_CACHE.remove(state);
+        }
+    }
+
+    /** Drops every cached supply-proxy resolution. */
+    public static void clearCache() {
+        PROXY_CACHE.clear();
+    }
+
+    /**
+     * Whether {@code pos} is still a live weapon proxy block entity on one of
+     * this walker's own Sable sub-levels. Mirrors the validation used by
+     * {@link WalkerWeaponSystem#resolveSupplyProxy}.
+     */
+    private static boolean isLiveOwnedProxy(ServerLevel level, WalkerCoreBlockEntity core, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
+        if (!(level.getBlockEntity(pos) instanceof CombatWalkerWeaponProxyBlockEntity proxy) || proxy.isRemoved()) {
+            return false;
+        }
+        return WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos);
+    }
+
+    /**
+     * Logistics step called by a cannon station only after the safety lock,
+     * the fire request and the alignment gate have all passed.
+     *
+     * @return the number of items actually delivered this tick: rounds queued
+     *         into CBC's native autocannon queue, or {@code 0}/{@code 1} for a
+     *         big cannon (at most one projectile or cartridge per call)
+     */
+    public static int ensureForShot(@Nullable ServerLevel level, @Nullable WalkerCoreBlockEntity core,
+                                    @Nullable WalkerWeaponState state, @Nullable BlockPos mountPos,
+                                    @Nullable AbstractMountedCannonContraption cannon,
+                                    @Nullable CbcCannonHeadClassifier.Head head) {
+        if (level == null || core == null || state == null || mountPos == null || cannon == null || head == null) {
+            return 0;
+        }
+        return switch (head.family()) {
+            case AUTOCANNON -> ensureAutocannon(level, core, state, mountPos, cannon);
+            case BIG_CANNON -> ensureBigCannon(level, core, state, mountPos, cannon, head);
+        };
+    }
+
+    /**
+     * S5 scope: autocannons only. Tops up CBC's native input queue from the
+     * containers adjacent to the current supply proxy. The target handler is
+     * consulted before any source is touched, so a full queue, an installed
+     * magazine or a target that refuses the round never deducts an item.
+     */
+    private static int ensureAutocannon(ServerLevel level, WalkerCoreBlockEntity core, WalkerWeaponState state,
+                                        BlockPos mountPos, AbstractMountedCannonContraption cannon) {
+        if (!(cannon instanceof MountedAutocannonContraption autocannon)) {
+            return 0;
+        }
+        IItemHandler target = autocannon.getItemStorage();
+        if (target == null) {
+            return 0;
+        }
+        BlockPos proxyPos = supplyProxy(level, core, state);
+        if (proxyPos == null) {
+            return 0;
+        }
+        // Configuration is read live on every call; the filter is a single-item copy.
+        ItemStack filter = state.cannonAmmoFilter(mountPos);
+        int supplied = 0;
+        while (supplied < MAX_AUTOCANNON_ROUNDS_PER_TICK) {
+            int outcome = fillOneRound(level, proxyPos, target, filter);
+            if (outcome != ROUND_DELIVERED) {
+                break;
+            }
+            supplied++;
+        }
+        return supplied;
+    }
+
+    /**
+     * One single-round transaction: simulate target insert, simulate source
+     * extract, actually extract one item, then actually insert it into the
+     * target. The source is only touched after both simulations succeeded; any
+     * item taken from the source that does not end up in the target is put back
+     * into its source slot, or dropped at the proxy centre when that fails.
+     *
+     * @return {@link #ROUND_DELIVERED}, {@link #ROUND_NONE} or {@link #ROUND_REFUSED}
+     */
+    private static int fillOneRound(ServerLevel level, BlockPos proxyPos, IItemHandler target, ItemStack filter) {
+        for (Direction direction : Direction.values()) {
+            IItemHandler source;
+            try {
+                source = WalkerWeaponSystem.itemHandler(level, proxyPos.relative(direction), direction.getOpposite());
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (source == null) {
+                continue;
+            }
+            int slots;
+            try {
+                slots = source.getSlots();
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            for (int slot = 0; slot < slots; slot++) {
+                ItemStack candidate;
+                try {
+                    candidate = source.getStackInSlot(slot);
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                if (!matchesAutocannonFilter(candidate, filter)) {
+                    continue;
+                }
+                ItemStack one = candidate.copyWithCount(1);
+                // 1) Native queue simulation first: a full queue, an occupied magazine
+                // or an incompatible target refuses before any source item is taken.
+                ItemStack simulatedInsert;
+                try {
+                    simulatedInsert = target.insertItem(AUTOCANNON_QUEUE_SLOT, one.copy(), true);
+                } catch (RuntimeException ex) {
+                    return ROUND_REFUSED;
+                }
+                if (simulatedInsert == null || !simulatedInsert.isEmpty()) {
+                    return ROUND_REFUSED;
+                }
+                // 2) Single-item source extraction simulation.
+                ItemStack simulatedExtract;
+                try {
+                    simulatedExtract = source.extractItem(slot, 1, true);
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                if (simulatedExtract == null || simulatedExtract.isEmpty() || simulatedExtract.getCount() != 1
+                        || !ItemStack.isSameItemSameComponents(one, simulatedExtract)) {
+                    continue;
+                }
+                // 3) Commit the source extraction.
+                ItemStack extracted;
+                try {
+                    extracted = source.extractItem(slot, 1, false);
+                } catch (RuntimeException ex) {
+                    return ROUND_REFUSED;
+                }
+                if (extracted == null || extracted.isEmpty()) {
+                    continue;
+                }
+                if (extracted.getCount() != 1 || !ItemStack.isSameItemSameComponents(one, extracted)) {
+                    // Misbehaving source: never feed an unexpected stack to the target.
+                    returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                    return ROUND_REFUSED;
+                }
+                // 4) Commit the native queue insertion through the public handler API.
+                ItemStack remainder;
+                try {
+                    remainder = target.insertItem(AUTOCANNON_QUEUE_SLOT, extracted.copy(), false);
+                } catch (RuntimeException ex) {
+                    returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                    return ROUND_REFUSED;
+                }
+                if (remainder == null) {
+                    remainder = extracted.copy();
+                }
+                if (!remainder.isEmpty()) {
+                    // Simulation promised success, so this should not happen; an
+                    // unstored remainder is never counted as delivered. Put it back
+                    // into the source slot, or drop it at the proxy centre.
+                    returnToSourceOrDrop(level, proxyPos, source, slot, remainder);
+                    return ROUND_REFUSED;
+                }
+                return ROUND_DELIVERED;
+            }
+        }
+        return ROUND_NONE;
+    }
+
+    /**
+     * Autocannon filter rule (PLAN 6.4): an empty filter accepts every
+     * {@link AutocannonAmmoItem}; a non-empty filter requires the exact item
+     * and components of the candidate (its count is ignored).
+     */
+    static boolean matchesAutocannonFilter(@Nullable ItemStack candidate, @Nullable ItemStack filter) {
+        if (candidate == null || candidate.isEmpty() || !(candidate.getItem() instanceof AutocannonAmmoItem)) {
+            return false;
+        }
+        if (filter == null || filter.isEmpty()) {
+            return true;
+        }
+        return ItemStack.isSameItemSameComponents(filter, candidate);
+    }
+
+    /**
+     * Returns {@code stack} to the exact source slot it came from; anything the
+     * source refuses is dropped as an {@link ItemEntity} at the proxy centre so
+     * no item can be lost.
+     */
+    private static void returnToSourceOrDrop(ServerLevel level, BlockPos proxyPos, @Nullable IItemHandler source,
+                                             int slot, @Nullable ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return;
+        }
+        ItemStack remaining = stack.copy();
+        if (source != null) {
+            try {
+                ItemStack left = source.insertItem(slot, remaining.copy(), false);
+                if (left != null) {
+                    remaining = left.isEmpty() ? ItemStack.EMPTY : left.copy();
+                }
+            } catch (RuntimeException ex) {
+                // Keep the full remainder and drop it at the proxy centre below.
+            }
+        }
+        if (!remaining.isEmpty()) {
+            ItemEntity entity = new ItemEntity(level, proxyPos.getX() + 0.5D, proxyPos.getY() + 0.5D,
+                    proxyPos.getZ() + 0.5D, remaining.copy());
+            entity.setDefaultPickUpDelay();
+            level.addFreshEntity(entity);
+        }
+    }
+
+    /**
+     * Big-cannon auto-loading (PLAN 6.4 / S6). Called by the station only
+     * after the safety lock, the fire request and the alignment gate passed.
+     *
+     * <p>Every call re-reads the live mount, the live pitch-oriented
+     * contraption entity and the live quick-firing breech. The classifier's
+     * {@code autoLoadable} flag is only a display snapshot and is never
+     * trusted here: a breech that was cooling or open when classified must
+     * become loadable again once CBC reports it ready, while a sliding or
+     * screw breech can never pass this gate.</p>
+     *
+     * @return {@code 1} when one projectile or one positive-propellant
+     *         cartridge was accepted by CBC this tick, otherwise {@code 0}
+     */
+    private static int ensureBigCannon(ServerLevel level, WalkerCoreBlockEntity core, WalkerWeaponState state,
+                                       BlockPos mountPos, AbstractMountedCannonContraption cannon,
+                                       CbcCannonHeadClassifier.Head head) {
+        if (level.isClientSide || !(cannon instanceof MountedBigCannonContraption big)) {
+            return 0;
+        }
+        if (!(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)) {
+            return 0;
+        }
+        PitchOrientedContraptionEntity entity = mount.getContraption();
+        if (entity == null || !entity.isAlive() || entity.getContraption() != big) {
+            return 0;
+        }
+        // Live breech gate before touching the supply endpoint at all.
+        if (!bigCannonBreechReady(big)) {
+            return 0;
+        }
+        BlockPos proxyPos = supplyProxy(level, core, state);
+        if (proxyPos == null) {
+            return 0;
+        }
+        // Configuration is read live on every call; the filter is a single-item copy.
+        ItemStack filter = state.cannonAmmoFilter(mountPos);
+        return loadBigCannonOnce(level, proxyPos, big, entity, filter);
+    }
+
+    /**
+     * Refreshes CBC's own automatic-loading gate for a mounted big cannon:
+     * the block entity at {@code startPos.relative(initialOrientation.getOpposite())}
+     * must be a {@link QuickfiringBreechBlockEntity} that currently reports
+     * {@link QuickfiringBreechBlockEntity#canBeAutomaticallyLoaded()} (no
+     * loading cooldown, not swung open).
+     */
+    private static boolean bigCannonBreechReady(MountedBigCannonContraption big) {
+        BlockPos startPos = big.getStartPos();
+        Direction orientation = big.initialOrientation();
+        if (startPos == null || orientation == null || big.presentBlockEntities == null) {
+            return false;
+        }
+        BlockEntity breech = big.presentBlockEntities.get(startPos.relative(orientation.getOpposite()));
+        return breech instanceof QuickfiringBreechBlockEntity quickfiring && quickfiring.canBeAutomaticallyLoaded();
+    }
+
+    /**
+     * One big-cannon loading transaction against the six direct neighbours of
+     * {@code proxyPos} (fresh handlers, {@link Direction#values()} order, slot
+     * order). At most one item is ever extracted: first a filtered projectile,
+     * and only when no projectile candidate was committed, a positive-power
+     * {@link BigCartridgeBlock} item. Returns {@code 1} when CBC accepted the
+     * item (including the native by-product case where a new projectile
+     * displaces and hands back the spent cartridge), otherwise {@code 0} with
+     * the source untouched. A returned by-product is recovered into the
+     * adjacent containers of {@code proxyPos} or dropped at the proxy's
+     * visible world position; simulation never stores or drops anything.
+     *
+     * <p>Transaction-level entry alongside {@link #ensureForShot}: production
+     * loading goes through {@link #ensureBigCannon}, which resolves the live
+     * mount/entity pair and the supply proxy. Server thread only.</p>
+     */
+    public static int loadBigCannonOnce(@Nullable ServerLevel level, @Nullable BlockPos proxyPos,
+                                        @Nullable MountedBigCannonContraption big,
+                                        @Nullable PitchOrientedContraptionEntity entity,
+                                        @Nullable ItemStack filter) {
+        if (level == null || proxyPos == null || big == null || entity == null) {
+            return 0;
+        }
+        if (!bigCannonTransactionAllowed(level, big, entity)) {
+            return 0;
+        }
+        return attemptBigCannonLoad(level, proxyPos, big, entity, filter == null ? ItemStack.EMPTY : filter, null);
+    }
+
+    /**
+     * Same single-transaction contract as {@link #loadBigCannonOnce} but over
+     * one caller-supplied source handler (slot order). Exposed for focused
+     * GameTests that need a controlled or misbehaving source to exercise the
+     * rollback path; production loading always enumerates the proxy's direct
+     * neighbours through {@link #loadBigCannonOnce}.
+     */
+    public static int loadBigCannonFromSourceOnce(@Nullable ServerLevel level, @Nullable BlockPos proxyPos,
+                                                  @Nullable MountedBigCannonContraption big,
+                                                  @Nullable PitchOrientedContraptionEntity entity,
+                                                  @Nullable ItemStack filter,
+                                                  @Nullable IItemHandler source) {
+        if (level == null || proxyPos == null || big == null || entity == null || source == null) {
+            return 0;
+        }
+        if (!bigCannonTransactionAllowed(level, big, entity)) {
+            return 0;
+        }
+        return attemptBigCannonLoad(level, proxyPos, big, entity, filter == null ? ItemStack.EMPTY : filter, source);
+    }
+
+    /** Server thread, live entity/contraption pairing and live quick-firing gate shared by both entry points. */
+    private static boolean bigCannonTransactionAllowed(ServerLevel level, MountedBigCannonContraption big,
+                                                       PitchOrientedContraptionEntity entity) {
+        if (level.isClientSide) {
+            return false;
+        }
+        MinecraftServer server = level.getServer();
+        if (server == null || !server.isSameThread()) {
+            return false;
+        }
+        if (!entity.isAlive() || entity.getContraption() != big) {
+            return false;
+        }
+        return bigCannonBreechReady(big);
+    }
+
+    private static int attemptBigCannonLoad(ServerLevel level, BlockPos proxyPos, MountedBigCannonContraption big,
+                                            PitchOrientedContraptionEntity entity, ItemStack filter,
+                                            @Nullable IItemHandler singleSource) {
+        // Stage 1: one filtered projectile. A refusal at CBC's simulation is a
+        // skip (no extraction); a committed extraction ends this tick either way.
+        int projectile = attemptBigCannonItem(level, proxyPos, big, entity, filter, singleSource, false);
+        if (projectile != BIG_NOT_LOADED) {
+            return projectile == BIG_LOADED ? 1 : 0;
+        }
+        // Stage 2: one positive-propellant cartridge. Deliberately independent of
+        // the projectile filter and only reached when stage 1 extracted nothing.
+        int cartridge = attemptBigCannonItem(level, proxyPos, big, entity, filter, singleSource, true);
+        return cartridge == BIG_LOADED ? 1 : 0;
+    }
+
+    /**
+     * Looks for the first eligible item of one stage. Projectile stage:
+     * {@link ProjectileBlock} items accepted by the filter. Cartridge stage:
+     * {@link BigCartridgeBlock} items whose stored propellant power is positive.
+     */
+    private static int attemptBigCannonItem(ServerLevel level, BlockPos proxyPos, MountedBigCannonContraption big,
+                                            PitchOrientedContraptionEntity entity, ItemStack filter,
+                                            @Nullable IItemHandler singleSource, boolean cartridge) {
+        if (singleSource != null) {
+            return attemptBigCannonItemFromHandler(level, proxyPos, big, entity, filter, singleSource, cartridge);
+        }
+        for (Direction direction : Direction.values()) {
+            IItemHandler source;
+            try {
+                source = WalkerWeaponSystem.itemHandler(level, proxyPos.relative(direction), direction.getOpposite());
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (source == null) {
+                continue;
+            }
+            int outcome = attemptBigCannonItemFromHandler(level, proxyPos, big, entity, filter, source, cartridge);
+            if (outcome != BIG_NOT_LOADED) {
+                return outcome;
+            }
+        }
+        return BIG_NOT_LOADED;
+    }
+
+    /**
+     * Single-stage, single-item transaction. CBC 5.11.7's return value is
+     * classified against the single input item ({@code one}):
+     * <ul>
+     *   <li><b>empty</b>: accepted, no by-product;</li>
+     *   <li><b>non-empty with the same item and components as the input</b>:
+     *       not accepted (the input would be / was handed back);</li>
+     *   <li><b>non-empty with a different item or components</b>: accepted,
+     *       and the returned stack is a displaced by-product (for example the
+     *       spent cartridge pushed out by a new projectile).</li>
+     * </ul>
+     * <ol>
+     *   <li>{@code CannonMountPoint.bigCannonInsert(one.copy(), true, ...)}:
+     *       an unaccepted return skips this candidate before touching the
+     *       source; a simulated by-product is only inspected, never stored or
+     *       spawned;</li>
+     *   <li>simulate extracting one item from the source slot;</li>
+     *   <li>actually extract exactly that one item;</li>
+     *   <li>{@code CannonMountPoint.bigCannonInsert(extracted, false, ...)}:
+     *       empty or a different by-product counts as loaded; an exception,
+     *       {@code null} or a same-components non-empty return is a failure
+     *       whose returned stack goes back to the source slot or is dropped at
+     *       the proxy centre. A genuine by-product goes through
+     *       {@link #recoverBigCannonByproduct} instead.</li>
+     * </ol>
+     * Any source item that CBC did not accept is returned to its source slot or
+     * dropped as a normal item entity; nothing is ever duplicated or silently voided.
+     */
+    private static int attemptBigCannonItemFromHandler(ServerLevel level, BlockPos proxyPos,
+                                                       MountedBigCannonContraption big,
+                                                       PitchOrientedContraptionEntity entity, ItemStack filter,
+                                                       IItemHandler source, boolean cartridge) {
+        int slots;
+        try {
+            slots = source.getSlots();
+        } catch (RuntimeException ex) {
+            return BIG_NOT_LOADED;
+        }
+        for (int slot = 0; slot < slots; slot++) {
+            ItemStack candidate;
+            try {
+                candidate = source.getStackInSlot(slot);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (candidate == null || candidate.isEmpty()) {
+                continue;
+            }
+            boolean eligible;
+            try {
+                eligible = cartridge
+                        ? isPositiveBigCartridge(candidate)
+                        : matchesBigCannonProjectileFilter(candidate, filter);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (!eligible) {
+                continue;
+            }
+            ItemStack one = candidate.copyWithCount(1);
+            // 1) Native simulation first. A same-components non-empty return
+            // (cooling breech, no chamber space, projectile missing for a
+            // cartridge, wrong type, ...) skips this candidate before any source
+            // item is touched. An empty return or a different-stack return (the
+            // displaced old cartridge) means CBC accepts the input; simulation
+            // of a by-product is inspected only and never stored or spawned.
+            ItemStack simulated;
+            try {
+                simulated = CannonMountPoint.bigCannonInsert(one.copy(), true, big, entity);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (!bigCannonInsertAccepted(simulated, one)) {
+                continue;
+            }
+            // 2) Single-item source extraction simulation.
+            ItemStack simulatedExtract;
+            try {
+                simulatedExtract = source.extractItem(slot, 1, true);
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (simulatedExtract == null || simulatedExtract.isEmpty() || simulatedExtract.getCount() != 1
+                    || !ItemStack.isSameItemSameComponents(one, simulatedExtract)) {
+                continue;
+            }
+            // 3) Commit exactly one item out of the source.
+            ItemStack extracted;
+            try {
+                extracted = source.extractItem(slot, 1, false);
+            } catch (RuntimeException ex) {
+                return BIG_ABORTED;
+            }
+            if (extracted == null || extracted.isEmpty()) {
+                // Simulation promised one item and the actual extraction produced
+                // none: stop this tick instead of guessing at the source state.
+                return BIG_ABORTED;
+            }
+            if (extracted.getCount() != 1 || !ItemStack.isSameItemSameComponents(one, extracted)) {
+                // Misbehaving source: never hand an unexpected stack to the cannon.
+                returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                return BIG_ABORTED;
+            }
+            // 4) Commit through CBC's native entry point. `extracted` is passed
+            // as-is so any in-place mutation CBC performed before throwing is what
+            // gets rolled back. The return is not a pure remainder: empty means
+            // plain success, the same item+components is a refusal of our input,
+            // and a different stack is a by-product CBC pushed out (old casing).
+            ItemStack remainder;
+            try {
+                remainder = CannonMountPoint.bigCannonInsert(extracted, false, big, entity);
+            } catch (RuntimeException ex) {
+                returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                return BIG_ABORTED;
+            }
+            if (remainder == null) {
+                // No confirmed consumption: keep the item instead of losing it.
+                returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                return BIG_ABORTED;
+            }
+            if (remainder.isEmpty()) {
+                return BIG_LOADED;
+            }
+            if (ItemStack.isSameItemSameComponents(remainder, extracted)) {
+                // Same item and components as the single extracted input: CBC
+                // refused it and handed the input back. Roll it back to the
+                // source slot, or drop it at the proxy centre when refused there.
+                returnToSourceOrDrop(level, proxyPos, source, slot, remainder);
+                return BIG_ABORTED;
+            }
+            // Non-empty with different item/components: CBC consumed our input
+            // and returned a displaced by-product (e.g. the old spent cartridge
+            // pushed out by a new projectile). Recover the by-product through the
+            // supply proxy's adjacent containers, dropping any leftover at a
+            // world-visible position. It is never returned to the input slot.
+            try {
+                recoverBigCannonByproduct(level, proxyPos, entity, remainder);
+            } catch (RuntimeException ex) {
+                // By-product recovery is best-effort and must never fail the committed load
+                // or tear down the station tick.
+            }
+            return BIG_LOADED;
+        }
+        return BIG_NOT_LOADED;
+    }
+
+    /**
+     * Acceptance rule for CBC 5.11.7's {@code bigCannonInsert} return value.
+     * Empty is plain acceptance. A non-empty stack with the same item and
+     * components as the single input is the unaccepted input itself. Any other
+     * non-empty stack is a by-product handed back on a successful load (the
+     * spent cartridge displaced by a new projectile). {@code null} is never
+     * treated as accepted.
+     */
+    public static boolean bigCannonInsertAccepted(@Nullable ItemStack returned, ItemStack input) {
+        if (returned == null) {
+            return false;
+        }
+        return returned.isEmpty() || !ItemStack.isSameItemSameComponents(returned, input);
+    }
+
+    /**
+     * Recovers a by-product returned by a real (never simulated) big-cannon
+     * insertion. It is first offered to the containers adjacent to
+     * {@code proxyPos} in the same direction/slot order as autocannon shell
+     * recovery. Whatever those containers refuse (no container, full, or a
+     * throwing handler) is spawned as a normal pickup-delayed
+     * {@link ItemEntity} at a world-visible position: the Sable logical pose
+     * of the supply proxy, else of the cannon contraption entity, else the
+     * plain level centre of {@code proxyPos}. The stored/dropped items are
+     * always deducted from the stack handed to the drop, so nothing is
+     * duplicated or voided.
+     */
+    private static void recoverBigCannonByproduct(ServerLevel level, BlockPos proxyPos,
+                                                  @Nullable PitchOrientedContraptionEntity entity,
+                                                  ItemStack byproduct) {
+        if (byproduct == null || byproduct.isEmpty()) {
+            return;
+        }
+        ItemStack remaining;
+        try {
+            remaining = CbcShellRecovery.depositAt(level, proxyPos, byproduct);
+        } catch (RuntimeException ex) {
+            remaining = byproduct.copy();
+        }
+        if (remaining == null) {
+            remaining = byproduct.copy();
+        }
+        if (remaining.isEmpty()) {
+            return;
+        }
+        try {
+            Vec3 dropPos = bigCannonByproductDropPosition(level, proxyPos, entity);
+            ItemEntity drop = new ItemEntity(level, dropPos.x, dropPos.y, dropPos.z, remaining.copy());
+            drop.setDefaultPickUpDelay();
+            level.addFreshEntity(drop);
+        } catch (RuntimeException ex) {
+            // Never let a failed drop tear down the station tick.
+        }
+    }
+
+    /**
+     * World-space drop position for a by-product. Sable sub-levels keep their
+     * blocks in plot coordinates, so raw block coordinates could be outside
+     * the visible world when the walker is moving; the logical pose maps the
+     * proxy (preferred) or the cannon contraption entity into world space.
+     */
+    private static Vec3 bigCannonByproductDropPosition(ServerLevel level, BlockPos proxyPos,
+                                                       @Nullable PitchOrientedContraptionEntity entity) {
+        try {
+            SubLevel proxySubLevel = Sable.HELPER.getContaining(level, proxyPos);
+            if (proxySubLevel != null) {
+                return proxySubLevel.logicalPose().transformPosition(Vec3.atCenterOf(proxyPos));
+            }
+        } catch (RuntimeException ex) {
+            // Fall through to the cannon entity / plain level position below.
+        }
+        if (entity != null) {
+            try {
+                SubLevel cannonSubLevel = Sable.HELPER.getContaining(entity);
+                if (cannonSubLevel != null) {
+                    return cannonSubLevel.logicalPose().transformPosition(entity.position());
+                }
+            } catch (RuntimeException ex) {
+                // Fall through to the plain level position below.
+            }
+        }
+        return Vec3.atCenterOf(proxyPos);
+    }
+
+    /**
+     * Big-cannon projectile filter rule (PLAN 6.4): only items whose block is a
+     * {@link ProjectileBlock} are candidates; an empty filter accepts every
+     * such projectile, a non-empty filter requires the exact item and
+     * components of the candidate (count is ignored). Cartridges are never
+     * selected through this rule.
+     */
+    public static boolean matchesBigCannonProjectileFilter(@Nullable ItemStack candidate, @Nullable ItemStack filter) {
+        if (candidate == null || candidate.isEmpty()) {
+            return false;
+        }
+        if (!(Block.byItem(candidate.getItem()) instanceof ProjectileBlock)) {
+            return false;
+        }
+        if (filter == null || filter.isEmpty()) {
+            return true;
+        }
+        return ItemStack.isSameItemSameComponents(filter, candidate);
+    }
+
+    /**
+     * Cartridge rule: the item's block must be a {@link BigCartridgeBlock} and
+     * the stack must carry a positive propellant power (spent/empty cartridges
+     * and plain cartridges without stored power are refused). The projectile
+     * filter is intentionally not consulted.
+     */
+    public static boolean isPositiveBigCartridge(@Nullable ItemStack candidate) {
+        if (candidate == null || candidate.isEmpty()) {
+            return false;
+        }
+        return Block.byItem(candidate.getItem()) instanceof BigCartridgeBlock
+                && BigCartridgeBlockItem.getPower(candidate) > 0;
+    }
+}

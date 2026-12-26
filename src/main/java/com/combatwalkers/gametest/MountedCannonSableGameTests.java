@@ -1,12 +1,20 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.armament.station.ArmamentStations;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.model.AssistAimState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.walker.WalkerAssembler;
@@ -22,6 +30,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -31,11 +42,13 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.jetbrains.annotations.Nullable;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlock;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBarrelBlock;
 import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBlock;
 import rbasamoyai.createbigcannons.cannons.autocannon.breech.AutocannonBreechBlock;
 
 import java.util.Locale;
+import java.util.List;
 
 /**
  * Uses a real assembled Sable walker hull and a real native CBC mount to check
@@ -167,6 +180,188 @@ public final class MountedCannonSableGameTests {
             if (state.cpu() > EPS || state.powerGrid() > EPS) {
                 h.fail("mount removal event did not release CPU/PG reservation: cpu="
                         + state.cpu() + " pg=" + state.powerGrid());
+                return;
+            }
+            h.succeed();
+        });
+    }
+
+    /**
+     * S2: real Sable hull, real CBC autocannon, production coordinator. The
+     * catalog lists the hull-owned mount with its real classification and
+     * effective configuration, and an assisted lock resolved by the production
+     * tracker steers the turret to the world-space locked target even though a
+     * different direct crosshair point is present. Turning assist off returns
+     * the same turret to the direct crosshair. No client code is involved.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "cbc_sable_walker")
+    public static void sableHullAssistedLockSteersTurretToWorldLockPoint(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 97);
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
+        Component assembled = WalkerAssembler.assemble(level, placedCore);
+        if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembled.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly for CBC Sable assist test failed: " + assembled);
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel hull = findWalker(h, pad);
+            WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+            if (hull == null || core == null || !(core instanceof CombatWalkerAccess access)) {
+                h.fail("assembled Sable walker/core missing for CBC Sable assist test");
+                return;
+            }
+            BlockPos mountPos = findRigOrigin(level, hull, core.getBlockPos());
+            if (mountPos == null) {
+                h.fail("no free five-block cannon rig volume in hull plot around " + core.getBlockPos());
+                return;
+            }
+            if (!placeNativeAutocannon(level, mountPos)
+                    || !(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)
+                    || !(mount instanceof CbcFireControlMount control)) {
+                h.fail("could not place native CBC rig in Sable hull at " + mountPos);
+                return;
+            }
+            mount.onRedstoneUpdate(true, false, false, false, 0);
+            if (!mount.isRunning() || mount.getContraption() == null
+                    || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+                h.fail("native CBC assembly failed inside Sable hull: "
+                        + (mount.getLastAssemblyException() == null ? "no exception"
+                        : mount.getLastAssemblyException().component.getString()));
+                return;
+            }
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker to combat walker");
+                return;
+            }
+            WalkerWeaponState weapon = access.getOrCreateWeaponState();
+            if (weapon == null) {
+                h.fail("weapon state missing for Sable assist test");
+                return;
+            }
+            if (!WalkerWeaponSystem.walkerSubLevels(core, level).contains(hull)) {
+                h.fail("walker sub-level list does not contain the assembled hull");
+                return;
+            }
+            // Catalog: event-fed registry filtered to the walker's hull, real classification and defaults.
+            List<CannonMountInfo> mounts = ArmamentStations.listCannonMounts(level, core, weapon);
+            if (mounts.size() != 1) {
+                h.fail("cannon catalog must list exactly the hull-owned assembled mount: " + mounts);
+                return;
+            }
+            CannonMountInfo info = mounts.get(0);
+            if (!info.mountPos().equals(mountPos) || info.family() != CannonMountInfo.Family.AUTOCANNON
+                    || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron")
+                    .equals(info.materialId())
+                    || info.barrelCount() != 2 || info.chamberCount() != 0 || info.muzzleCount() != 0
+                    || info.breechCount() != 1 || info.recoilSpringCount() != 1
+                    || info.breechKind() != CannonMountInfo.BreechKind.AUTOCANNON || info.autoLoadable()
+                    || info.effectiveAssignment() != FireAssignment.FOLLOW_LEFT || !info.ammoFilter().isEmpty()) {
+                h.fail("catalog projection mismatch for the real hull mount: " + info);
+                return;
+            }
+            // Explicit legal binding and filter are projected; an illegal binding falls back at runtime only.
+            ItemStack filter = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 5);
+            weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_3);
+            weapon.setCannonAmmoFilter(mountPos, filter);
+            CannonMountInfo configured = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
+            if (configured.effectiveAssignment() != FireAssignment.AUTONOMOUS_3
+                    || !configured.ammoFilter().is(filter.getItem()) || configured.ammoFilter().getCount() != 1) {
+                h.fail("catalog must project the legal saved binding and single-item filter: " + configured);
+                return;
+            }
+            weapon.setCannonAssignment(mountPos, FireAssignment.FIRE_GROUP_2); // illegal for an autocannon
+            CannonMountInfo illegal = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
+            if (illegal.effectiveAssignment() != FireAssignment.FOLLOW_LEFT
+                    || weapon.cannonAssignment(mountPos) != FireAssignment.FIRE_GROUP_2) {
+                h.fail("illegal saved binding must fall back to the default without rewriting the raw value: "
+                        + illegal);
+                return;
+            }
+            // Back to pure defaults for the production coordinator assist run.
+            weapon.setCannonAssignment(mountPos, null);
+            weapon.setCannonAmmoFilter(mountPos, ItemStack.EMPTY);
+            access.setFireControlArmed(true);
+            access.setAssistAimEnabled(true);
+            CbcCannonHeadClassifier.Head head = CbcCannonHeadClassifier.classify(auto);
+            if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
+                    || !(head.autocannonLeadSpeed() > 1.0D)) {
+                h.fail("real hull autocannon did not classify with a resolved lead speed: " + head);
+                return;
+            }
+            Vec3 pivot = mountWorldPivot(mount);
+            Vec3 targetCenter = pivot.add(-14.0D, 4.0D, 3.0D);
+            Vec3 pilotEye = targetCenter.add(0.0D, 20.0D, 0.0D);
+            Vec3 directDistraction = pivot.add(20.0D, 8.0D, -20.0D);
+            Cow cow = EntityType.COW.create(level);
+            if (cow == null) {
+                h.fail("could not create Sable assist target");
+                return;
+            }
+            cow.setNoAi(true);
+            cow.setNoGravity(true);
+            cow.setSilent(true);
+            cow.setPos(targetCenter.x, targetCenter.y - cow.getBbHeight() / 2.0D, targetCenter.z);
+            if (!level.addFreshEntity(cow)) {
+                h.fail("could not spawn Sable assist target");
+                return;
+            }
+            for (int i = 0; i < 80; i++) {
+                long now = level.getGameTime();
+                Vec3 look = cow.getBoundingBox().getCenter().subtract(pilotEye).normalize();
+                access.setPilotAimInput(pilotEye, look, null, now);
+                // A different direct crosshair point must be ignored while a valid assist lock exists.
+                access.setAimTarget(directDistraction, now);
+                ArmamentCoordinator.tick(core);
+                if (access.getAssistAimState(now) == null) {
+                    h.fail("production coordinator did not publish an assist lock on the Sable hull at step " + i);
+                    return;
+                }
+                mount.tick();
+            }
+            long now = level.getGameTime();
+            AssistAimState assist = access.getAssistAimState(now);
+            Vec3 lockPoint = assist == null ? null : assist.aimPoint();
+            float assistedError = control.cbw$controlledAimErrorDegrees(lockPoint == null ? targetCenter : lockPoint);
+            float distractionError = control.cbw$controlledAimErrorDegrees(directDistraction);
+            ArmamentReadout readout = access.getArmamentReadout();
+            if (assist == null || lockPoint == null
+                    || lockPoint.distanceTo(cow.getBoundingBox().getCenter()) > 1.0E-3D
+                    || assistedError > 2.0F || distractionError <= 2.0F
+                    || readout == null || readout.followers(TriggerGroup.PRIMARY).size() != 1
+                    || !readout.followers(TriggerGroup.SECONDARY).isEmpty()
+                    || !mount.isRunning() || !control.cbw$isFireControlTakeover()) {
+                h.fail("Sable-mounted autocannon did not follow the assist lock instead of the direct crosshair: "
+                        + "assistedError=" + assistedError + " distractionError=" + distractionError
+                        + " lock=" + lockPoint + " assist=" + assist + " readout=" + readout);
+                return;
+            }
+            // Turning assist off must clear the lock and return the same turret to the direct crosshair.
+            access.setAssistAimEnabled(false);
+            cow.discard();
+            Vec3 directTarget = pivot.add(-8.0D, 3.0D, 4.0D);
+            for (int i = 0; i < 70; i++) {
+                long stepNow = level.getGameTime();
+                access.setAimTarget(directTarget, stepNow);
+                ArmamentCoordinator.tick(core);
+                if (access.getAssistAimState(stepNow) != null) {
+                    h.fail("assist state was not cleared after switching to direct aim on the Sable hull");
+                    return;
+                }
+                if (!control.cbw$isFireControlTakeover() || !mount.isRunning()) {
+                    h.fail("lost Sable-mounted turret takeover while returning to direct aim");
+                    return;
+                }
+                mount.tick();
+            }
+            float directError = control.cbw$controlledAimErrorDegrees(directTarget);
+            if (directError > 2.0F) {
+                h.fail("Sable-mounted autocannon did not return to the direct crosshair after assist-off: error="
+                        + directError);
                 return;
             }
             h.succeed();

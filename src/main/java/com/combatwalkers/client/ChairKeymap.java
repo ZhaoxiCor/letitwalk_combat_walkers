@@ -153,6 +153,12 @@ public final class ChairKeymap {
             if (fileVersion < 6) {
                 migrated = true;
             }
+            if (fileVersion < 7) {
+                // Version 7 only records the armament trigger-group functions.
+                // They have no default keys and migration never binds a
+                // physical key that was not already assigned.
+                migrated = true;
+            }
             if (migrated) {
                 save();
             }
@@ -518,7 +524,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 6);
+            root.addProperty("version", 7);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();

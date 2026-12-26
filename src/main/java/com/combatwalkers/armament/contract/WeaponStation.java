@@ -1,6 +1,7 @@
 package com.combatwalkers.armament.contract;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * One logical weapon or tool station on a walker. A station consumes neutral
@@ -25,5 +26,16 @@ public interface WeaponStation {
      * transient runtime state can spin down or release resources.
      */
     default void onDetached(WalkerCoreBlockEntity core) {
+    }
+
+    /**
+     * Display snapshot of this station for the armament readout published by
+     * the coordinator. Presentation only: it never drives the station or the
+     * network. Stations without a dedicated readout return {@code null} and are
+     * simply omitted from the snapshot.
+     */
+    @Nullable
+    default StationReadout readout() {
+        return null;
     }
 }

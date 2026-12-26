@@ -1,10 +1,14 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
+import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
+import com.combatwalkers.network.CombatWalkerArmamentHudPayload.HandAmmoState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -15,6 +19,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -72,9 +77,54 @@ public final class CombatWalkerPilotHud {
     private static int rightAmmo;
     private static int rightMaxAmmo;
     private static int rightReloadTicks;
-    private static final int HAND_PANEL_W = 124;
-    private static final int HAND_PANEL_H = 34;
+
+    // Armament HUD add-on (PLAN 5.3 / 7.2): received from
+    // CombatWalkerArmamentHudPayload and only applied for the piloted chair.
+    @Nullable
+    private static BlockPos armamentChairPos;
+    private static String leftAmmoKindId = "";
+    @Nullable
+    private static HandAmmoState leftAmmoKindState;
+    private static String rightAmmoKindId = "";
+    @Nullable
+    private static HandAmmoState rightAmmoKindState;
+    private static List<StationReadout> followLeft = List.of();
+    private static List<StationReadout> followRight = List.of();
+
+    private static final int HAND_PANEL_W = 108;
+    private static final int HAND_PANEL_H = 26;
     private static final int HAND_PANEL_GAP = 4;
+    private static final int HAND_ICON_X = 3;
+    private static final int HAND_ICON_Y = 5;
+    private static final int HAND_TEXT_X = 22;
+    private static final int HAND_TEXT_W = HAND_PANEL_W - HAND_TEXT_X - 3;
+    private static final int HAND_STATUS_Y = 11;
+    private static final float HAND_STATUS_SCALE = 0.72F;
+    private static final int HAND_LINE1_COLOR = 0xFFE4EDF8;
+    private static final int HAND_MUTED_COLOR = 0xFF9AA5B1;
+    private static final int AMMO_OK_COLOR = 0xFFB7F0C4;
+    private static final int AMMO_LOW_COLOR = 0xFFFF8A8A;
+    private static final int RELOAD_COLOR = 0xFFFFC857;
+    private static final int NO_AMMO_REQUIRED_COLOR = 0xFF9AA5B1;
+    private static final int NO_MARK_COLOR = 0xFF8FB1D6;
+    private static final int PROGRESS_TRACK_COLOR = 0x6625323A;
+    private static final int PROGRESS_FILL_COLOR = 0xFF5CD6FF;
+
+    // Follower list above the hand panels: same width as the panels, bottom
+    // aligned 3px above the panel, entries bottom-up below a title row.
+    private static final int FOLLOW_LIST_W = HAND_PANEL_W;
+    private static final int FOLLOW_ROW_H = 10;
+    private static final int FOLLOW_TITLE_H = 9;
+    private static final int FOLLOW_BOTTOM_GAP = 3;
+    private static final int FOLLOW_MAX_ROWS = 5;
+    private static final float FOLLOW_TITLE_SCALE = 0.68F;
+    private static final float FOLLOW_ENTRY_SCALE = 0.70F;
+    private static final int FOLLOW_TITLE_COLOR = 0xFF8FA9C4;
+    private static final int FOLLOW_ENTRY_COLOR = 0xFFDDEBFF;
+    private static final int FOLLOW_MORE_COLOR = 0xFFB7C7DB;
+    private static final int FOLLOW_TOGGLE_GAP = 3;
+    private static final int FOLLOW_CENTER_CLEARANCE = 20;
+    private static final String ELLIPSIS = "…";
 
     private static final int VERTICAL_BAR_LENGTH_SCALE = 18; // 1.8x in tenths
     private static final int TOGGLE_PANEL_W = 96;
@@ -100,6 +150,7 @@ public final class CombatWalkerPilotHud {
                              double heat, double maxHeat, int maxSpeedGear) {
         CombatWalkerPilotHud.active = active;
         if (!active) {
+            clearArmament();
             return;
         }
         CombatWalkerPilotHud.armor = armor;
@@ -189,6 +240,58 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.rightReloadTicks = rightReloadTicks;
     }
 
+    /**
+     * Applies the armament HUD add-on (ammo kind per hand and the cannon
+     * followers of each mouse trigger) from the server snapshot (PLAN 5.3 /
+     * 7.2). The snapshot is only accepted while active and addressed to the
+     * chair currently piloted by the HUD; a non-active payload or another
+     * chair drops every armament field. When pilot control has not started
+     * yet the snapshot is kept pending and becomes visible as soon as the
+     * chair matches, so the first packet after boarding is never lost.
+     * The legacy hand ammo data ({@link #applyHandWeapons}) is never touched.
+     */
+    public static void applyArmament(CombatWalkerArmamentHudPayload payload) {
+        if (payload == null || !payload.active()) {
+            clearArmament();
+            return;
+        }
+        BlockPos currentChair = ChairPilotControl.activeChair();
+        if (currentChair != null && !currentChair.equals(payload.chairPos())) {
+            clearArmament();
+            return;
+        }
+        armamentChairPos = payload.chairPos().immutable();
+        leftAmmoKindId = payload.left().ammoKindId();
+        leftAmmoKindState = payload.left().ammoKindState();
+        rightAmmoKindId = payload.right().ammoKindId();
+        rightAmmoKindState = payload.right().ammoKindState();
+        followLeft = payload.followLeft();
+        followRight = payload.followRight();
+    }
+
+    /** Drops every field received through the armament HUD snapshot. */
+    public static void clearArmament() {
+        armamentChairPos = null;
+        leftAmmoKindId = "";
+        leftAmmoKindState = null;
+        rightAmmoKindId = "";
+        rightAmmoKindState = null;
+        followLeft = List.of();
+        followRight = List.of();
+    }
+
+    /**
+     * Whether the armament add-on may be drawn: the base HUD is active and a
+     * snapshot was received for the chair currently piloted by the HUD.
+     */
+    private static boolean armamentVisible() {
+        if (!active || armamentChairPos == null) {
+            return false;
+        }
+        BlockPos currentChair = ChairPilotControl.activeChair();
+        return currentChair != null && armamentChairPos.equals(currentChair);
+    }
+
     public static void clear() {
         active = false;
         flying = false;
@@ -205,6 +308,7 @@ public final class CombatWalkerPilotHud {
         rightAmmo = 0;
         rightMaxAmmo = 0;
         rightReloadTicks = 0;
+        clearArmament();
     }
 
     public static boolean isActive() {
@@ -257,17 +361,88 @@ public final class CombatWalkerPilotHud {
         int y = height - 30 - HAND_PANEL_GAP - HAND_PANEL_H;
         int leftX = 6;
         int rightX = width - 6 - HAND_PANEL_W;
+        // Follower lists are rendered before (and above) the hand panels so the
+        // panels always stay on top; an empty side draws nothing at all.
+        boolean showArmament = armamentVisible();
+        if (showArmament) {
+            renderFollowerList(graphics, font, leftX, y, height, true,
+                    "hud.letitwalk_combat_walkers.follow.left", followLeft);
+            renderFollowerList(graphics, font, rightX, y, height, false,
+                    "hud.letitwalk_combat_walkers.follow.right", followRight);
+        }
         renderHandWeaponPanel(graphics, font, leftX, y,
                 "hud.letitwalk_combat_walkers.hand_left",
-                leftWeaponId, leftAmmo, leftMaxAmmo, leftReloadTicks);
+                leftWeaponId, leftAmmo, leftMaxAmmo, leftReloadTicks,
+                showArmament, leftAmmoKindId, leftAmmoKindState);
         renderHandWeaponPanel(graphics, font, rightX, y,
                 "hud.letitwalk_combat_walkers.hand_right",
-                rightWeaponId, rightAmmo, rightMaxAmmo, rightReloadTicks);
+                rightWeaponId, rightAmmo, rightMaxAmmo, rightReloadTicks,
+                showArmament, rightAmmoKindId, rightAmmoKindState);
+    }
+
+    /**
+     * Renders the follower block of one side above its hand panel. Rows are
+     * laid out bottom-up from {@code handPanelY - 3}: the last entry row sits
+     * closest to the panel and the title sits on top. At most five rows are
+     * used; when the followers do not fit, the last row becomes {@code +N}
+     * with N counting every hidden follower. On cramped GUI sizes the row
+     * budget shrinks to stay below the screen-centre band, and the left list
+     * keeps clear of the left-middle toggle stack (sideways if there is no
+     * vertical room at all).
+     */
+    private static void renderFollowerList(GuiGraphics graphics, Font font, int x, int handPanelY,
+                                           int height, boolean leftSide, String titleKey,
+                                           List<StationReadout> followers) {
+        if (followers.isEmpty()) {
+            return;
+        }
+        int bottom = handPanelY - FOLLOW_BOTTOM_GAP;
+        int listX = x;
+        int minTop = height / 2 + FOLLOW_CENTER_CLEARANCE;
+        int centerRows = Math.max(1, Math.min(FOLLOW_MAX_ROWS,
+                (bottom - minTop - FOLLOW_TITLE_H) / FOLLOW_ROW_H));
+        int rows = centerRows;
+        if (leftSide) {
+            // renderJetAssistIndicators: 4 stacked 14px toggles, 3px apart,
+            // starting at height / 2 - 17 => the stack ends at height / 2 + 48.
+            int toggleLimit = height / 2 + 48 + FOLLOW_TOGGLE_GAP;
+            int roomAboveToggle = (bottom - Math.max(minTop, toggleLimit) - FOLLOW_TITLE_H) / FOLLOW_ROW_H;
+            if (roomAboveToggle >= 1) {
+                rows = Math.min(centerRows, roomAboveToggle);
+            } else {
+                // No vertical room above the toggle stack: move beside it.
+                listX = x + TOGGLE_PANEL_W + 4;
+                rows = centerRows;
+            }
+        }
+        int total = followers.size();
+        boolean more = total > rows;
+        int nameRows = more ? rows - 1 : total;
+        int blockHeight = FOLLOW_TITLE_H + (nameRows + (more ? 1 : 0)) * FOLLOW_ROW_H;
+        int top = bottom - blockHeight;
+        String title = Component.translatable(titleKey).getString();
+        drawScaledClipped(graphics, font, title, listX, top, FOLLOW_TITLE_SCALE, FOLLOW_LIST_W,
+                FOLLOW_TITLE_COLOR, ELLIPSIS);
+        for (int i = 0; i < nameRows; i++) {
+            String name = CombatWalkerArmamentHudPayload.readoutDisplayName(followers.get(i)).getString();
+            drawScaledClipped(graphics, font, "▸ " + name, listX,
+                    top + FOLLOW_TITLE_H + i * FOLLOW_ROW_H, FOLLOW_ENTRY_SCALE, FOLLOW_LIST_W,
+                    FOLLOW_ENTRY_COLOR, ELLIPSIS);
+        }
+        if (more) {
+            String moreText = Component.translatable("hud.letitwalk_combat_walkers.follow.more",
+                    total - nameRows).getString();
+            drawScaledClipped(graphics, font, moreText, listX,
+                    top + FOLLOW_TITLE_H + nameRows * FOLLOW_ROW_H, FOLLOW_ENTRY_SCALE, FOLLOW_LIST_W,
+                    FOLLOW_MORE_COLOR, ELLIPSIS);
+        }
     }
 
     private static void renderHandWeaponPanel(GuiGraphics graphics, Font font, int x, int y,
                                               String handLabelKey, String weaponId,
-                                              int ammo, int maxAmmo, int reloadTicks) {
+                                              int ammo, int maxAmmo, int reloadTicks,
+                                              boolean kindKnown, String ammoKindId,
+                                              @Nullable HandAmmoState ammoKindState) {
         graphics.fill(x, y, x + HAND_PANEL_W, y + HAND_PANEL_H, 0xA610151C);
         int border = 0xCC6B7C93;
         graphics.fill(x, y, x + HAND_PANEL_W, y + 1, border);
@@ -276,44 +451,156 @@ public final class CombatWalkerPilotHud {
         graphics.fill(x + HAND_PANEL_W - 1, y, x + HAND_PANEL_W, y + HAND_PANEL_H, border);
 
         String handLabel = Component.translatable(handLabelKey).getString();
+        int textX = x + HAND_TEXT_X;
+        int barX = x + 3;
+        int barW = HAND_PANEL_W - 6;
+        int barY = y + HAND_PANEL_H - 4;
+        // Track sits below the 16x16 icon and both text rows; the status line
+        // is fitted to HAND_TEXT_W at HAND_STATUS_SCALE so it never reaches it.
+        graphics.fill(barX, barY, barX + barW, barY + 2, PROGRESS_TRACK_COLOR);
+
         Item item = resolveWeaponItem(weaponId);
         if (item == null) {
-            graphics.drawString(font, handLabel, x + 6, y + 4, 0xFF9AA5B1, true);
-            graphics.drawString(font, Component.translatable("hud.letitwalk_combat_walkers.weapon_empty")
-                    .getString(), x + 6, y + 18, 0xFF7A8694, true);
+            graphics.drawString(font, font.plainSubstrByWidth(handLabel, HAND_TEXT_W), textX, y + 2,
+                    HAND_MUTED_COLOR, true);
+            String empty = Component.translatable("hud.letitwalk_combat_walkers.hand.empty").getString();
+            drawScaledClipped(graphics, font, empty, textX, y + HAND_STATUS_Y, HAND_STATUS_SCALE,
+                    HAND_TEXT_W, HAND_MUTED_COLOR, ELLIPSIS);
             return;
         }
         ItemStack stack = new ItemStack(item);
-        graphics.renderItem(stack, x + 4, y + 9);
+        graphics.renderItem(stack, x + HAND_ICON_X, y + HAND_ICON_Y);
         String weaponName = stack.getHoverName().getString();
-        String line1 = handLabel + " " + weaponName;
-        line1 = font.plainSubstrByWidth(line1, HAND_PANEL_W - 26);
-        graphics.drawString(font, line1, x + 24, y + 4, 0xFFE4EDF8, true);
+        String line1 = font.plainSubstrByWidth(handLabel + " " + weaponName, HAND_TEXT_W);
+        graphics.drawString(font, line1, textX, y + 2, HAND_LINE1_COLOR, true);
 
-        String state;
+        boolean reloading = reloadTicks > 0;
+        String reloadText = Component.translatable("hud.letitwalk_combat_walkers.hand.reloading",
+                Math.max(0, reloadTicks)).getString();
+        String countText = Component.translatable("hud.letitwalk_combat_walkers.hand.ammo_count",
+                Math.max(0, ammo), Math.max(0, maxAmmo)).getString();
+        String requiredNone = Component.translatable(
+                "hud.letitwalk_combat_walkers.hand.no_ammo_required").getString();
+        String unmarked = Component.translatable("hud.letitwalk_combat_walkers.hand.unmarked").getString();
+        String kindName = kindKnown ? ammoKindDisplayName(ammoKindState, ammoKindId, unmarked) : "";
+
+        String stateText;
+        String kindText = "";
         int color;
-        if (reloadTicks > 0) {
-            state = Component.translatable("hud.letitwalk_combat_walkers.reloading").getString()
-                    + " " + reloadTicks + "t";
-            color = 0xFFFFC857;
+        boolean showProgress = true;
+        if (reloading) {
+            stateText = reloadText;
+            if (kindKnown && ammoKindState == HandAmmoState.AMMO_ITEM) {
+                kindText = kindName;
+            } else if (kindKnown && ammoKindState == HandAmmoState.NO_MARK) {
+                kindText = unmarked;
+            }
+            color = RELOAD_COLOR;
+        } else if (kindKnown && ammoKindState == HandAmmoState.NOT_REQUIRED) {
+            stateText = requiredNone;
+            color = NO_AMMO_REQUIRED_COLOR;
+            showProgress = false;
+        } else if (kindKnown && ammoKindState == HandAmmoState.NO_MARK) {
+            stateText = countText;
+            kindText = unmarked;
+            color = NO_MARK_COLOR;
+        } else if (kindKnown && ammoKindState == HandAmmoState.AMMO_ITEM) {
+            stateText = countText;
+            kindText = kindName;
+            color = ammo > 0 ? AMMO_OK_COLOR : AMMO_LOW_COLOR;
         } else {
-            state = ammo + "/" + maxAmmo;
-            color = ammo > 0 ? 0xFFB7F0C4 : 0xFFFF8A8A;
+            // No armament snapshot yet (or an inconsistent EMPTY_SLOT with a
+            // weapon): keep the legacy ammo count colouring.
+            stateText = countText;
+            color = ammo > 0 ? AMMO_OK_COLOR : AMMO_LOW_COLOR;
         }
-        graphics.drawString(font, state, x + 24, y + 17, color, true);
+        int maxUnits = Math.max(1, (int) Math.floor(HAND_TEXT_W / HAND_STATUS_SCALE));
+        String status = fitStatusLine(font, stateText, kindText, maxUnits);
+        drawScaledClipped(graphics, font, status, textX, y + HAND_STATUS_Y, HAND_STATUS_SCALE,
+                HAND_TEXT_W, color, null);
 
-        int barX = x + 4;
-        int barY = y + HAND_PANEL_H - 5;
-        int barW = HAND_PANEL_W - 8;
-        graphics.fill(barX, barY, barX + barW, barY + 2, 0x6625323A);
-        double ratio = reloadTicks > 0
-                ? 1.0D - Math.min(1.0D, reloadTicks / 30.0D)
+        if (!showProgress) {
+            return;
+        }
+        double ratio = reloading
+                ? 1.0D - Math.min(1.0D, Math.max(0, reloadTicks) / 30.0D)
                 : (maxAmmo > 0 ? (double) ammo / (double) maxAmmo : 0.0D);
         int fillW = (int) Math.round(barW * Math.max(0.0D, Math.min(1.0D, ratio)));
         if (fillW > 0) {
-            graphics.fill(barX, barY, barX + fillW, barY + 2,
-                    reloadTicks > 0 ? 0xFFFFC857 : 0xFF5CD6FF);
+            graphics.fill(barX, barY, barX + fillW, barY + 2, reloading ? RELOAD_COLOR : PROGRESS_FILL_COLOR);
         }
+    }
+
+    /**
+     * Display name of the current ammo kind: an {@code AMMO_ITEM} id resolves
+     * to the item's hover name (unknown ids fall back to the raw id string);
+     * every other state uses the supplied translated fallback.
+     */
+    private static String ammoKindDisplayName(@Nullable HandAmmoState state, @Nullable String ammoKindId,
+                                              String fallback) {
+        if (state != HandAmmoState.AMMO_ITEM || ammoKindId == null || ammoKindId.isEmpty()) {
+            return fallback;
+        }
+        ResourceLocation id = ResourceLocation.tryParse(ammoKindId);
+        Item ammoItem = id == null ? null : BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+        return ammoItem == null ? ammoKindId : new ItemStack(ammoItem).getHoverName().getString();
+    }
+
+    /**
+     * Fits {@code state · kind} into {@code maxUnits} font pixels, keeping the
+     * ammo count / reload timer intact and truncating only the kind name.
+     */
+    private static String fitStatusLine(Font font, String stateText, String kindText, int maxUnits) {
+        if (kindText == null || kindText.isEmpty()) {
+            return font.plainSubstrByWidth(stateText, maxUnits);
+        }
+        String separator = " · ";
+        int stateWidth = font.width(stateText);
+        int separatorWidth = font.width(separator);
+        if (stateWidth + separatorWidth + font.width(kindText) <= maxUnits) {
+            return stateText + separator + kindText;
+        }
+        if (stateWidth + separatorWidth >= maxUnits) {
+            return font.plainSubstrByWidth(stateText + separator + kindText, maxUnits);
+        }
+        int room = maxUnits - stateWidth - separatorWidth;
+        String clippedKind = font.plainSubstrByWidth(kindText, room);
+        if (clippedKind.isEmpty()) {
+            return stateText;
+        }
+        if (clippedKind.length() < kindText.length()) {
+            int ellipsisWidth = font.width(ELLIPSIS);
+            if (room > ellipsisWidth) {
+                clippedKind = font.plainSubstrByWidth(kindText, room - ellipsisWidth) + ELLIPSIS;
+            }
+        }
+        return stateText + separator + clippedKind;
+    }
+
+    /**
+     * Draws one line of scaled, width-clipped text. {@code maxWidthPx} is in
+     * unscaled GUI pixels; an optional ellipsis marks a truncated line.
+     */
+    private static void drawScaledClipped(GuiGraphics graphics, Font font, String text, int x, int y,
+                                          float scale, int maxWidthPx, int color, @Nullable String ellipsis) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        int maxUnits = Math.max(1, (int) Math.floor(maxWidthPx / scale));
+        String fitted = text;
+        if (font.width(fitted) > maxUnits) {
+            int ellipsisWidth = ellipsis == null || ellipsis.isEmpty() ? 0 : font.width(ellipsis);
+            if (ellipsisWidth > 0 && maxUnits > ellipsisWidth) {
+                fitted = font.plainSubstrByWidth(text, maxUnits - ellipsisWidth) + ellipsis;
+            } else {
+                fitted = font.plainSubstrByWidth(text, maxUnits);
+            }
+        }
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y, 0.0F);
+        graphics.pose().scale(scale, scale, 1.0F);
+        graphics.drawString(font, fitted, 0, 0, color, true);
+        graphics.pose().popPose();
     }
 
     private static Item resolveWeaponItem(String id) {

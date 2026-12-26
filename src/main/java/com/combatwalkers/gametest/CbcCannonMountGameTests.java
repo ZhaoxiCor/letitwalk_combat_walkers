@@ -8,6 +8,7 @@ import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ExecutionResult;
 import com.combatwalkers.armament.contract.LoadRequirement;
+import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationTickContext;
@@ -17,6 +18,8 @@ import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.runtime.LoadAdmission;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.FireAssignment;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -24,16 +27,20 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
 import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBarrelBlock;
 import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBlock;
 import rbasamoyai.createbigcannons.cannons.autocannon.breech.AutocannonBreechBlock;
 import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+import rbasamoyai.createbigcannons.cannons.big_cannons.BigCannonBlock;
+import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.screw_breech.ScrewBreechBlock;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlock;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -201,7 +208,13 @@ public final class CbcCannonMountGameTests {
         var head = CbcCannonHeadClassifier.classify(auto);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
                 || head.barrelLength() != 2 || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
+                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D
+                || head.mode() != ActivationMode.HOLD || head.barrelCount() != 2
+                || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron").equals(head.materialId())
+                || head.chamberCount() != 0 || head.muzzleCount() != 0 || head.breechCount() != 1
+                || head.recoilSpringCount() != 1
+                || head.breechKind() != CannonMountInfo.BreechKind.AUTOCANNON || head.autoLoadable()
+                || Math.abs(head.autocannonLeadSpeed() - 9.0D) > 1.0E-4D) {
             h.fail("assembled autocannon classification mismatch: " + head);
             return;
         }
@@ -209,9 +222,21 @@ public final class CbcCannonMountGameTests {
         if (resolved.size() != 1 || !(resolved.get(0) instanceof CbcCannonMountStation mountedStation)
                 || mountedStation.descriptor().triggerGroup() != TriggerGroup.PRIMARY
                 || mountedStation.descriptor().activationMode() != ActivationMode.HOLD
+                || !mountedStation.descriptor().supportsAimAssist()
+                || !mountedStation.descriptor().usesAmmunition()
+                || mountedStation.assignment() != FireAssignment.FOLLOW_LEFT
                 || Math.abs(mountedStation.loadRequirement().cpu() - 1.2D) > 1.0E-9D
                 || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.4D) > 1.0E-9D) {
             h.fail("CBC mount factory did not publish the real contraption as one reserving HOLD station");
+            return;
+        }
+        StationReadout expectedReadout = new StationReadout("cbc_mount:" + mountPos.asLong(),
+                "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron", List.of("2"),
+                TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
+        if (!expectedReadout.equals(mountedStation.readout())
+                || !expectedReadout.equals(mountedStation.readout())) {
+            h.fail("autocannon station readout must be a stable cast-iron name key: "
+                    + mountedStation.readout());
             return;
         }
         ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
@@ -232,6 +257,14 @@ public final class CbcCannonMountGameTests {
         }
         CbcCannonMountStation station = new CbcCannonMountStation(new StationId("test_cbc_mount"),
                 TriggerGroup.PRIMARY, mount, head);
+        if (station.assignment() != FireAssignment.FOLLOW_LEFT
+                || station.descriptor().triggerGroup() != TriggerGroup.PRIMARY
+                || station.descriptor().activationMode() != ActivationMode.HOLD
+                || !station.descriptor().supportsAimAssist()) {
+            h.fail("legacy station constructor must resolve a legal follow-left binding with aim assist: "
+                    + station.descriptor());
+            return;
+        }
         CbcFireControlMount control = (CbcFireControlMount) mount;
         // Off-axis and elevated relative to the initial west-facing barrel,
         // so success requires real powered yaw and pitch rather than firing
@@ -267,6 +300,112 @@ public final class CbcCannonMountGameTests {
             }
             h.succeed();
         });
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
+    public static void realQuickfiringBigCannonClassifiesAsAutoLoadable(GameTestHelper h) {
+        verifyBigCannon(h, "cast_iron", "cast_iron_quickfiring_breech",
+                CannonMountInfo.BreechKind.QUICKFIRING, true);
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
+    public static void realSlidingBreechBigCannonIsClassifiedAsSlidingAndNotAutoLoadable(GameTestHelper h) {
+        verifyBigCannon(h, "cast_iron", "cast_iron_sliding_breech",
+                CannonMountInfo.BreechKind.SLIDING, false);
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
+    public static void realScrewBreechBigCannonIsClassifiedAsScrewAndNotAutoLoadable(GameTestHelper h) {
+        verifyBigCannon(h, "steel", "steel_screw_breech",
+                CannonMountInfo.BreechKind.SCREW, false);
+    }
+
+    private static ResourceLocation cbc(String path) {
+        return ResourceLocation.fromNamespaceAndPath("createbigcannons", path);
+    }
+
+    /**
+     * Builds a standard mounted big cannon in the same footprint as the real
+     * autocannon rig: two barrels and one chamber opening towards the muzzle
+     * (-X) with the breech on the +X side of the anchor chamber. CBC only
+     * assembles a mounted big cannon whose open tube side ends in air and
+     * whose opposite side ends in a CLOSED breech, so no cannon-end block is
+     * part of this live rig (muzzle count is therefore zero).
+     */
+    private static CannonMountBlockEntity placeBigCannonRig(GameTestHelper h, String material, String breechPath) {
+        var level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(cbc(material + "_cannon_barrel"));
+        var chamber = BuiltInRegistries.BLOCK.get(cbc(material + "_cannon_chamber"));
+        var breech = BuiltInRegistries.BLOCK.get(cbc(breechPath));
+        var mountBlock = BuiltInRegistries.BLOCK.get(cbc("cannon_mount"));
+        level.setBlock(mountPos.offset(-2, 2, 0), barrel.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(-1, 2, 0), barrel.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(0, 2, 0), chamber.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        // A screw breech's cannon-facing side is the opposite of its property
+        // facing, so its state faces away from the chamber while open ends face the muzzle.
+        Direction breechFacing = breech.defaultBlockState().getBlock() instanceof ScrewBreechBlock
+                ? facing.getOpposite() : facing;
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, breechFacing), 3);
+        for (int dx = -2; dx <= 1; dx++) {
+            BigCannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount ? mount : null;
+    }
+
+    private static void verifyBigCannon(GameTestHelper h, String material, String breechPath,
+                                        CannonMountInfo.BreechKind expectedBreechKind,
+                                        boolean expectedAutoLoadable) {
+        ServerLevel level = h.getLevel();
+        CannonMountBlockEntity mount = placeBigCannonRig(h, material, breechPath);
+        if (mount == null) {
+            h.fail("big cannon mount block entity missing for " + material + "/" + breechPath);
+            return;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedBigCannonContraption big)) {
+            h.fail("native big cannon assembly failed for " + material + "/" + breechPath + ": "
+                    + (mount.getLastAssemblyException() == null ? "no exception"
+                    : mount.getLastAssemblyException().component.getString()));
+            return;
+        }
+        var head = CbcCannonHeadClassifier.classify(big);
+        if (head == null || head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON
+                || head.barrelLength() != 2 || head.barrelCount() != 2
+                || !cbc(material).equals(head.materialId())
+                || head.chamberCount() != 1 || head.muzzleCount() != 0 || head.breechCount() != 1
+                || head.recoilSpringCount() != 0 || head.breechKind() != expectedBreechKind
+                || head.autoLoadable() != expectedAutoLoadable || head.mode() != ActivationMode.PRESS
+                || head.autocannonLeadSpeed() != 0.0D
+                || Math.abs(head.load().cpu() - 2.5D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 3.0D) > 1.0E-9D) {
+            h.fail("assembled big cannon classification mismatch for " + material + "/" + breechPath
+                    + ": " + head);
+            return;
+        }
+        var resolved = new CbcCannonMountStationFactory().createStations(level, List.of(mount.getBlockPos()));
+        if (resolved.size() != 1 || !(resolved.get(0) instanceof CbcCannonMountStation station)
+                || station.assignment() != FireAssignment.FOLLOW_LEFT
+                || station.descriptor().triggerGroup() != TriggerGroup.PRIMARY
+                || station.descriptor().activationMode() != ActivationMode.HOLD
+                || !station.descriptor().supportsAimAssist()
+                || !new StationReadout("cbc_mount:" + mount.getBlockPos().asLong(),
+                        "hud.letitwalk_combat_walkers.cannon.cannon." + material, List.of("2"),
+                        TriggerGroup.PRIMARY, ActivationMode.HOLD, true).equals(station.readout())) {
+            h.fail("big cannon station/readout mismatch for " + material + "/" + breechPath + ": "
+                    + (resolved.isEmpty() ? "no station" : ((CbcCannonMountStation) resolved.get(0)).readout()));
+            return;
+        }
+        h.succeed();
     }
 
     private static int ammoCount(MountedAutocannonContraption auto) {

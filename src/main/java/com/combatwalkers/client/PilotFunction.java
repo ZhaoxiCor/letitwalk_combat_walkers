@@ -36,7 +36,18 @@ public enum PilotFunction {
     GEAR_UP("gear_up", 0),
     GEAR_DOWN("gear_down", 0),
     REDSTONE_CHANNEL("redstone_channel", 0),
-    FACE_ACTIVATION("face_activation", 0);
+    FACE_ACTIVATION("face_activation", 0),
+    // Armament trigger groups (PLAN 7.1). keyBit stays 0: these bits travel in
+    // the unified CombatWalkerTriggerPayload mask, not in WalkerControlPayload.
+    // No default physical key is assigned to them.
+    AUTO_FIRE_1("auto_fire_1", 0),
+    AUTO_FIRE_2("auto_fire_2", 0),
+    AUTO_FIRE_3("auto_fire_3", 0),
+    AUTO_FIRE_4("auto_fire_4", 0),
+    FIRE_GROUP_1("fire_group_1", 0),
+    FIRE_GROUP_2("fire_group_2", 0),
+    FIRE_GROUP_3("fire_group_3", 0),
+    FIRE_GROUP_4("fire_group_4", 0);
 
     private final String id;
     private final int keyBit;

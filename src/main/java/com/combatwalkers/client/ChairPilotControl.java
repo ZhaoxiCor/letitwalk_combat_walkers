@@ -1,12 +1,13 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.network.CombatWalkerAimPayload;
-import com.combatwalkers.network.CombatWalkerFirePayload;
+import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.FaceActivationPayload;
@@ -100,9 +101,12 @@ public final class ChairPilotControl {
     private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
     private static int redstoneRefreshTicks;
-    private static boolean lastFireLeft;
-    private static boolean lastFireRight;
-    private static int sinceFireSend;
+    // Unified 10-bit trigger mask (PLAN 5.2 / 7.1): mouse left/right plus the
+    // eight armament group functions. Sent on change and refreshed every 5 ticks
+    // even when all zero, so the server can tell a live idle pilot from a dead
+    // input stream (which expires after 10 ticks).
+    private static int lastTriggerMask = -1;
+    private static int sinceTriggerSend;
     // Suppresses mouse buttons that were already held when boarding (e.g. the
     // right-click used to sit on the chair) until they are released once.
     private static boolean fireInit;
@@ -135,9 +139,8 @@ public final class ChairPilotControl {
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
         redstoneRefreshTicks = 0;
-        lastFireLeft = false;
-        lastFireRight = false;
-        sinceFireSend = 0;
+        lastTriggerMask = -1;
+        sinceTriggerSend = 0;
         fireInit = true;
         suppressLeftFire = false;
         suppressRightFire = false;
@@ -167,7 +170,9 @@ public final class ChairPilotControl {
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
                     WalkerControlPayload.BLOCK, ""));
             PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
-            PacketDistributor.sendToServer(new CombatWalkerFirePayload(active, false, false));
+            // Unified trigger release: zero mask + explicit releaseAll so the
+            // server disarms and drops every held key / toggle latch at once.
+            PacketDistributor.sendToServer(new CombatWalkerTriggerPayload(active, 0, true));
             if (!lastSentFaces.isEmpty()) {
                 PacketDistributor.sendToServer(new FaceActivationPayload(active, List.of()));
             }
@@ -181,6 +186,12 @@ public final class ChairPilotControl {
         fireInit = false;
         suppressLeftFire = false;
         suppressRightFire = false;
+        lastTriggerMask = -1;
+        sinceTriggerSend = 0;
+        for (int i = 0; i < prevDown.length; i++) {
+            prevDown[i] = false;
+            downNow[i] = false;
+        }
         activeFaces.clear();
         lastSentFaces.clear();
         activeRedstoneChannels.clear();
@@ -522,14 +533,14 @@ public final class ChairPilotControl {
             }
             fireRight = false;
         }
-        sinceFireSend++;
-        boolean fireHeld = fireLeft || fireRight;
-        if (fireLeft != lastFireLeft || fireRight != lastFireRight
-                || (fireHeld && sinceFireSend >= 5)) {
-            PacketDistributor.sendToServer(new CombatWalkerFirePayload(active, fireLeft, fireRight));
-            lastFireLeft = fireLeft;
-            lastFireRight = fireRight;
-            sinceFireSend = 0;
+        int triggerMask = triggerMask(fireLeft, fireRight) & TriggerGroup.ALL_MASK;
+        sinceTriggerSend++;
+        if (triggerMask != lastTriggerMask || sinceTriggerSend >= 5) {
+            // Change, or the 5-tick heartbeat (sent even when all zero so the
+            // server knows this pilot is still seated and its auto latches stay).
+            PacketDistributor.sendToServer(new CombatWalkerTriggerPayload(active, triggerMask, false));
+            lastTriggerMask = triggerMask;
+            sinceTriggerSend = 0;
         }
 
         pilotTicks++;
@@ -550,6 +561,46 @@ public final class ChairPilotControl {
     private static boolean isEdge(PilotFunction function) {
         int index = function.ordinal();
         return downNow[index] && !prevDown[index];
+    }
+
+    /**
+     * Unified 10-bit pilot trigger mask: bit 0/1 are mouse left/right
+     * (PRIMARY/SECONDARY), bits 2..5 the four autonomous-group functions and
+     * bits 6..9 the four fire-group functions.
+     */
+    private static int triggerMask(boolean leftMouse, boolean rightMouse) {
+        int mask = 0;
+        if (leftMouse) {
+            mask |= TriggerGroup.PRIMARY.bit();
+        }
+        if (rightMouse) {
+            mask |= TriggerGroup.SECONDARY.bit();
+        }
+        if (downNow[PilotFunction.AUTO_FIRE_1.ordinal()]) {
+            mask |= TriggerGroup.AUTONOMOUS_1.bit();
+        }
+        if (downNow[PilotFunction.AUTO_FIRE_2.ordinal()]) {
+            mask |= TriggerGroup.AUTONOMOUS_2.bit();
+        }
+        if (downNow[PilotFunction.AUTO_FIRE_3.ordinal()]) {
+            mask |= TriggerGroup.AUTONOMOUS_3.bit();
+        }
+        if (downNow[PilotFunction.AUTO_FIRE_4.ordinal()]) {
+            mask |= TriggerGroup.AUTONOMOUS_4.bit();
+        }
+        if (downNow[PilotFunction.FIRE_GROUP_1.ordinal()]) {
+            mask |= TriggerGroup.FIRE_1.bit();
+        }
+        if (downNow[PilotFunction.FIRE_GROUP_2.ordinal()]) {
+            mask |= TriggerGroup.FIRE_2.bit();
+        }
+        if (downNow[PilotFunction.FIRE_GROUP_3.ordinal()]) {
+            mask |= TriggerGroup.FIRE_3.bit();
+        }
+        if (downNow[PilotFunction.FIRE_GROUP_4.ordinal()]) {
+            mask |= TriggerGroup.FIRE_4.bit();
+        }
+        return mask;
     }
 
     /**

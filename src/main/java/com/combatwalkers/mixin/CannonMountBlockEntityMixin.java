@@ -2,6 +2,7 @@ package com.combatwalkers.mixin;
 
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.HolderLookup;
@@ -55,10 +56,22 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private float combatwalkers$maxYawStep = 4.0F;
     @Unique
     private float combatwalkers$maxPitchStep = 3.0F;
+    /**
+     * Transient shell-recovery sink for CBC's autocannon {@code getSpentItem}
+     * redirect. Armed only around one station-controlled shot and cleared in
+     * {@code finally}; never written to NBT and never sent to clients.
+     */
+    @Unique
+    @Nullable
+    private CbcShellRecovery.CbcShellSink combatwalkers$shellSink;
 
     @Override
     public void cbw$setFireControlTakeover(boolean active) {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        if (!active) {
+            // Releasing control must never leave a shell sink armed.
+            combatwalkers$shellSink = null;
+        }
         if (combatwalkers$takeover == active) {
             return;
         }
@@ -73,6 +86,17 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     @Override
     public boolean cbw$isFireControlTakeover() {
         return combatwalkers$takeover;
+    }
+
+    @Override
+    public void cbw$armShellRecovery(@Nullable CbcShellRecovery.CbcShellSink sink) {
+        combatwalkers$shellSink = sink;
+    }
+
+    @Override
+    @Nullable
+    public CbcShellRecovery.CbcShellSink cbw$shellSink() {
+        return combatwalkers$shellSink;
     }
 
     @Override
@@ -154,17 +178,21 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
 
     @Inject(method = "disassemble", at = @At("RETURN"))
     private void combatwalkers$afterDisassemble(CallbackInfo ci) {
+        combatwalkers$shellSink = null;
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 
     @Inject(method = "remove", at = @At("RETURN"))
     private void combatwalkers$afterRemove(CallbackInfo ci) {
+        combatwalkers$shellSink = null;
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 
     @Inject(method = "read", at = @At("RETURN"))
     private void combatwalkers$afterRead(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
                                          CallbackInfo ci) {
+        // A freshly loaded/synchronised mount never inherits an in-flight sink.
+        combatwalkers$shellSink = null;
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 

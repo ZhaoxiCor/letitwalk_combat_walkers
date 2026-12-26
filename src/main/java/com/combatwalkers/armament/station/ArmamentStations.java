@@ -1,11 +1,17 @@
 package com.combatwalkers.armament.station;
 
 import com.combatwalkers.armament.compat.offroad.OffroadBoreheadStationFactory;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountCatalog;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.own.TrainingFirearmStationFactory;
+import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.WalkerWeaponState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -57,5 +63,37 @@ public final class ArmamentStations {
     /** Drops cached mount lifecycle state when the server stops. */
     public static void clearMountedRegistry() {
         CbcCannonMountRegistry.clearAll();
+    }
+
+    /**
+     * Vendor-neutral bridge used by the weapon proxy cannon page (PLAN 8 /
+     * S2/S3): lists the walker's live assembled cannon mounts projected as
+     * {@link CannonMountInfo}, sorted by mount position and already carrying
+     * the effective legal binding and single-item ammo filter. The full list
+     * is returned; callers truncate to their display limit.
+     */
+    public static List<CannonMountInfo> listCannonMounts(ServerLevel level, WalkerCoreBlockEntity core,
+                                                         WalkerWeaponState state) {
+        return CbcCannonMountCatalog.list(level, core, state);
+    }
+
+    /**
+     * Vendor-neutral bridge for the proxy page's cycle buttons: the next legal
+     * binding for this mount walking forwards or backwards through
+     * {@link FireAssignment#allowedFor(CannonMountInfo.Family)} order, starting
+     * from the mount's current effective (always legal) assignment.
+     */
+    public static FireAssignment cycleCannonAssignment(CannonMountInfo info, boolean forward) {
+        return CbcCannonMountCatalog.cycleCannonAssignment(info, forward);
+    }
+
+    /**
+     * Vendor-neutral bridge deciding whether a carried stack may be set as the
+     * single-item ammo filter of this mount: autocannons accept
+     * {@code AutocannonAmmoItem} items, big cannons accept items whose block
+     * is a {@code ProjectileBlock}; empty stacks are never valid.
+     */
+    public static boolean isValidCannonAmmo(CannonMountInfo info, ItemStack stack) {
+        return CbcCannonMountCatalog.isValidCannonAmmo(info, stack);
     }
 }

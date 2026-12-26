@@ -1,9 +1,12 @@
 package com.combatwalkers.armament.runtime;
 
 import com.combatwalkers.armament.contract.AimIntent;
+import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
+import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.StationTickContext;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
@@ -24,7 +27,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -134,10 +139,7 @@ public final class ArmamentCoordinator {
     }
 
     private static boolean isHeld(CombatWalkerAccess access, TriggerGroup group, long gameTime) {
-        return switch (group) {
-            case PRIMARY -> access.isFireHeld(false, gameTime);
-            case SECONDARY -> access.isFireHeld(true, gameTime);
-        };
+        return (access.pilotTriggerMask(gameTime) & group.bit()) != 0;
     }
 
     static final class Runtime {
@@ -150,6 +152,8 @@ public final class ArmamentCoordinator {
         private final Map<StationId, WeaponStation> mountedStations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
         private long mountedRevisionSeen = Long.MIN_VALUE;
+        private long cannonConfigRevisionSeen = Long.MIN_VALUE;
+        private long triggerResetRevisionSeen = Long.MIN_VALUE;
 
         Runtime() {
             this(ArmamentStations::mountedRevision, ArmamentStations::resolveMounted);
@@ -177,9 +181,21 @@ public final class ArmamentCoordinator {
                 }
             }
             long mountedRevisionNow = mountedRevision.applyAsLong(server);
-            if (mountedRevisionNow != mountedRevisionSeen) {
+            long cannonConfigRevisionNow = state.cannonConfigRevision();
+            if (mountedRevisionNow != mountedRevisionSeen
+                    || cannonConfigRevisionNow != cannonConfigRevisionSeen) {
                 mountedRevisionSeen = mountedRevisionNow;
-                refreshMountedStations(server, core, access);
+                cannonConfigRevisionSeen = cannonConfigRevisionNow;
+                if (refreshMountedStations(server, core, access)) {
+                    // Added, removed or rebound mounted stations (mount
+                    // lifecycle event or a cannon binding/filter revision):
+                    // keep the raw button state but drop every latch so a
+                    // held group key cannot fabricate a press for a freshly
+                    // bound group. A filter-only change resolves to the same
+                    // descriptor, so the cached adapter is kept and latches
+                    // survive untouched.
+                    triggers.clearLatches();
+                }
             }
             for (WeaponStation station : mountedStations.values()) {
                 discovered.putIfAbsent(station.descriptor().id(), station);
@@ -194,6 +210,14 @@ public final class ArmamentCoordinator {
             }
             stations.clear();
             stations.putAll(discovered);
+
+            long resetRevisionNow = access.triggerResetRevision();
+            if (resetRevisionNow != triggerResetRevisionSeen) {
+                // Release-all, safety lock, seat change, re-read: forget every
+                // raw button state and latch before deriving this tick's intent.
+                triggerResetRevisionSeen = resetRevisionNow;
+                triggers.reset();
+            }
 
             boolean authorized = fireControlAllowsFire(access);
             // Derived, idempotent reservations. A station that does not fit
@@ -218,9 +242,21 @@ public final class ArmamentCoordinator {
             access.setAssistAimState(assistState);
             AimIntent assistedAim = assistState == null ? null : new AimIntent.Assisted(
                     assistState.aimPoint(), assistState.velocityPerTick(), assistState.observerEye());
+            boolean freshInput = access.hasFreshPilotTriggerInput(gameTime);
+            int triggerMask = access.pilotTriggerMask(gameTime);
             Map<TriggerGroup, TriggerIntent> intents = new EnumMap<>(TriggerGroup.class);
             for (TriggerGroup group : TriggerGroup.values()) {
-                intents.put(group, triggers.update(group, isHeld(access, group, gameTime), authorized));
+                TriggerIntent intent;
+                if (freshInput) {
+                    // Raw held state drives edges even while safety-locked;
+                    // TriggerIntent applies authorization to activation.
+                    intent = triggers.update(group, (triggerMask & group.bit()) != 0, authorized);
+                } else {
+                    // Stale or regressed input: stop every group, clear latches,
+                    // keep the last known held state to avoid fabricated presses.
+                    intent = triggers.updateSuspended(group, authorized);
+                }
+                intents.put(group, intent);
             }
             for (WeaponStation station : stations.values()) {
                 TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
@@ -235,8 +271,38 @@ public final class ArmamentCoordinator {
                 ExecutionResult result = station.tick(context, trigger);
                 dirty |= result.stateChanged();
             }
+            publishReadout(access);
             if (dirty) {
                 core.setChanged();
+            }
+        }
+
+        /**
+         * Publishes the display snapshot of the stations that settled this
+         * tick. The readout is a transient presentation value: it is only
+         * written when the collected snapshot differs from the stored one,
+         * and cleared when no station contributes one (no stations, all
+         * omitted, cleared or destroyed).
+         */
+        private void publishReadout(CombatWalkerAccess access) {
+            List<StationReadout> collected = new ArrayList<>();
+            for (WeaponStation station : stations.values()) {
+                StationReadout readout = station.readout();
+                if (readout != null) {
+                    collected.add(readout);
+                }
+            }
+            ArmamentReadout current = access.getArmamentReadout();
+            if (collected.isEmpty()) {
+                if (current != null) {
+                    access.clearArmamentReadout();
+                }
+                return;
+            }
+            collected.sort(Comparator.comparing(StationReadout::stationKey));
+            ArmamentReadout desired = new ArmamentReadout(collected);
+            if (!desired.equals(current)) {
+                access.setArmamentReadout(desired);
             }
         }
 
@@ -245,9 +311,13 @@ public final class ArmamentCoordinator {
          * reports a change. An unchanged station keeps its instance (and
          * takeover actuator state); removed or reconfigured stations are
          * detached exactly once here.
+         *
+         * @return true when the mounted station set or one of its descriptors
+         *         changed compared with the previously cached adapters
          */
-        private void refreshMountedStations(ServerLevel server, WalkerCoreBlockEntity core,
-                                            CombatWalkerAccess access) {
+        private boolean refreshMountedStations(ServerLevel server, WalkerCoreBlockEntity core,
+                                               CombatWalkerAccess access) {
+            Map<StationId, StationDescriptor> before = descriptorsOf(mountedStations);
             Map<StationId, WeaponStation> refreshed = new LinkedHashMap<>();
             MountedStationDiscoveryContext mounted = new MountedStationDiscoveryContext(server, core, access);
             for (WeaponStation candidate : mountedDiscovery.apply(mounted)) {
@@ -269,6 +339,15 @@ public final class ArmamentCoordinator {
             }
             mountedStations.clear();
             mountedStations.putAll(refreshed);
+            return !before.equals(descriptorsOf(mountedStations));
+        }
+
+        private static Map<StationId, StationDescriptor> descriptorsOf(Map<StationId, WeaponStation> source) {
+            Map<StationId, StationDescriptor> descriptors = new LinkedHashMap<>();
+            for (Map.Entry<StationId, WeaponStation> entry : source.entrySet()) {
+                descriptors.put(entry.getKey(), entry.getValue().descriptor());
+            }
+            return descriptors;
         }
 
         void detachAll(WalkerCoreBlockEntity core) {
@@ -280,12 +359,15 @@ public final class ArmamentCoordinator {
             triggers.reset();
             assistAim.reset();
             mountedRevisionSeen = Long.MIN_VALUE;
+            cannonConfigRevisionSeen = Long.MIN_VALUE;
+            triggerResetRevisionSeen = Long.MIN_VALUE;
             if (core instanceof CombatWalkerAccess access) {
                 CombatWalkerState combat = access.getCombatWalkerState();
                 if (combat != null && combat.setLoadReservations(0.0D, 0.0D)) {
                     core.setChanged();
                 }
                 access.clearAssistAim();
+                access.clearArmamentReadout();
             }
         }
     }

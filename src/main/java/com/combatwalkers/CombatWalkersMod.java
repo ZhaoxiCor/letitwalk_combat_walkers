@@ -8,13 +8,16 @@ import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.network.CombatWalkerAimPayload;
+import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
 import com.combatwalkers.network.CombatWalkerAssistAimPayload;
 import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
+import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.CombatWalkerMiningPayload;
 import com.combatwalkers.network.CombatWalkerTracerPayload;
+import com.combatwalkers.network.CannonProxyLayoutPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.ExitChairPayload;
@@ -43,9 +46,11 @@ public final class CombatWalkersMod {
         modBus.addListener(ExitChairPayload::register);
         modBus.addListener(CombatWalkerAimPayload::register);
         modBus.addListener(CombatWalkerFirePayload::register);
+        modBus.addListener(CombatWalkerTriggerPayload::register);
         modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
         modBus.addListener(CombatWalkerPilotHudPayload::register);
+        modBus.addListener(CombatWalkerArmamentHudPayload::register);
         modBus.addListener(CombatWalkerTracerPayload::register);
         modBus.addListener(CombatWalkerMiningPayload::register);
         modBus.addListener(FaceActivationPayload::register);
@@ -55,12 +60,14 @@ public final class CombatWalkersMod {
         modBus.addListener(ControlChairAimModePayload::register);
         modBus.addListener(CombatWalkerAssistAimPayload::register);
         modBus.addListener(WeaponProxyLayoutPayload::register);
+        modBus.addListener(CannonProxyLayoutPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerWeaponProxyMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHudPayload::tick);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerArmamentHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerAssistAimPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onBreak);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
@@ -93,6 +100,7 @@ public final class CombatWalkersMod {
             ChairRedstoneChannels.clearPlayer(level, event.getEntity().getUUID());
         }
         CombatWalkerPilotHudPayload.clearPlayer(event.getEntity().getUUID());
+        CombatWalkerArmamentHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerAssistAimPayload.clearPlayer(event.getEntity().getUUID());
     }
 
@@ -101,6 +109,7 @@ public final class CombatWalkersMod {
         ChairRedstoneChannels.clearAll();
         ArmamentCoordinator.clearAll();
         CombatWalkerPilotHudPayload.clearAll();
+        CombatWalkerArmamentHudPayload.clearAll();
         CombatWalkerAssistAimPayload.clearAll();
     }
 

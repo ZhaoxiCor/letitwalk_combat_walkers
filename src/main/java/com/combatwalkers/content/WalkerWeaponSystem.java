@@ -214,6 +214,53 @@ public final class WalkerWeaponSystem {
     }
 
     /**
+     * Resolves the single weapon proxy that currently supplies CBC ordnance
+     * (PLAN 6.4). The recorded {@link WalkerWeaponState#proxyPos()} wins only
+     * when it still names a live weapon proxy block entity on one of this
+     * walker's own Sable sub-levels. Otherwise the deterministic first proxy
+     * from {@link #findProxyPos(WalkerCoreBlockEntity)} is used and written
+     * back into the state, or {@code null} when the walker has no proxy.
+     *
+     * <p>This is the pure resolution step. Callers on the per-tick firing path
+     * use the cached {@code CbcOrdnanceSupply#supplyProxy} view so the plot is
+     * not scanned again until the pointer changes or the resolved block entity
+     * becomes invalid.</p>
+     */
+    @Nullable
+    public static BlockPos resolveSupplyProxy(@Nullable ServerLevel level, @Nullable WalkerCoreBlockEntity core,
+                                              @Nullable WalkerWeaponState state) {
+        if (level == null || core == null || state == null) {
+            return null;
+        }
+        BlockPos preferred = state.proxyPos();
+        if (isLiveOwnedProxy(level, core, preferred)) {
+            return preferred;
+        }
+        BlockPos fallback = findProxyPos(core);
+        if (fallback != null && isLiveOwnedProxy(level, core, fallback)) {
+            state.setProxyPos(fallback);
+            return fallback;
+        }
+        return null;
+    }
+
+    /**
+     * Whether {@code pos} holds a live weapon proxy block entity that belongs
+     * to this walker's hull or limbs. A proxy anywhere else (other walkers,
+     * the ground, a plain block or a removed block entity) is not a supply
+     * endpoint for this walker.
+     */
+    private static boolean isLiveOwnedProxy(ServerLevel level, WalkerCoreBlockEntity core, @Nullable BlockPos pos) {
+        if (pos == null || !level.isLoaded(pos)) {
+            return false;
+        }
+        if (!(level.getBlockEntity(pos) instanceof CombatWalkerWeaponProxyBlockEntity proxy) || proxy.isRemoved()) {
+            return false;
+        }
+        return isOwnWalkerBlock(core, level, pos);
+    }
+
+    /**
      * Hull and limb sub-levels belonging to this walker. Exposed so mounted
      * station adapters use exactly the same body ownership boundary as the
      * existing weapon discovery.

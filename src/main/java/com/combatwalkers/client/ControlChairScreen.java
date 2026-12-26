@@ -33,6 +33,16 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int PANEL_H = 260;
     private static final int FUNC_LIST_Y = PANEL_Y + 20;
     private static final int FUNC_ROW_H = 7;
+    // Two-column function grid inside the right panel (PLAN 7.1). Left column
+    // px+4..px+96, right column px+100..px+192, at most 18 rows per column so
+    // all 35 functions stay above CONFIG_Y (list ends at PANEL_Y+20+18*7=170,
+    // well clear of CONFIG_Y=PANEL_Y+222).
+    private static final int FUNC_COL_LEFT_X = 4;
+    private static final int FUNC_COL_RIGHT_X = 100;
+    private static final int FUNC_COL_W = 92;
+    private static final int FUNC_LABEL_PAD = 4;
+    private static final float FUNC_LABEL_SCALE = 0.58F;
+    private static final float FUNC_LABEL_MIN_SCALE = 0.56F;
     private static final int CONFIG_Y = PANEL_Y + 222;
     private static final int CONFIG_H = 18;
     private static final int PANEL_HINT_Y = PANEL_Y + 249;
@@ -283,21 +293,27 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
 
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
         PilotFunction selectedFunction = selectedBinding != null ? selectedBinding.function() : null;
-        List<PilotFunction> functions = List.of(PilotFunction.values());
-        for (int i = 0; i < functions.size(); i++) {
-            PilotFunction function = functions.get(i);
-            int rowY = top + FUNC_LIST_Y + i * FUNC_ROW_H;
-            boolean hovered = mouseX >= px + 4 && mouseX < px + PANEL_W - 4
+        PilotFunction[] functions = PilotFunction.values();
+        int rows = functionRows();
+        for (int i = 0; i < functions.length; i++) {
+            PilotFunction function = functions[i];
+            int col = i / rows;
+            if (col > 1) {
+                break;
+            }
+            int row = i % rows;
+            int cellX = px + (col == 0 ? FUNC_COL_LEFT_X : FUNC_COL_RIGHT_X);
+            int rowY = top + FUNC_LIST_Y + row * FUNC_ROW_H;
+            boolean hovered = mouseX >= cellX && mouseX < cellX + FUNC_COL_W
                     && mouseY >= rowY && mouseY < rowY + FUNC_ROW_H;
             boolean activeRow = selectedFunction == function;
             if (activeRow) {
-                graphics.fill(px + 4, rowY, px + PANEL_W - 4, rowY + FUNC_ROW_H, 0x55306A9A);
+                graphics.fill(cellX, rowY, cellX + FUNC_COL_W, rowY + FUNC_ROW_H, 0x55306A9A);
             } else if (hovered) {
-                graphics.fill(px + 4, rowY, px + PANEL_W - 4, rowY + FUNC_ROW_H, 0x33FFFFFF);
+                graphics.fill(cellX, rowY, cellX + FUNC_COL_W, rowY + FUNC_ROW_H, 0x33FFFFFF);
             }
             int color = activeRow ? 0xFFFFFFFF : hovered ? 0xFFDDEBFF : 0xFFB9C6D8;
-            drawScaled(graphics, this.font, Component.translatable(function.fullKey()),
-                    px + 8, rowY + 1, 0.72F, color);
+            drawFunctionLabel(graphics, function, cellX + FUNC_LABEL_PAD, rowY + 1, color);
         }
 
         int configY = top + CONFIG_Y;
@@ -527,16 +543,64 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         return null;
     }
 
+    /** Number of rows per column in the two-column function grid (18 for 35 functions). */
+    private static int functionRows() {
+        return Math.max(1, (PilotFunction.values().length + 1) / 2);
+    }
+
+    /**
+     * Draws one function label inside a column cell, shrinking within the
+     * allowed 0.56-0.58 scale band and then truncating to the column width.
+     */
+    private void drawFunctionLabel(GuiGraphics graphics, PilotFunction function, float x, float y, int color) {
+        String raw = Component.translatable(function.fullKey()).getString();
+        int available = FUNC_COL_W - FUNC_LABEL_PAD * 2;
+        float scale = FUNC_LABEL_SCALE;
+        int textWidth = this.font.width(raw);
+        if (textWidth > 0 && textWidth * scale > available) {
+            scale = Math.max(FUNC_LABEL_MIN_SCALE, available / (float) textWidth);
+        }
+        String label = fitLabel(this.font, raw, scale, available);
+        drawScaled(graphics, this.font, Component.literal(label), x, y, scale, color);
+    }
+
+    /** Truncates {@code text} with an ellipsis so it fits {@code available} pixels at {@code scale}. */
+    private static String fitLabel(Font font, String text, float scale, int available) {
+        if (font.width(text) * scale <= available) {
+            return text;
+        }
+        String ellipsis = "...";
+        int budget = available - (int) Math.ceil(font.width(ellipsis) * scale);
+        StringBuilder out = new StringBuilder();
+        int used = 0;
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            String glyph = new String(Character.toChars(codePoint));
+            int glyphWidth = font.width(glyph);
+            if ((used + glyphWidth) * scale > budget) {
+                break;
+            }
+            out.append(glyph);
+            used += glyphWidth;
+            i += Character.charCount(codePoint);
+        }
+        return out + ellipsis;
+    }
+
     @Nullable
     private static PilotFunction hitFunction(double mouseX, double mouseY, int left, int top) {
         int px = left + PANEL_X;
-        if (mouseX < px + 4 || mouseX >= px + PANEL_W - 4) {
-            return null;
-        }
         PilotFunction[] functions = PilotFunction.values();
+        int rows = functionRows();
         for (int i = 0; i < functions.length; i++) {
-            double rowY = top + FUNC_LIST_Y + i * FUNC_ROW_H;
-            if (mouseY >= rowY && mouseY < rowY + FUNC_ROW_H) {
+            int col = i / rows;
+            if (col > 1) {
+                break;
+            }
+            int cellX = px + (col == 0 ? FUNC_COL_LEFT_X : FUNC_COL_RIGHT_X);
+            double rowY = top + FUNC_LIST_Y + (i % rows) * FUNC_ROW_H;
+            if (mouseX >= cellX && mouseX < cellX + FUNC_COL_W
+                    && mouseY >= rowY && mouseY < rowY + FUNC_ROW_H) {
                 return functions[i];
             }
         }
