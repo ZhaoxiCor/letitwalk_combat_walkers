@@ -19,6 +19,9 @@ import com.combatwalkers.content.TrainingAutocannonProjectile;
 import com.combatwalkers.content.WalkerArmAim;
 import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.content.WalkerFirearm;
+import com.combatwalkers.content.WeaponBallistics;
+import com.combatwalkers.content.WeaponDispersion;
+import com.combatwalkers.content.WeaponDispersionState;
 import com.combatwalkers.content.WalkerWeaponEffects;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
@@ -106,6 +109,9 @@ public final class TrainingFirearmStation implements WeaponStation {
         if (entry == null) {
             return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
+        WeaponDispersion dispersion = firearm.dispersion(weapon);
+        WeaponDispersionState dispersionState = entry.dispersionState();
+        dispersionState.advance(context.gameTime(), dispersion);
         CombatWalkerState combat = access.getCombatWalkerState();
         if (combat == null || combat.isDestroyed()) {
             return ExecutionResult.blocked(ExecutionReason.DESTROYED, false);
@@ -166,7 +172,13 @@ public final class TrainingFirearmStation implements WeaponStation {
             // consuming ammo, starting cooldown or producing heat.
             return ExecutionResult.blocked(ExecutionReason.INSUFFICIENT_POWER, dirty);
         }
-        fireShot(server, core, handPos, weapon, firearm, shot);
+        Vec3 nominalDirection = shot.direction();
+        Vec3 launchDirection = WeaponBallistics.applyDispersion(
+                nominalDirection, dispersionState.recoilDegrees(),
+                dispersionState.effectiveSpreadDegrees(dispersion), server.random);
+        fireShot(server, core, handPos, weapon, firearm,
+                new Shot(shot.muzzle(), launchDirection), nominalDirection);
+        dispersionState.recordShot(context.gameTime(), dispersion);
         double heatCost = firearm.heatPerShot(weapon);
         if (heatCost > 0.0D) {
             combat.addHeat(heatCost);
@@ -218,7 +230,7 @@ public final class TrainingFirearmStation implements WeaponStation {
     }
 
     private static void fireShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos, ItemStack weapon,
-                                 WalkerFirearm firearm, Shot shot) {
+                                 WalkerFirearm firearm, Shot shot, Vec3 nominalDirection) {
         if (weapon.getItem() instanceof TrainingAutocannonItem) {
             TrainingAutocannonProjectile projectile =
                     ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get().create(server);
@@ -234,7 +246,7 @@ public final class TrainingFirearmStation implements WeaponStation {
                     12.0F, 1.0F, 5.0F);
         } else {
             // SMG: instant hitscan damage + CBC-rendered visual-only tracer.
-            fireSmgHitscan(server, core, shot, firearm.damage(weapon));
+            fireSmgHitscan(server, core, shot, nominalDirection, firearm.damage(weapon));
             // Previous effective gain was clamped to 1.0 by SoundEngine;
             // 0.5 is a true half-volume.
             WalkerWeaponEffects.playAudibleSound(server, shot.muzzle(),
@@ -243,7 +255,8 @@ public final class TrainingFirearmStation implements WeaponStation {
         }
     }
 
-    private static void fireSmgHitscan(ServerLevel server, WalkerCoreBlockEntity core, Shot shot, float damage) {
+    private static void fireSmgHitscan(ServerLevel server, WalkerCoreBlockEntity core, Shot shot,
+                                       Vec3 nominalDirection, float damage) {
         Vec3 muzzle = shot.muzzle();
         Vec3 direction = shot.direction();
         Vec3 end = muzzle.add(direction.scale(SMG_RANGE));
@@ -299,7 +312,9 @@ public final class TrainingFirearmStation implements WeaponStation {
                 // that same knockback explicitly along the shot's horizontal forward
                 // direction (away from the muzzle). LivingEntity.knockback applies
                 // the target's knockback resistance and fires the usual NeoForge event.
-                Vec3 horizontal = new Vec3(direction.x, 0.0D, direction.z);
+                // Knockback follows the unperturbed muzzle direction so tiny
+                // random spread cannot tilt the push sideways.
+                Vec3 horizontal = new Vec3(nominalDirection.x, 0.0D, nominalDirection.z);
                 if (horizontal.lengthSqr() > 1.0E-8D) {
                     Vec3 push = horizontal.normalize();
                     living.knockback(0.4D, -push.x, -push.z);

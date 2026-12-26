@@ -71,4 +71,12 @@ public interface WalkerFirearm {
     default double projectileSpeed(ItemStack stack) {
         return 0.0D;
     }
+
+    /**
+     * Spread and recoil profile applied to a fully authorized shot, after the
+     * aim/alignment checks have passed. Non-firearms inherit no dispersion.
+     */
+    default WeaponDispersion dispersion(ItemStack stack) {
+        return WeaponDispersion.NONE;
+    }
 }

@@ -47,6 +47,7 @@ public final class WalkerWeaponState {
         private int magazine;
         private int fireCooldown;
         private int reloadTicks;
+        private final WeaponDispersionState dispersionState = new WeaponDispersionState();
 
         private HandEntry(BlockPos pos) {
             this.pos = pos;
@@ -80,6 +81,10 @@ public final class WalkerWeaponState {
             return reloadTicks;
         }
 
+        public WeaponDispersionState dispersionState() {
+            return dispersionState;
+        }
+
         public void setMagazine(int value) {
             magazine = Math.max(0, value);
         }
@@ -101,6 +106,7 @@ public final class WalkerWeaponState {
             magazine = 0;
             fireCooldown = 0;
             reloadTicks = 0;
+            dispersionState.reset();
             // An ammo mark is only valid while a compatible weapon is gripped.
             if (!ammoFilter.isEmpty()
                     && (weapon.isEmpty() || !WalkerWeaponRules.isCompatibleAmmo(weapon, ammoFilter))) {
@@ -124,6 +130,7 @@ public final class WalkerWeaponState {
             magazine = 0;
             fireCooldown = 0;
             reloadTicks = 0;
+            dispersionState.reset();
             ammoBuffer = ItemStack.EMPTY;
             return true;
         }
