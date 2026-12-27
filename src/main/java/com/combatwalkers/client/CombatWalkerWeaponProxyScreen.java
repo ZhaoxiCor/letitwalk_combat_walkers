@@ -15,52 +15,58 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.Slot;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
 /**
  * Weapon Proxy GUI.
  *
- * <p>Hands page (legacy look and behaviour): two fixed hand rows (mech left /
- * mech right), each with a weapon slot and an ammo mark slot; below them the
- * mounted weapon list with one ammo mark slot per mounted weapon. Right side:
- * player inventory.</p>
+ * <p>Single unified page: the left panel always keeps the two hand rows
+ * (mech left / right, each with a weapon slot and an ammo mark slot) at the
+ * top, followed by one scrollable list that contains the mounted weapon
+ * section and the cannon mount section. The mouse wheel pages through that
+ * list one screen at a time. The right column holds the player inventory and a
+ * compact help block. The whole logical canvas is uniformly scaled to fit the
+ * current window, so the GUI stays usable at any GUI scale.</p>
  *
- * <p>Cannon page (PLAN 7.3 / S3): two tabs in the title strip switch between
- * “手部与挂载” and “火炮底座”. The cannon page lists up to eight assembled CBC
- * cannon mounts with their type, part counts, breech kind, auto/manual loading
- * status, a clickable fire-binding button and the ghost ammo filter slot. Tab
- * and binding clicks are sent as vanilla menu-button ids via
+ * <p>Cannon rows show type, part counts, breech kind, auto/manual loading
+ * status, clickable trigger/aim binding buttons and the ghost ammo filter
+ * slot. Binding clicks are sent as vanilla menu-button ids via
  * {@code MultiPlayerGameMode.handleInventoryButtonClick}; the server validates
- * and owns the page/binding/filter state. Filter slot clicks fall through to
- * the vanilla slot click path and are handled server-side without ever taking
- * or consuming the carried stack.</p>
+ * and owns the binding/filter state. Only the rows on the current client page
+ * are placed in the viewport; all existing rows stay active in the menu so
+ * every page is fully interactive.</p>
  */
 public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<CombatWalkerWeaponProxyMenu> {
     public static final int GUI_W = 456;
-    public static final int GUI_H = 356;
+    public static final int GUI_H = 248;
+    private static final int SCREEN_MARGIN = 4;
+    private static final int BOTTOM_MARGIN = 8;
     private static final int LEFT_PANEL_X = 8;
     private static final int LEFT_PANEL_Y = 22;
     private static final int LEFT_PANEL_W = 268;
-    private static final int LEFT_PANEL_H = 326;
+    private static final int LEFT_PANEL_H = GUI_H - LEFT_PANEL_Y - BOTTOM_MARGIN;
 
-    // Title strip tabs (UI coordinates relative to topLeft).
-    public static final int TAB_Y = 4;
-    public static final int TAB_HEIGHT = 16;
-    private static final int TAB_GAP = 4;
-    private static final float TAB_TEXT_SCALE = 0.66F;
-    private static final int TAB_MIN_WIDTH = 52;
+    // Scrollable lower list (mounted weapons + cannon mounts), UI coordinates relative to topLeft.
+    private static final int LIST_TOP = 102;
+    private static final int LIST_BOTTOM = LEFT_PANEL_Y + LEFT_PANEL_H - BOTTOM_MARGIN;
+    private static final int LIST_VIEW_H = LIST_BOTTOM - LIST_TOP;
+    private static final int LIST_HEADER_H = 18;
+    private static final int LIST_NOTE_H = 18;
+    private static final int LIST_TEXT_W = LEFT_PANEL_W - 24;
 
-    // Cannon page row geometry (UI coordinates relative to topLeft).
-    private static final int ROW_HEIGHT = 28;
+    // Cannon row geometry (UI coordinates relative to topLeft).
     private static final int CONTENT_X = LEFT_PANEL_X + 12;
     /** Right edge of the text column that sits left of the filter column. */
     private static final int CONTENT_RIGHT = 204;
     private static final int CONTENT_W = CONTENT_RIGHT - CONTENT_X;
-    private static final int HELP_WIDTH = 248;
-    private static final int HELP_START_Y = 304;
+    private static final int HELP_X = CombatWalkerWeaponProxyMenu.PLAYER_SLOT_X;
+    private static final int HELP_WIDTH = GUI_W - HELP_X - 10;
+    private static final int HELP_START_Y = 30;
     private static final float HELP_SCALE = 0.5F;
     private static final int HELP_LINE_STEP = 6;
     private static final int HELP_MAX_LINES = 7;
@@ -106,17 +112,41 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             Set.of("log", "wrought_iron", "cast_iron", "bronze", "steel", "nethersteel");
     private static final String CBC_NAMESPACE = "createbigcannons";
 
-    /**
-     * Locally selected page for rendering. The server-authoritative page is
-     * {@link CombatWalkerWeaponProxyMenu#activePage()} (synced through a menu
-     * data slot); slot activation always follows the server value.
-     */
-    private int page = CombatWalkerWeaponProxyMenu.PAGE_HANDS;
+    private enum LowerKind {
+        MOUNTED_HEADER,
+        MOUNTED_ROW,
+        MOUNTED_EMPTY,
+        CANNON_HEADER,
+        CANNON_LIMIT,
+        CANNON_ROW,
+        CANNON_EMPTY
+    }
+
+    private record LowerItem(LowerKind kind, int index, int height) {
+    }
+
+    private record VisibleItem(LowerItem item, int top) {
+    }
+
+    private final List<LowerItem> lowerItems = new ArrayList<>();
+    private final List<Integer> pageStarts = new ArrayList<>();
+    private final List<VisibleItem> visibleItems = new ArrayList<>();
+    /** Zero-based index into {@link #pageStarts} currently shown in the lower list. */
+    private int listPage;
 
     public CombatWalkerWeaponProxyScreen(CombatWalkerWeaponProxyMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
         this.imageWidth = GUI_W;
         this.imageHeight = GUI_H;
+    }
+
+    @Override
+    protected void init() {
+        // The logical canvas always starts at (0,0); render() applies the
+        // screen-space scale/translation and input is converted back to the
+        // same logical space before reaching AbstractContainerScreen.
+        this.leftPos = 0;
+        this.topPos = 0;
     }
 
     @Override
@@ -132,9 +162,36 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         super.onClose();
     }
 
-    /** Current client-rendered page (0 hands/mounted, 1 cannons). */
-    public int page() {
-        return page;
+    private float uiScale() {
+        float availableW = Math.max(1.0F, this.width - SCREEN_MARGIN * 2.0F);
+        float availableH = Math.max(1.0F, this.height - SCREEN_MARGIN * 2.0F);
+        return Math.max(0.05F, Math.min(1.0F, Math.min(availableW / GUI_W, availableH / GUI_H)));
+    }
+
+    private float originX(float scale) {
+        return (this.width - GUI_W * scale) / 2.0F;
+    }
+
+    private float originY(float scale) {
+        return (this.height - GUI_H * scale) / 2.0F;
+    }
+
+    private double logicalX(double screenX, float scale) {
+        return (screenX - originX(scale)) / scale;
+    }
+
+    private double logicalY(double screenY, float scale) {
+        return (screenY - originY(scale)) / scale;
+    }
+
+    /** Number of lower-list pages at the current content; always at least one. */
+    public int pageCount() {
+        return Math.max(1, pageStarts.size());
+    }
+
+    /** Zero-based lower-list page currently shown on the client. */
+    public int listPage() {
+        return listPage;
     }
 
     // ------------------------------------------------------------------
@@ -143,19 +200,28 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.render(graphics, mouseX, mouseY, partialTick);
-        // Any occupied slot (hands, ammo marks, cannon filters, player inventory)
-        // gets the same item tooltip as an inventory screen, including the slot's
-        // own tooltip image and advanced lines. Item info takes precedence over
-        // the filter click hint when a ghost filter holds a stack.
-        if (this.menu.getCarried().isEmpty() && this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
-            this.renderTooltip(graphics, mouseX, mouseY);
-            return;
-        }
-        Component tooltip = hoverTooltip(mouseX, mouseY);
-        if (tooltip != null) {
-            graphics.renderTooltip(this.font, tooltip, mouseX, mouseY);
-        }
+        float scale = uiScale();
+        float originX = originX(scale);
+        float originY = originY(scale);
+        int uiMouseX = (int) Math.floor((mouseX - originX) / scale);
+        int uiMouseY = (int) Math.floor((mouseY - originY) / scale);
+
+        // Dim layer covers the real screen; the rest of the container screen is
+        // rendered in the uniformly scaled logical canvas.
+        this.renderTransparentBackground(graphics);
+        graphics.pose().pushPose();
+        graphics.pose().translate(originX, originY, 0.0F);
+        graphics.pose().scale(scale, scale, 1.0F);
+        this.updateLowerListLayout();
+        super.render(graphics, uiMouseX, uiMouseY, partialTick);
+        graphics.pose().popPose();
+
+        this.renderHoverTooltips(graphics, uiMouseX, uiMouseY, mouseX, mouseY);
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // Unused: render() draws the unscaled dim layer itself before applying the UI scale.
     }
 
     @Override
@@ -168,13 +234,13 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 x + LEFT_PANEL_X + LEFT_PANEL_W, y + LEFT_PANEL_Y + LEFT_PANEL_H, 0xF0161B23);
         border(graphics, x + LEFT_PANEL_X, y + LEFT_PANEL_Y, LEFT_PANEL_W, LEFT_PANEL_H, 0xFF3C4758);
 
-        if (page == CombatWalkerWeaponProxyMenu.PAGE_HANDS) {
-            renderHandsBackground(graphics, x, y);
-        } else {
-            renderCannonsBackground(graphics, x, y);
-        }
+        renderHandsBackground(graphics, x, y);
+        // Thin separator between the pinned hand rows and the scrollable list.
+        graphics.fill(x + LEFT_PANEL_X + 10, y + LIST_TOP - 3,
+                x + LEFT_PANEL_X + LEFT_PANEL_W - 10, y + LIST_TOP - 2, 0xFF2A3442);
+        renderLowerListBackground(graphics, x, y);
 
-        // Player inventory is visible and usable on both pages.
+        // Player inventory is always visible and usable.
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 drawSlotBox(graphics,
@@ -201,33 +267,34 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X, slotY, active);
             drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.HAND_AMMO_SLOT_X, slotY, active);
         }
+    }
 
-        for (int i = 0; i < this.menu.mountedCount(); i++) {
-            int rowY = y + CombatWalkerWeaponProxyMenu.MOUNTED_ROW_START_Y
-                    + i * CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT;
-            graphics.fill(x + LEFT_PANEL_X + 4, rowY,
-                    x + LEFT_PANEL_X + LEFT_PANEL_W - 4, rowY + CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT - 1,
-                    0xFF1B222C);
-            drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.MOUNTED_AMMO_SLOT_X,
-                    rowY + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET, true);
+    private void renderLowerListBackground(GuiGraphics graphics, int x, int y) {
+        for (VisibleItem visible : visibleItems) {
+            LowerItem item = visible.item;
+            int top = y + visible.top;
+            if (item.kind == LowerKind.MOUNTED_ROW) {
+                graphics.fill(x + LEFT_PANEL_X + 4, top,
+                        x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT - 1,
+                        0xFF1B222C);
+            } else if (item.kind == LowerKind.CANNON_ROW) {
+                graphics.fill(x + LEFT_PANEL_X + 4, top,
+                        x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT,
+                        0xFF1B222C);
+                border(graphics, x + LEFT_PANEL_X + 4, top,
+                        LEFT_PANEL_W - 8, CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT, 0xFF2A3442);
+            }
         }
     }
 
-    private void renderCannonsBackground(GuiGraphics graphics, int x, int y) {
-        for (int i = 0; i < this.menu.cannonCount(); i++) {
-            CannonMountInfo info = this.menu.cannonAt(i);
-            if (info == null) {
-                continue;
-            }
-            int rowY = y + CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
-                    + i * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
-            graphics.fill(x + LEFT_PANEL_X + 4, rowY,
-                    x + LEFT_PANEL_X + LEFT_PANEL_W - 4, rowY + ROW_HEIGHT, 0xFF1B222C);
-            border(graphics, x + LEFT_PANEL_X + 4, rowY,
-                    LEFT_PANEL_W - 8, ROW_HEIGHT, 0xFF2A3442);
-            drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X,
-                    rowY + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET, true);
+    @Override
+    protected void renderSlot(GuiGraphics graphics, Slot slot) {
+        // Lower-list slots that are not on the current page are parked at a
+        // hidden sentinel position by updateLowerListLayout().
+        if (slot.x < 0 || slot.y < 0) {
+            return;
         }
+        super.renderSlot(graphics, slot);
     }
 
     @Override
@@ -235,12 +302,9 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         graphics.drawString(this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.title.weapon_proxy"),
                 12, 8, 0xFFE8F1FF, false);
-        renderTabs(graphics, mouseX, mouseY);
-        if (page == CombatWalkerWeaponProxyMenu.PAGE_HANDS) {
-            renderHandsLabels(graphics);
-        } else {
-            renderCannonsLabels(graphics, mouseX, mouseY);
-        }
+        renderHandsLabels(graphics);
+        renderLowerListLabels(graphics, mouseX, mouseY);
+        renderHelp(graphics);
         graphics.drawString(this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.inventory"),
                 CombatWalkerWeaponProxyMenu.PLAYER_SLOT_X,
@@ -249,152 +313,138 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     private void renderHandsLabels(GuiGraphics graphics) {
         drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.col.weapon"),
-                CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X + 3, 28, 0.55F, 0xFF9FB3C8);
+                Component.translatable(KEY_PREFIX + "col.weapon"),
+                CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X + 3, 28, 0.55F, COLOR_DIM);
         drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.col.ammo_mark"),
-                CombatWalkerWeaponProxyMenu.HAND_AMMO_SLOT_X - 6, 28, 0.55F, 0xFF9FB3C8);
+                Component.translatable(KEY_PREFIX + "col.ammo_mark"),
+                CombatWalkerWeaponProxyMenu.HAND_AMMO_SLOT_X - 6, 28, 0.55F, COLOR_DIM);
 
         for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_HANDS; i++) {
             int rowY = CombatWalkerWeaponProxyMenu.HAND_ROW_START_Y
                     + i * CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT;
             boolean active = this.menu.isActiveHand(i);
             Component label = Component.translatable(i == 0
-                    ? "gui.letitwalk_combat_walkers.weapon_proxy.hand_left"
-                    : "gui.letitwalk_combat_walkers.weapon_proxy.hand_right");
+                    ? KEY_PREFIX + "hand_left"
+                    : KEY_PREFIX + "hand_right");
             if (!active) {
-                label = label.copy().append(Component.translatable(
-                        "gui.letitwalk_combat_walkers.weapon_proxy.hand_missing"));
+                label = label.copy().append(Component.translatable(KEY_PREFIX + "hand_missing"));
             }
             drawScaled(graphics, this.font, label,
-                    LEFT_PANEL_X + 12, rowY + 1, 0.66F, active ? 0xFFE4EDF8 : 0xFF7A8694);
+                    LEFT_PANEL_X + 12, rowY + 1, 0.66F, active ? COLOR_TEXT : COLOR_MUTED);
         }
+    }
 
-        drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.mounted_header"),
-                LEFT_PANEL_X + 12, 108, 0.68F, 0xFFE4EDF8);
-        drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.col.ammo_mark"),
-                CombatWalkerWeaponProxyMenu.MOUNTED_AMMO_SLOT_X - 6, 108, 0.55F, 0xFF9FB3C8);
-
-        if (this.menu.mountedCount() == 0) {
-            drawScaled(graphics, this.font,
-                    Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.mounted_empty"),
-                    LEFT_PANEL_X + 16, CombatWalkerWeaponProxyMenu.MOUNTED_ROW_START_Y + 4,
-                    0.64F, 0xFF7A8694);
-        } else {
-            for (int i = 0; i < this.menu.mountedCount(); i++) {
-                BlockPos pos = this.menu.mountedAt(i);
-                int rowY = CombatWalkerWeaponProxyMenu.MOUNTED_ROW_START_Y
-                        + i * CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT;
-                Component name = mountedName(pos, i);
-                drawScaled(graphics, this.font, name,
-                        LEFT_PANEL_X + 12, rowY + 5, 0.62F, 0xFFDDEBFF);
+    private void renderLowerListLabels(GuiGraphics graphics, int mouseX, int mouseY) {
+        for (VisibleItem visible : visibleItems) {
+            LowerItem item = visible.item;
+            int top = visible.top;
+            switch (item.kind) {
+                case MOUNTED_HEADER -> drawScaled(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "mounted_header"),
+                        LEFT_PANEL_X + 12, top + 5, 0.68F, COLOR_TEXT);
+                case MOUNTED_ROW -> {
+                    BlockPos pos = this.menu.mountedAt(item.index);
+                    drawScaled(graphics, this.font, mountedName(pos, item.index),
+                            LEFT_PANEL_X + 12, top + 5, 0.62F, COLOR_NAME);
+                }
+                case MOUNTED_EMPTY -> drawScaled(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "mounted_empty"),
+                        LEFT_PANEL_X + 16, top + 4, 0.64F, COLOR_MUTED);
+                case CANNON_HEADER -> drawScaledClipped(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "cannon.header", this.menu.totalCannonCount()),
+                        CONTENT_X, top + 5, 0.62F, LIST_TEXT_W, COLOR_TEXT);
+                case CANNON_LIMIT -> drawScaledClipped(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "cannon.limit",
+                                CombatWalkerWeaponProxyMenu.MAX_CANNONS, this.menu.hiddenCannonCount()),
+                        CONTENT_X, top + 4, 0.54F, LIST_TEXT_W, COLOR_WARN);
+                case CANNON_ROW -> renderCannonRowLabels(graphics, item.index, top, mouseX, mouseY);
+                case CANNON_EMPTY -> drawScaledClipped(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "cannons_empty"),
+                        CONTENT_X, top + 4, 0.56F, LIST_TEXT_W, COLOR_MUTED);
             }
         }
-
-        drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.filter_help"),
-                LEFT_PANEL_X + 12, 290, 0.56F, 0xFF9FB3C8);
-        drawScaled(graphics, this.font,
-                Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.ammo_help"),
-                LEFT_PANEL_X + 12, 302, 0.56F, 0xFF9FB3C8);
+        renderScrollbar(graphics);
     }
 
-    private void renderTabs(GuiGraphics graphics, int mouseX, int mouseY) {
-        int uiMouseX = mouseX - this.leftPos;
-        int uiMouseY = mouseY - this.topPos;
-        for (int i = 0; i < CombatWalkerWeaponProxyMenu.PAGE_COUNT; i++) {
-            int[] rect = tabRect(i);
-            boolean selected = page == i;
-            boolean hovered = inRect(uiMouseX, uiMouseY, rect);
-            int background = selected ? 0xFF2B3D52 : hovered ? 0xFF222E3C : 0xFF171D26;
-            int frame = selected ? 0xFF7FB4E8 : hovered ? 0xFF56708C : 0xFF3C4758;
-            graphics.fill(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3], background);
-            border(graphics, rect[0], rect[1], rect[2], rect[3], frame);
-            Component label = tabLabel(i);
-            int textWidth = Math.round(this.font.width(label) * TAB_TEXT_SCALE);
-            int textX = rect[0] + Math.max(3, (rect[2] - textWidth) / 2);
-            int color = selected ? COLOR_BRIGHT : hovered ? COLOR_NAME : COLOR_DIM;
-            drawScaledClipped(graphics, this.font, label, textX, rect[1] + 5, TAB_TEXT_SCALE,
-                    rect[2] - 6, color);
+    private void renderScrollbar(GuiGraphics graphics) {
+        int pages = pageCount();
+        if (pages <= 1) {
+            return;
         }
+        int barX = LEFT_PANEL_X + LEFT_PANEL_W - 9;
+        int trackTop = LIST_TOP + 2;
+        int trackBottom = LIST_BOTTOM - 2;
+        int trackH = trackBottom - trackTop;
+        graphics.fill(barX, trackTop, barX + 3, trackBottom, 0x552A3442);
+        int thumbH = Math.max(18, trackH / pages);
+        int thumbY = trackTop + (trackH - thumbH) * listPage / (pages - 1);
+        graphics.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0xCC7FB4E8);
     }
 
-    private void renderCannonsLabels(GuiGraphics graphics, int mouseX, int mouseY) {
-        int uiMouseX = mouseX - this.leftPos;
-        int uiMouseY = mouseY - this.topPos;
-
+    private void renderCannonRowLabels(GuiGraphics graphics, int row, int rowY, int mouseX, int mouseY) {
+        CannonMountInfo info = this.menu.cannonAt(row);
+        if (info == null) {
+            return;
+        }
+        // Line 1: type summary using the same translation keys as the HUD readout.
+        drawScaledClipped(graphics, this.font, cannonDisplayName(info),
+                CONTENT_X, rowY + 2, NAME_SCALE, CONTENT_W, COLOR_NAME);
+        // Line 2: detailed part counts and breech kind.
+        drawFitted(graphics, this.font, cannonDetailText(info),
+                CONTENT_X, rowY + 10, DETAIL_MAX_SCALE, DETAIL_MIN_SCALE, CONTENT_W, COLOR_DIM);
+        // Line 3: two-axis configuration — trigger button (left) and aim-source button (right).
+        int buttonY = rowY + BIND_BUTTON_Y_OFFSET;
+        boolean hovered = isBindButtonHovered(row, mouseX, mouseY);
+        graphics.fill(TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_X + TRIGGER_BUTTON_WIDTH,
+                buttonY + BIND_BUTTON_HEIGHT, hovered ? 0xFF2C4058 : 0xFF222D3A);
+        border(graphics, TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
+                hovered ? 0xFF7FB4E8 : 0xFF4C6380);
+        drawScaledClipped(graphics, this.font, bindingLabel(info.effectiveAssignment()),
+                TRIGGER_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, TRIGGER_BUTTON_WIDTH - 7,
+                hovered ? COLOR_BRIGHT : COLOR_NAME);
+        boolean aimHovered = isAimButtonHovered(row, mouseX, mouseY);
+        boolean aimSelectable = AimSource.allowedFor(info.family()).size() > 1;
+        graphics.fill(AIM_BUTTON_X, buttonY, AIM_BUTTON_X + AIM_BUTTON_WIDTH,
+                buttonY + BIND_BUTTON_HEIGHT, aimHovered && aimSelectable ? 0xFF2C4058 : 0xFF1B242E);
+        border(graphics, AIM_BUTTON_X, buttonY, AIM_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
+                !aimSelectable ? 0xFF39424E : aimHovered ? 0xFF7FB4E8 : 0xFF4C6380);
+        drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
+                AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
+                !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
+        // Auto-load / manual-only indicator next to the button, never overlapping it.
+        boolean autoLoad = info.breechKind() == CannonMountInfo.BreechKind.QUICKFIRING
+                && info.autoLoadable();
+        int statusY = buttonY + 2;
+        graphics.fill(STATUS_X, statusY + 2, STATUS_X + 4, statusY + 6,
+                autoLoad ? 0xFF52D273 : 0xFFE0A84A);
         drawScaledClipped(graphics, this.font,
-                Component.translatable(KEY_PREFIX + "cannon.header", this.menu.totalCannonCount()),
-                CONTENT_X, 28, 0.62F, HELP_WIDTH, COLOR_TEXT);
-        if (this.menu.cannonCount() == 0) {
-            drawScaledClipped(graphics, this.font,
-                    Component.translatable(KEY_PREFIX + "cannons_empty"),
-                    CONTENT_X, 40, 0.56F, HELP_WIDTH, COLOR_MUTED);
-        } else if (this.menu.hiddenCannonCount() > 0) {
-            drawScaledClipped(graphics, this.font,
-                    Component.translatable(KEY_PREFIX + "cannon.limit",
-                            CombatWalkerWeaponProxyMenu.MAX_CANNONS, this.menu.hiddenCannonCount()),
-                    CONTENT_X, 40, 0.54F, HELP_WIDTH, COLOR_WARN);
-        }
+                Component.translatable(KEY_PREFIX + (autoLoad ? "cannon.autoload" : "cannon.manual_only")),
+                STATUS_X + 7, statusY, STATUS_TEXT_SCALE,
+                CONTENT_RIGHT - (STATUS_X + 7) + 1, autoLoad ? COLOR_AUTO : COLOR_WARN);
+        // Filter column: small right-aligned caption followed by the ghost slot.
+        Component filterLabel = Component.translatable(KEY_PREFIX + "cannon.ammo_filter");
+        drawRightAlignedClipped(graphics, this.font, filterLabel, FILTER_LABEL_RIGHT, rowY + 12,
+                FILTER_LABEL_SCALE, FILTER_LABEL_MAX_W, COLOR_DIM);
+    }
 
-        for (int i = 0; i < this.menu.cannonCount(); i++) {
-            CannonMountInfo info = this.menu.cannonAt(i);
-            if (info == null) {
-                continue;
-            }
-            int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
-                    + i * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
-            // Line 1: type summary using the same translation keys as the HUD readout.
-            drawScaledClipped(graphics, this.font, cannonDisplayName(info),
-                    CONTENT_X, rowY + 2, NAME_SCALE, CONTENT_W, COLOR_NAME);
-            // Line 2: detailed part counts and breech kind.
-            drawFitted(graphics, this.font, cannonDetailText(info),
-                    CONTENT_X, rowY + 10, DETAIL_MAX_SCALE, DETAIL_MIN_SCALE, CONTENT_W, COLOR_DIM);
-            // Line 3: two-axis configuration — trigger button (left) and aim-source button (right).
-            int buttonY = rowY + BIND_BUTTON_Y_OFFSET;
-            boolean hovered = isBindButtonHovered(i, uiMouseX, uiMouseY);
-            graphics.fill(TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_X + TRIGGER_BUTTON_WIDTH,
-                    buttonY + BIND_BUTTON_HEIGHT, hovered ? 0xFF2C4058 : 0xFF222D3A);
-            border(graphics, TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
-                    hovered ? 0xFF7FB4E8 : 0xFF4C6380);
-            drawScaledClipped(graphics, this.font, bindingLabel(info.effectiveAssignment()),
-                    TRIGGER_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, TRIGGER_BUTTON_WIDTH - 7,
-                    hovered ? COLOR_BRIGHT : COLOR_NAME);
-            boolean aimHovered = isAimButtonHovered(i, uiMouseX, uiMouseY);
-            boolean aimSelectable = AimSource.allowedFor(info.family()).size() > 1;
-            graphics.fill(AIM_BUTTON_X, buttonY, AIM_BUTTON_X + AIM_BUTTON_WIDTH,
-                    buttonY + BIND_BUTTON_HEIGHT, aimHovered && aimSelectable ? 0xFF2C4058 : 0xFF1B242E);
-            border(graphics, AIM_BUTTON_X, buttonY, AIM_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
-                    !aimSelectable ? 0xFF39424E : aimHovered ? 0xFF7FB4E8 : 0xFF4C6380);
-            drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
-                    AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
-                    !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
-            // Auto-load / manual-only indicator next to the button, never overlapping it.
-            boolean autoLoad = info.breechKind() == CannonMountInfo.BreechKind.QUICKFIRING
-                    && info.autoLoadable();
-            int statusY = buttonY + 2;
-            graphics.fill(STATUS_X, statusY + 2, STATUS_X + 4, statusY + 6,
-                    autoLoad ? 0xFF52D273 : 0xFFE0A84A);
-            drawScaledClipped(graphics, this.font,
-                    Component.translatable(KEY_PREFIX + (autoLoad ? "cannon.autoload" : "cannon.manual_only")),
-                    STATUS_X + 7, statusY, STATUS_TEXT_SCALE,
-                    CONTENT_RIGHT - (STATUS_X + 7) + 1, autoLoad ? COLOR_AUTO : COLOR_WARN);
-            // Filter column: small right-aligned caption followed by the ghost slot.
-            Component filterLabel = Component.translatable(KEY_PREFIX + "cannon.ammo_filter");
-            drawRightAlignedClipped(graphics, this.font, filterLabel, FILTER_LABEL_RIGHT, rowY + 12,
-                    FILTER_LABEL_SCALE, FILTER_LABEL_MAX_W, COLOR_DIM);
-        }
-
-        // Help block below the rows (wrapped, bounded so it never runs past the panel).
+    private void renderHelp(GuiGraphics graphics) {
         int y = HELP_START_Y;
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_help"),
-                CONTENT_X - 6, y, HELP_WIDTH, HELP_MAX_LINES);
+        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "scroll_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+        drawScaled(graphics, this.font,
+                Component.translatable(KEY_PREFIX + "page", listPage + 1, pageCount()),
+                HELP_X, y, HELP_SCALE, COLOR_NAME);
+        y += HELP_LINE_STEP + 1;
+        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "filter_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "ammo_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
         y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_help"),
-                CONTENT_X - 6, y, HELP_WIDTH, HELP_MAX_LINES);
-        drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_click_help"),
-                CONTENT_X - 6, y, HELP_WIDTH, HELP_MAX_LINES);
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_click_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+        drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
     }
 
     private int drawWrapped(GuiGraphics graphics, Component text, int x, int startY, int maxWidthUi,
@@ -414,6 +464,21 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         return y + 1;
     }
 
+    private void renderHoverTooltips(GuiGraphics graphics, int uiMouseX, int uiMouseY,
+                                     int screenMouseX, int screenMouseY) {
+        // Any occupied visible slot (hands, ammo marks, cannon filters, player
+        // inventory) gets the same item tooltip as an inventory screen. Item
+        // info takes precedence over the filter click hint for a filled ghost slot.
+        if (this.menu.getCarried().isEmpty() && this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
+            this.renderTooltip(graphics, screenMouseX, screenMouseY);
+            return;
+        }
+        Component tooltip = hoverTooltip(uiMouseX, uiMouseY);
+        if (tooltip != null) {
+            graphics.renderTooltip(this.font, tooltip, screenMouseX, screenMouseY);
+        }
+    }
+
     private Component mountedName(BlockPos pos, int index) {
         if (pos != null && this.minecraft != null && this.minecraft.level != null) {
             var state = this.minecraft.level.getBlockState(pos);
@@ -421,33 +486,127 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 return state.getBlock().getName();
             }
         }
-        return Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.mounted_fallback", index + 1);
+        return Component.translatable(KEY_PREFIX + "mounted_fallback", index + 1);
     }
 
-    private Component hoverTooltip(int mouseX, int mouseY) {
+    private Component hoverTooltip(int uiMouseX, int uiMouseY) {
         if (this.minecraft == null || this.minecraft.player == null) {
             return null;
         }
-        int uiMouseX = mouseX - this.leftPos;
-        int uiMouseY = mouseY - this.topPos;
-        if (page == CombatWalkerWeaponProxyMenu.PAGE_CANNONS) {
-            for (int i = 0; i < this.menu.cannonCount(); i++) {
-                int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
-                        + i * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
-                if (isBindButtonHovered(i, uiMouseX, uiMouseY)) {
-                    return Component.translatable(KEY_PREFIX + "cannon_cycle_help");
-                }
-                if (isAimButtonHovered(i, uiMouseX, uiMouseY)) {
-                    return Component.translatable(KEY_PREFIX + "cannon_aim_cycle_help");
-                }
-                int slotX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
-                int slotY = rowY + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
-                if (uiMouseX >= slotX - 1 && uiMouseX < slotX + 17 && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
-                    return Component.translatable(KEY_PREFIX + "cannon_filter_click_help");
-                }
+        for (VisibleItem visible : visibleItems) {
+            if (visible.item.kind != LowerKind.CANNON_ROW) {
+                continue;
+            }
+            int row = visible.item.index;
+            if (isBindButtonHovered(row, uiMouseX, uiMouseY)) {
+                return Component.translatable(KEY_PREFIX + "cannon_cycle_help");
+            }
+            if (isAimButtonHovered(row, uiMouseX, uiMouseY)) {
+                return Component.translatable(KEY_PREFIX + "cannon_aim_cycle_help");
+            }
+            int slotX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
+            int slotY = visible.top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
+            if (uiMouseX >= slotX - 1 && uiMouseX < slotX + 17
+                    && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
+                return Component.translatable(KEY_PREFIX + "cannon_filter_click_help");
             }
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------
+    // Scrollable lower-list layout and pagination
+    // ------------------------------------------------------------------
+
+    /**
+     * Rebuilds the flattened mounted + cannon list, snaps the current page to
+     * item boundaries, places the visible lower-list slots and parks every
+     * other lower-list slot outside the GUI. Slot indices and menu activity do
+     * not change; only the client viewport moves.
+     */
+    private void updateLowerListLayout() {
+        lowerItems.clear();
+        lowerItems.add(new LowerItem(LowerKind.MOUNTED_HEADER, -1, LIST_HEADER_H));
+        int mounted = this.menu.mountedCount();
+        if (mounted == 0) {
+            lowerItems.add(new LowerItem(LowerKind.MOUNTED_EMPTY, -1, LIST_NOTE_H));
+        } else {
+            for (int i = 0; i < mounted; i++) {
+                lowerItems.add(new LowerItem(LowerKind.MOUNTED_ROW, i,
+                        CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT));
+            }
+        }
+        lowerItems.add(new LowerItem(LowerKind.CANNON_HEADER, -1, LIST_HEADER_H));
+        if (this.menu.hiddenCannonCount() > 0) {
+            lowerItems.add(new LowerItem(LowerKind.CANNON_LIMIT, -1, LIST_NOTE_H));
+        }
+        int cannons = this.menu.cannonCount();
+        if (cannons == 0) {
+            lowerItems.add(new LowerItem(LowerKind.CANNON_EMPTY, -1, LIST_NOTE_H));
+        } else {
+            for (int i = 0; i < cannons; i++) {
+                lowerItems.add(new LowerItem(LowerKind.CANNON_ROW, i,
+                        CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT));
+            }
+        }
+
+        pageStarts.clear();
+        int cursor = 0;
+        while (cursor < lowerItems.size()) {
+            pageStarts.add(cursor);
+            int used = 0;
+            while (cursor < lowerItems.size()) {
+                int height = lowerItems.get(cursor).height();
+                if (used > 0 && used + height > LIST_VIEW_H) {
+                    break;
+                }
+                used += height;
+                cursor++;
+            }
+        }
+        if (pageStarts.isEmpty()) {
+            pageStarts.add(0);
+        }
+        if (listPage < 0) {
+            listPage = 0;
+        } else if (listPage >= pageStarts.size()) {
+            listPage = pageStarts.size() - 1;
+        }
+
+        visibleItems.clear();
+        int[] mountedSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
+        int[] cannonSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        Arrays.fill(mountedSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
+        Arrays.fill(cannonSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
+        if (lowerItems.isEmpty()) {
+            this.menu.layoutClientLowerSlots(mountedSlotYs, cannonSlotYs);
+            return;
+        }
+        int used = 0;
+        for (int i = pageStarts.get(listPage); i < lowerItems.size(); i++) {
+            LowerItem item = lowerItems.get(i);
+            if (used + item.height() > LIST_VIEW_H) {
+                break;
+            }
+            int top = LIST_TOP + used;
+            visibleItems.add(new VisibleItem(item, top));
+            if (item.kind() == LowerKind.MOUNTED_ROW) {
+                mountedSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET;
+            } else if (item.kind() == LowerKind.CANNON_ROW) {
+                cannonSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
+            }
+            used += item.height();
+        }
+        this.menu.layoutClientLowerSlots(mountedSlotYs, cannonSlotYs);
+    }
+
+    private int visibleCannonRowTop(int row) {
+        for (VisibleItem visible : visibleItems) {
+            if (visible.item.kind == LowerKind.CANNON_ROW && visible.item.index == row) {
+                return visible.top;
+            }
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------
@@ -456,55 +615,68 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        double uiX = mouseX - this.leftPos;
-        double uiY = mouseY - this.topPos;
+        float scale = uiScale();
+        double uiX = logicalX(mouseX, scale);
+        double uiY = logicalY(mouseY, scale);
+        this.updateLowerListLayout();
         if (button == 0 || button == 1) {
-            // Tabs sit in the title strip above/away from every slot: consume the click.
-            if (button == 0) {
-                for (int i = 0; i < CombatWalkerWeaponProxyMenu.PAGE_COUNT; i++) {
-                    if (inRect(uiX, uiY, tabRect(i))) {
-                        selectPage(i);
-                        return true;
-                    }
+            // Fire-binding cycle buttons on visible cannon rows: consume the
+            // click so it never reaches a slot; only the vanilla menu-button id is sent.
+            for (int i = 0; i < this.menu.cannonCount(); i++) {
+                if (isBindButtonHovered(i, uiX, uiY)) {
+                    boolean forward = button == 0 && !Screen.hasShiftDown();
+                    int id = forward
+                            ? CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_FORWARD_BASE + i
+                            : CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + i;
+                    sendMenuButton(id);
+                    return true;
                 }
-            }
-            // Fire-binding cycle buttons on the cannon page: consume the click so
-            // it never reaches a slot; only the vanilla menu-button id is sent.
-            if (page == CombatWalkerWeaponProxyMenu.PAGE_CANNONS) {
-                for (int i = 0; i < this.menu.cannonCount(); i++) {
-                    if (isBindButtonHovered(i, uiX, uiY)) {
-                        boolean forward = button == 0 && !Screen.hasShiftDown();
-                        int id = forward
-                                ? CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_FORWARD_BASE + i
-                                : CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + i;
-                        sendMenuButton(id);
-                        return true;
-                    }
-                    if (isAimButtonHovered(i, uiX, uiY)) {
-                        boolean forward = button == 0 && !Screen.hasShiftDown();
-                        int id = forward
-                                ? CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + i
-                                : CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE + i;
-                        sendMenuButton(id);
-                        return true;
-                    }
+                if (isAimButtonHovered(i, uiX, uiY)) {
+                    boolean forward = button == 0 && !Screen.hasShiftDown();
+                    int id = forward
+                            ? CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + i
+                            : CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE + i;
+                    sendMenuButton(id);
+                    return true;
                 }
             }
         }
-        // Ghost filter slots and the player inventory use the vanilla slot click path.
-        return super.mouseClicked(mouseX, mouseY, button);
+        // Ghost filter slots, hand slots and the player inventory use the vanilla slot click path.
+        return super.mouseClicked(uiX, uiY, button);
     }
 
-    /** Switches the locally rendered page and asks the server to make it authoritative. */
-    private void selectPage(int target) {
-        if (target < 0 || target >= CombatWalkerWeaponProxyMenu.PAGE_COUNT || target == page) {
-            return;
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        float scale = uiScale();
+        return super.mouseReleased(logicalX(mouseX, scale), logicalY(mouseY, scale), button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        float scale = uiScale();
+        return super.mouseDragged(logicalX(mouseX, scale), logicalY(mouseY, scale), button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        float scale = uiScale();
+        double uiX = logicalX(mouseX, scale);
+        double uiY = logicalY(mouseY, scale);
+        boolean overLeftPanel = uiX >= LEFT_PANEL_X && uiX < LEFT_PANEL_X + LEFT_PANEL_W
+                && uiY >= LEFT_PANEL_Y && uiY < LEFT_PANEL_Y + LEFT_PANEL_H;
+        if (scrollY != 0.0D && overLeftPanel) {
+            this.updateLowerListLayout();
+            int target = listPage + (scrollY < 0.0D ? 1 : -1);
+            target = Math.max(0, Math.min(pageStarts.size() - 1, target));
+            if (target != listPage) {
+                listPage = target;
+                this.updateLowerListLayout();
+                this.hoveredSlot = null;
+                this.clearDraggingState();
+            }
+            return true;
         }
-        page = target;
-        // The server validates this page id and syncs menu.activePage() back through a data slot.
-        sendMenuButton(target == CombatWalkerWeaponProxyMenu.PAGE_CANNONS
-                ? CombatWalkerWeaponProxyMenu.BUTTON_PAGE_CANNONS
-                : CombatWalkerWeaponProxyMenu.BUTTON_PAGE_HANDS);
+        return super.mouseScrolled(uiX, uiY, scrollX, scrollY);
     }
 
     private void sendMenuButton(int id) {
@@ -513,62 +685,25 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         }
     }
 
-    /** Server-synced page following the data slot (useful for tests/diagnostics; slots use this). */
-    public int serverPage() {
-        return this.menu.activePage();
-    }
-
     // ------------------------------------------------------------------
     // Text helpers
     // ------------------------------------------------------------------
 
-    private int[] tabRect(int index) {
-        int[] widths = new int[CombatWalkerWeaponProxyMenu.PAGE_COUNT];
-        int total = TAB_GAP * (CombatWalkerWeaponProxyMenu.PAGE_COUNT - 1);
-        for (int i = 0; i < widths.length; i++) {
-            widths[i] = Math.max(TAB_MIN_WIDTH,
-                    Mth.ceil(this.font.width(tabLabel(i)) * TAB_TEXT_SCALE) + 14);
-            total += widths[i];
-        }
-        int titleWidth = this.font.width(this.title);
-        int start = 12 + titleWidth + 12;
-        int latest = GUI_W - 6 - total;
-        if (start > latest) {
-            start = Math.max(12 + titleWidth + 4, latest);
-        }
-        int x = start;
-        for (int i = 0; i < index; i++) {
-            x += widths[i] + TAB_GAP;
-        }
-        return new int[]{x, TAB_Y, widths[index], TAB_HEIGHT};
-    }
-
-    private static Component tabLabel(int index) {
-        return Component.translatable(KEY_PREFIX + (index == CombatWalkerWeaponProxyMenu.PAGE_CANNONS
-                ? "tab.cannons" : "tab.hands"));
-    }
-
-    private static boolean inRect(double x, double y, int[] rect) {
-        return x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3];
-    }
-
-    private static boolean isBindButtonHovered(int row, double uiX, double uiY) {
-        if (row < 0) {
+    private boolean isBindButtonHovered(int row, double uiX, double uiY) {
+        int rowY = visibleCannonRowTop(row);
+        if (rowY < 0) {
             return false;
         }
-        int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
-                + row * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
         int top = rowY + BIND_BUTTON_Y_OFFSET;
         return uiX >= TRIGGER_BUTTON_X && uiX < TRIGGER_BUTTON_X + TRIGGER_BUTTON_WIDTH
                 && uiY >= top && uiY < top + BIND_BUTTON_HEIGHT;
     }
 
-    private static boolean isAimButtonHovered(int row, double uiX, double uiY) {
-        if (row < 0) {
+    private boolean isAimButtonHovered(int row, double uiX, double uiY) {
+        int rowY = visibleCannonRowTop(row);
+        if (rowY < 0) {
             return false;
         }
-        int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
-                + row * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
         int top = rowY + BIND_BUTTON_Y_OFFSET;
         return uiX >= AIM_BUTTON_X && uiX < AIM_BUTTON_X + AIM_BUTTON_WIDTH
                 && uiY >= top && uiY < top + BIND_BUTTON_HEIGHT;

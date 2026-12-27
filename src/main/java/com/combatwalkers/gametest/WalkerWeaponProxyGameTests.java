@@ -583,7 +583,7 @@ public final class WalkerWeaponProxyGameTests {
                     + menu.slots.size());
             return;
         }
-        int[][] handSlotGeometry = {{16, 51}, {64, 51}, {16, 83}, {64, 83}};
+        int[][] handSlotGeometry = {{16, 46}, {64, 46}, {16, 76}, {64, 76}};
         for (int i = 0; i < handSlotGeometry.length; i++) {
             Slot slot = menu.slots.get(i);
             if (slot.x != handSlotGeometry[i][0] || slot.y != handSlotGeometry[i][1]) {
@@ -633,57 +633,46 @@ public final class WalkerWeaponProxyGameTests {
             }
         }
 
-        // Page 0: displayed rows match the supplied projection; only hands page slots are active.
-        if (menu.activePage() != 0 || menu.cannonCount() != 2 || menu.totalCannonCount() != 2
+        // Unified page: every existing slot is active at once; only slots for
+        // absent hands/weapons, missing mounted marks or empty cannon rows stay inactive.
+        if (menu.cannonCount() != 2 || menu.totalCannonCount() != 2
                 || menu.hiddenCannonCount() != 0 || !autoRow.equals(menu.cannonAt(0)) || !bigRow.equals(menu.cannonAt(1))
                 || menu.cannonAt(2) != null || !menu.slots.get(0).isActive() || !menu.slots.get(1).isActive()
-                || !menu.slots.get(4).isActive()) {
-            h.fail("hands page state mismatch: page=" + menu.activePage() + " cannons=" + menu.cannons());
+                || !menu.slots.get(2).isActive() || menu.slots.get(3).isActive() || !menu.slots.get(4).isActive()) {
+            h.fail("unified hand/mounted slot state mismatch: cannons=" + menu.cannons());
             return;
         }
-        for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_CANNONS; i++) {
-            if (menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i).isActive()) {
-                h.fail("cannon ghost slot " + i + " is active on the hands page");
+        for (int i = 1; i < CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS; i++) {
+            if (menu.slots.get(CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START + i).isActive()) {
+                h.fail("mounted mark slot " + i + " without a mounted weapon must stay inactive");
                 return;
             }
         }
-        menu.setCarried(cbcItem("autocannon_cartridge", 5));
-        menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START, 0, ClickType.PICKUP, player);
-        menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1, 1, ClickType.PICKUP, player);
-        if (!state.cannonAmmoFilter(autoMount).isEmpty() || !state.cannonAmmoFilter(bigMount).isEmpty()
-                || !menu.cannonAt(0).ammoFilter().isEmpty() || menu.getCarried().getCount() != 5) {
-            h.fail("hidden cannon filter slot accepted a click on the hands page");
+        if (!menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START).isActive()
+                || !menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1).isActive()) {
+            h.fail("cannon filter slots for existing rows must be active on the unified page");
             return;
         }
-
-        // Pre-existing legacy marks used below to prove hidden old slots ignore clicks on the cannon page.
-        state.setMountedAmmoFilter(mountedPos, new ItemStack(Items.ARROW));
-
-        // Server-authoritative page switch.
-        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_PAGE_CANNONS) || menu.activePage() != 1) {
-            h.fail("page button 1 did not switch the active page");
+        for (int i = 2; i < CombatWalkerWeaponProxyMenu.MAX_CANNONS; i++) {
+            if (menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i).isActive()) {
+                h.fail("cannon ghost slot " + i + " without a cannon row must stay inactive");
+                return;
+            }
+        }
+        // Missing hand marks, absent mounted marks and empty cannon rows still reject remote clicks.
+        menu.setCarried(new ItemStack(Items.ARROW, 3));
+        menu.clicked(3, 0, ClickType.PICKUP, player);
+        menu.clicked(5, 0, ClickType.PICKUP, player);
+        menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 2, 0, ClickType.PICKUP, player);
+        if (!state.ammoFilter(handRight).isEmpty() || !menu.getCarried().is(Items.ARROW)
+                || menu.getCarried().getCount() != 3) {
+            h.fail("inactive hand mark, mounted mark or empty cannon row accepted a click");
             return;
         }
-        if (menu.slots.get(0).isActive() || menu.slots.get(1).isActive() || menu.slots.get(4).isActive()) {
-            h.fail("legacy slots must be inactive while the cannon page is active");
-            return;
-        }
-        if (!menu.slots.get(48).isActive() || !menu.slots.get(49).isActive() || menu.slots.get(50).isActive()) {
-            h.fail("cannon filter slots 0/1 must be active and empty rows inactive on the cannon page");
-            return;
-        }
-        ItemStack handWeaponBefore = state.weapon(handLeft);
         menu.setCarried(ItemStack.EMPTY);
-        menu.clicked(0, 0, ClickType.PICKUP, player);
-        menu.clicked(1, 0, ClickType.PICKUP, player);
-        menu.clicked(4, 0, ClickType.PICKUP, player);
-        if (!ItemStack.matches(handWeaponBefore, state.weapon(handLeft)) || !menu.getCarried().isEmpty()
-                || !state.ammoFilter(handLeft).is(Items.ARROW) || !state.mountedAmmoFilter(mountedPos).is(Items.ARROW)) {
-            h.fail("hidden legacy slot accepted a click on the cannon page: weapon=" + state.weapon(handLeft)
-                    + " handMark=" + state.ammoFilter(handLeft) + " mountedMark=" + state.mountedAmmoFilter(mountedPos)
-                    + " carried=" + menu.getCarried());
-            return;
-        }
+
+        // Pre-existing legacy marks used below to prove all slot families coexist.
+        state.setMountedAmmoFilter(mountedPos, new ItemStack(Items.ARROW));
 
         // Autocannon filter: accepts AutocannonAmmoItem, rejects everything else, cursor is only read.
         ItemStack cartridgeCarry = cbcItem("autocannon_cartridge", 5);
@@ -797,31 +786,23 @@ public final class WalkerWeaponProxyGameTests {
             return;
         }
 
-        // Back on the hands page the cannon slots are hidden: no remote clear / overwrite is possible.
-        if (!menu.clickMenuButton(player, 0) || menu.activePage() != 0 || !menu.slots.get(0).isActive()
-                || menu.slots.get(49).isActive()) {
-            h.fail("page button 0 did not restore the hands page");
-            return;
-        }
-        menu.setCarried(ItemStack.EMPTY);
-        menu.clicked(49, 1, ClickType.PICKUP, player);
-        menu.setCarried(cbcItem("solid_shot", 2));
-        menu.clicked(49, 0, ClickType.PICKUP, player);
-        if (!state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())) {
-            h.fail("hidden big cannon filter slot was modified by a click on the hands page");
-            return;
-        }
-        // Legacy hand/mounted ghost marks still work after switching back.
+        // All slot families stay usable together on the unified page: cannon
+        // filters remain set while hand/mounted marks are edited.
         menu.setCarried(new ItemStack(Items.IRON_NUGGET, 3));
         menu.clicked(4, 0, ClickType.PICKUP, player);
         if (!state.mountedAmmoFilter(mountedPos).is(Items.IRON_NUGGET)
                 || menu.getCarried().getCount() != 3) {
-            h.fail("mounted ammo mark no longer works on the hands page");
+            h.fail("mounted ammo mark no longer works alongside cannon filters");
             return;
         }
         menu.clicked(4, 1, ClickType.PICKUP, player);
         if (!state.mountedAmmoFilter(mountedPos).isEmpty()) {
-            h.fail("right-click did not clear the mounted ammo mark on the hands page");
+            h.fail("right-click did not clear the mounted ammo mark on the unified page");
+            return;
+        }
+        if (!state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())
+                || !menu.slots.get(49).getItem().is(shellCarry.getItem())) {
+            h.fail("editing legacy marks disturbed the active cannon filter slot");
             return;
         }
         // Shift-clicking inside the player inventory still only targets player slots, never the appended ghosts.
@@ -846,11 +827,7 @@ public final class WalkerWeaponProxyGameTests {
                 return;
             }
         }
-        // Final clear on the cannon page via right-click with a non-empty cursor.
-        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_PAGE_CANNONS)) {
-            h.fail("could not return to the cannon page");
-            return;
-        }
+        // Final clear on the unified page via right-click with a non-empty cursor.
         ItemStack heldShell = cbcItem("ap_shell", 1);
         menu.setCarried(heldShell);
         menu.clicked(49, 1, ClickType.PICKUP, player);
@@ -884,14 +861,9 @@ public final class WalkerWeaponProxyGameTests {
         CombatWalkerWeaponProxyMenu menu = new CombatWalkerWeaponProxyMenu(42, player.getInventory(),
                 proxyPos, null, null, List.of(), List.of(autoRow, bigRow), core, state);
 
-        // Page buttons.
-        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_PAGE_CANNONS)
-                || menu.activePage() != CombatWalkerWeaponProxyMenu.PAGE_CANNONS) {
-            h.fail("button 1 must select the cannon page");
-            return;
-        }
-        for (int invalid : new int[]{-1, 2, 3, 9, 18, 19, 28, 29, 38, 39, 48, 99}) {
-            if (menu.clickMenuButton(player, invalid) || menu.activePage() != CombatWalkerWeaponProxyMenu.PAGE_CANNONS
+        // Tabs are gone; ids 0 and 1 are no longer page buttons and must be rejected as unknown.
+        for (int invalid : new int[]{-1, 0, 1, 2, 3, 9, 18, 19, 28, 29, 38, 39, 48, 99}) {
+            if (menu.clickMenuButton(player, invalid)
                     || !state.cannonAmmoFilter(autoMount).isEmpty() || state.cannonAssignment(autoMount) != null) {
                 h.fail("invalid menu button id " + invalid + " must return false without side effects");
                 return;
@@ -912,14 +884,6 @@ public final class WalkerWeaponProxyGameTests {
             h.fail("empty-row cycle buttons must not touch the cannon configuration");
             return;
         }
-        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_PAGE_HANDS)
-                || menu.activePage() != CombatWalkerWeaponProxyMenu.PAGE_HANDS
-                || !menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_PAGE_CANNONS)
-                || menu.activePage() != CombatWalkerWeaponProxyMenu.PAGE_CANNONS) {
-            h.fail("page buttons 0/1 must switch the active page both ways");
-            return;
-        }
-
         // Autocannon forward: FOLLOW_LEFT -> FOLLOW_RIGHT -> AUTONOMOUS_1..4 -> FIRE_GROUP_1..4 -> FOLLOW_LEFT.
         FireAssignment[] autoForward = {FireAssignment.FOLLOW_RIGHT, FireAssignment.AUTONOMOUS_1,
                 FireAssignment.AUTONOMOUS_2, FireAssignment.AUTONOMOUS_3, FireAssignment.AUTONOMOUS_4,
@@ -1227,15 +1191,15 @@ public final class WalkerWeaponProxyGameTests {
         if (openBuf.readableBytes() != 0 || !opened.proxyPos().equals(proxyPos)
                 || !handLeft.equals(opened.handAt(0)) || opened.handAt(1) != null || opened.mountedCount() != 1
                 || !mountedPos.equals(opened.mountedAt(0)) || opened.slots.size() != CombatWalkerWeaponProxyMenu.TOTAL_SLOTS
-                || opened.activePage() != 0 || opened.cannonCount() != 8 || opened.totalCannonCount() != 8
+                || opened.cannonCount() != 8 || opened.totalCannonCount() != 8
                 || opened.hiddenCannonCount() != 0 || !opened.cannons().equals(rows)) {
             h.fail("weapon proxy open buffer tail mismatch: remaining=" + openBuf.readableBytes()
                     + " cannons=" + opened.cannonCount());
             return;
         }
         for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_CANNONS; i++) {
-            if (opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i).isActive()) {
-                h.fail("decoded cannon ghost slot " + i + " must start inactive on page 0");
+            if (!opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i).isActive()) {
+                h.fail("decoded cannon ghost slot " + i + " must be active immediately on the unified page");
                 return;
             }
         }
