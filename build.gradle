@@ -16,6 +16,13 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += sourceSets.main.output + configurations.runtimeClasspath
+    }
+}
+
 repositories {
     mavenCentral()
 }
@@ -52,12 +59,15 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.gametest)
         }
     }
 
     runs {
         gameTestServer {
             type = "gameTestServer"
+            sourceSet = sourceSets.gametest
+            loadedMods = [neoForge.mods.getByName(mod_id)]
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
     }
