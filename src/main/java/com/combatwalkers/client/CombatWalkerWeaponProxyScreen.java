@@ -144,6 +144,14 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         super.render(graphics, mouseX, mouseY, partialTick);
+        // Any occupied slot (hands, ammo marks, cannon filters, player inventory)
+        // gets the same item tooltip as an inventory screen, including the slot's
+        // own tooltip image and advanced lines. Item info takes precedence over
+        // the filter click hint when a ghost filter holds a stack.
+        if (this.menu.getCarried().isEmpty() && this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
+            this.renderTooltip(graphics, mouseX, mouseY);
+            return;
+        }
         Component tooltip = hoverTooltip(mouseX, mouseY);
         if (tooltip != null) {
             graphics.renderTooltip(this.font, tooltip, mouseX, mouseY);
