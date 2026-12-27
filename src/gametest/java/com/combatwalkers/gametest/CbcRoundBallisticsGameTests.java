@@ -1,6 +1,8 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
@@ -111,6 +113,39 @@ public final class CbcRoundBallisticsGameTests {
                 || CbcRoundBallistics.probe(level, blankCartridge) != null
                 || CbcRoundBallistics.currentRound(emptyMagazine) != ItemStack.EMPTY) {
             h.fail("empty magazine and blank casing must stay unresolved");
+            return;
+        }
+        BallisticDiagnostic verified = CbcBallisticsCache.resolve(level, apCartridge).diagnostic();
+        BallisticDiagnostic blank = CbcBallisticsCache.resolve(level, blankCartridge).diagnostic();
+        BallisticDiagnostic empty = CbcBallisticsCache.resolve(level, emptyMagazine).diagnostic();
+        BallisticDiagnostic wrongItem = CbcBallisticsCache.resolve(level,
+                new ItemStack(net.minecraft.world.item.Items.STONE)).diagnostic();
+        BallisticDiagnostic noStack = CbcBallisticsCache.resolve(level, ItemStack.EMPTY).diagnostic();
+        if (verified.resolution() != BallisticResolution.FULL
+                || !verified.roundId().equals("createbigcannons:autocannon_cartridge")
+                || blank.resolution() != BallisticResolution.NO_PROJECTILE
+                || !blank.roundId().equals("createbigcannons:autocannon_cartridge")
+                || empty.resolution() != BallisticResolution.NO_ROUND
+                || !empty.roundId().equals("createbigcannons:autocannon_ammo_container")
+                || wrongItem.resolution() != BallisticResolution.NOT_AUTOCANNON_AMMO
+                || !wrongItem.roundId().equals("minecraft:stone")
+                || noStack.resolution() != BallisticResolution.NO_ROUND || !noStack.roundId().isEmpty()) {
+            h.fail("structured ballistic diagnostics misclassified real rounds: verified=" + verified
+                    + " blank=" + blank + " empty=" + empty + " wrongItem=" + wrongItem + " noStack=" + noStack);
+            return;
+        }
+        // Rejected non-empty rounds use the same profile cache as accepted
+        // ones: repeating the explanation must not construct another probe.
+        CbcBallisticsCache.invalidateAll();
+        long failuresBefore = CbcBallisticsCache.probeCount();
+        BallisticDiagnostic firstBlank = CbcBallisticsCache.resolve(level, blankCartridge).diagnostic();
+        BallisticDiagnostic secondBlank = CbcBallisticsCache.resolve(level,
+                new ItemStack(cbc("autocannon_cartridge"))).diagnostic();
+        if (!firstBlank.equals(blank) || !secondBlank.equals(blank)
+                || CbcBallisticsCache.probeCount() != failuresBefore + 1L) {
+            h.fail("unresolved diagnostic must be cached by exact round and not re-probed every tick: first="
+                    + firstBlank + " second=" + secondBlank + " probes="
+                    + (CbcBallisticsCache.probeCount() - failuresBefore));
             return;
         }
         // Installed-pack addon rounds: checked when those optional mods are

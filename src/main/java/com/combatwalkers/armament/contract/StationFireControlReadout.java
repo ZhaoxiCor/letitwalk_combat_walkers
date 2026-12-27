@@ -34,13 +34,17 @@ import java.util.Objects;
  *                           entity description id), empty when there is no target
  * @param trackState         shared-track state of the assigned target, or
  *                           {@code null} when no track is currently assigned
+ * @param ballisticDiagnostic bounded explanation of the latest autocannon
+ *                           ballistic check, or {@code null} for stations
+ *                           without one / before a probe; read-only display data
  */
 public record StationFireControlReadout(String stationKey, String nameKey, List<String> nameArgs,
                                          AimSource aimSource, TriggerGroup triggerGroup,
                                          ActivationMode activationMode, boolean admitted,
                                          ExecutionStatus status, ExecutionReason reason,
                                          @Nullable AssistTargetKind targetKind, String targetNameKey,
-                                         @Nullable SharedTrackTable.State trackState) {
+                                         @Nullable SharedTrackTable.State trackState,
+                                         @Nullable BallisticDiagnostic ballisticDiagnostic) {
     /** Maximum number of translation arguments a fire-control readout may carry. */
     public static final int MAX_NAME_ARGS = StationReadout.MAX_NAME_ARGS;
     /** Maximum length of one translation argument, in {@code String.length()} units. */
@@ -74,6 +78,17 @@ public record StationFireControlReadout(String stationKey, String nameKey, List<
             }
         }
         nameArgs = List.copyOf(nameArgs);
+    }
+
+    /** Compatibility constructor for readouts without a ballistic diagnostic. */
+    public StationFireControlReadout(String stationKey, String nameKey, List<String> nameArgs,
+                                     AimSource aimSource, TriggerGroup triggerGroup,
+                                     ActivationMode activationMode, boolean admitted,
+                                     ExecutionStatus status, ExecutionReason reason,
+                                     @Nullable AssistTargetKind targetKind, String targetNameKey,
+                                     @Nullable SharedTrackTable.State trackState) {
+        this(stationKey, nameKey, nameArgs, aimSource, triggerGroup, activationMode, admitted,
+                status, reason, targetKind, targetNameKey, trackState, null);
     }
 
     /** Whether a target track is currently assigned to the station. */

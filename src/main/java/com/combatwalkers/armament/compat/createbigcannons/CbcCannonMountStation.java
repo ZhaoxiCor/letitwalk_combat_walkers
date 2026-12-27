@@ -1,5 +1,7 @@
 package com.combatwalkers.armament.compat.createbigcannons;
 
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
@@ -23,6 +25,7 @@ import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import com.mojang.logging.LogUtils;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -35,6 +38,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
@@ -62,6 +66,9 @@ import java.util.Set;
  * the alignment check.</p>
  */
 public final class CbcCannonMountStation implements WeaponStation, AutonomousStation {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    /** Minimum ticks between warning lines for changed ballistic failure states on one station. */
+    static final long BALLISTIC_LOG_INTERVAL_TICKS = 100L;
     public static final ResourceLocation DRIVER_ID = ResourceLocation.fromNamespaceAndPath("letitwalk_combat_walkers",
             "cbc_cannon_mount");
     /** Powered actuator slew limit; intentionally independent of CBC shaft speed. */
@@ -114,6 +121,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     private long trackingSolutionTick = Long.MIN_VALUE;
     @Nullable
     private AssistTargetKey trackingSolutionTarget;
+    /** Latest read-only ballistic explanation; never persisted or used as an authorization. */
+    @Nullable
+    private BallisticDiagnostic ballisticDiagnostic;
+    @Nullable
+    private BallisticDiagnostic lastLoggedBallistic;
+    private long lastBallisticLogTick = Long.MIN_VALUE;
     /**
      * Transient big-cannon reload intent set by a real shot. While armed the
      * station finishes loading the next round even after the fire trigger is
@@ -229,6 +242,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     /** Current transient fire credit in rounds (diagnostics/tests). */
     public double fireCredit() {
         return fireCredit;
+    }
+
+    @Override
+    @Nullable
+    public BallisticDiagnostic ballisticDiagnostic() {
+        return ballisticDiagnostic;
     }
 
     @Override
@@ -411,6 +430,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     private ExecutionResult tickAutonomous(StationTickContext context, TriggerIntent trigger,
                                            CbcFireControlMount control, CannonMountBlockEntity mount,
                                            AbstractMountedCannonContraption cannon, boolean changed) {
+        ballisticDiagnostic = null;
         if (!trigger.authorized()) {
             resetEngagement();
             control.cbw$armShellRecovery(null);
@@ -455,9 +475,14 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // Muzzle speed and lifetime are read live from the cannon material.
         AutocannonMaterial material = AutocannonMaterial.fromNameOrNull(head.materialId());
         AutocannonMaterialProperties properties = material == null ? null : material.properties();
+        // Read-only breech inspection: never extractNextInput() for queries.
+        CbcBreechState breech = control.cbw$breechState();
         if (properties == null) {
             stableAlignedTicks = 0;
             control.cbw$armShellRecovery(null);
+            ballisticDiagnostic = new BallisticDiagnostic(BallisticResolution.MATERIAL_PROPERTIES_UNAVAILABLE,
+                    breechRoundId(breech));
+            logBallisticUnresolvedIfChanged(context.gameTime());
             return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
         }
         double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
@@ -470,7 +495,6 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // Live round profile: the chambered stack is probed read-only through
         // CBC's own projectile properties; rounds without a verified linear
         // flight model or with invalid parameters stay UNRESOLVED (track only).
-        CbcBreechState breech = control.cbw$breechState();
         boolean emptyAtStart = breech == null || !breech.hasRound();
         ResourceLocation roundId = breech == null ? null : breech.roundId();
         // Cartridges and ammo containers share one item id while their
@@ -478,7 +502,13 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // types). The shared cache is keyed by the exact resolved round and
         // dimension; datapack reloads invalidate it. No 20-tick rebuild.
         ItemStack roundSample = breech == null ? ItemStack.EMPTY : breech.roundSample();
-        BallisticSolver.Profile profile = CbcBallisticsCache.get(context.level(), roundSample);
+        CbcBallisticsCache.Result ballisticResult = CbcBallisticsCache.resolve(context.level(), roundSample);
+        BallisticSolver.Profile profile = ballisticResult.profile();
+        ballisticDiagnostic = ballisticResult.diagnostic();
+        if (ballisticDiagnostic.resolution() == BallisticResolution.FULL) {
+            // A later failure after a successful probe is a new state worth logging.
+            lastLoggedBallistic = null;
+        }
         // CBC spawns the projectile at muzzle reference - axis * 1.5; the
         // solver models flight from that spawn point along the barrel axis.
         Vec3 launchOrigin = muzzle.spawnPoint();
@@ -526,6 +556,10 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         if (!solution.allowsFire() && !emptyAtStart) {
             stableAlignedTicks = 0;
             control.cbw$armShellRecovery(null);
+            if (profile != null) {
+                ballisticDiagnostic = BallisticDiagnostic.solverNotConverged(ballisticDiagnostic);
+            }
+            logBallisticUnresolvedIfChanged(gameTime);
             return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
         }
         // Muzzle line of sight is a commit check, not a tracking cost. While
@@ -570,6 +604,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             // the next tick solves with the newly probeable round.
             stableAlignedTicks = 0;
             control.cbw$armShellRecovery(null);
+            ballisticDiagnostic = null;
             return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
         }
         if (fireCredit < AUTONOMOUS_CREDIT_CAP - 1.0E-9D) {
@@ -606,6 +641,34 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         trackingSolution = null;
         trackingSolutionTick = Long.MIN_VALUE;
         trackingSolutionTarget = null;
+        ballisticDiagnostic = null;
+        lastLoggedBallistic = null;
+        lastBallisticLogTick = Long.MIN_VALUE;
+    }
+
+    private static String breechRoundId(@Nullable CbcBreechState breech) {
+        return breech == null || breech.roundId() == null ? "" : breech.roundId().toString();
+    }
+
+    /**
+     * Emit one warning for each changed unresolved state, at most once per
+     * {@link #BALLISTIC_LOG_INTERVAL_TICKS} ticks. The HUD remains immediate;
+     * logging is only a bounded diagnostic aid and never affects firing.
+     */
+    private void logBallisticUnresolvedIfChanged(long gameTime) {
+        BallisticDiagnostic diagnostic = ballisticDiagnostic;
+        if (diagnostic == null || diagnostic.equals(lastLoggedBallistic)) {
+            return;
+        }
+        if (lastBallisticLogTick != Long.MIN_VALUE && gameTime >= lastBallisticLogTick
+                && gameTime - lastBallisticLogTick < BALLISTIC_LOG_INTERVAL_TICKS) {
+            return;
+        }
+        LOGGER.warn("[letitwalk_combat_walkers] CBC autocannon {} ballistics unresolved: {} round={} tick={}",
+                id.value(), diagnostic.resolution(),
+                diagnostic.roundId().isEmpty() ? "<none>" : diagnostic.roundId(), gameTime);
+        lastLoggedBallistic = diagnostic;
+        lastBallisticLogTick = gameTime;
     }
 
     /** Result of one synchronous station-owned call into CBC's native fire path. */

@@ -51,4 +51,15 @@ public interface WeaponStation {
     default StationReadout readout() {
         return null;
     }
+
+    /**
+     * Latest read-only ballistic diagnostic for stations that perform external
+     * projectile solving. Null for stations without such a check, before the
+     * first probe, or when no current diagnostic was produced this tick.
+     * Presentation/diagnostics only: it never grants a fire permission.
+     */
+    @Nullable
+    default BallisticDiagnostic ballisticDiagnostic() {
+        return null;
+    }
 }

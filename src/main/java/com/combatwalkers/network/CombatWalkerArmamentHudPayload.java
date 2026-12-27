@@ -3,6 +3,8 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionStatus;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
@@ -85,6 +87,8 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
     public static final int MAX_NAME_KEY_BYTES = 128;
     /** Encoded byte limit of one station name argument (64 chars, at most 4 UTF-8 bytes each). */
     public static final int MAX_NAME_ARG_BYTES = StationReadout.MAX_NAME_ARG_LENGTH * 4;
+    /** Encoded byte limit of the pending-round registry id carried by a ballistic diagnostic. */
+    public static final int MAX_BALLISTIC_ROUND_ID_BYTES = 128;
 
     /** Prefix of the HUD translation keys shared with the CBC station readout. */
     public static final String HUD_PREFIX = "hud.letitwalk_combat_walkers.";
@@ -485,6 +489,12 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         if (state != null) {
             buf.writeVarInt(state.ordinal());
         }
+        BallisticDiagnostic ballistic = readout.ballisticDiagnostic();
+        buf.writeBoolean(ballistic != null);
+        if (ballistic != null) {
+            buf.writeVarInt(ballistic.resolution().ordinal());
+            writeString(buf, ballistic.roundId(), MAX_BALLISTIC_ROUND_ID_BYTES);
+        }
     }
 
     private static StationFireControlReadout readFireControlStation(FriendlyByteBuf buf) {
@@ -543,10 +553,20 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             }
             trackState = states[stateOrdinal];
         }
+        BallisticDiagnostic ballistic = null;
+        if (buf.readBoolean()) {
+            BallisticResolution[] resolutions = BallisticResolution.values();
+            int resolutionOrdinal = buf.readVarInt();
+            if (resolutionOrdinal < 0 || resolutionOrdinal >= resolutions.length) {
+                throw new DecoderException("Unknown ballistic resolution ordinal: " + resolutionOrdinal);
+            }
+            String roundId = readString(buf, MAX_BALLISTIC_ROUND_ID_BYTES);
+            ballistic = new BallisticDiagnostic(resolutions[resolutionOrdinal], roundId);
+        }
         try {
             return new StationFireControlReadout(stationKey, nameKey, args, aimSource, groups[groupOrdinal],
                     modes[modeOrdinal], admitted, statuses[statusOrdinal], reasons[reasonOrdinal],
-                    targetKind, targetNameKey, trackState);
+                    targetKind, targetNameKey, trackState, ballistic);
         } catch (RuntimeException ex) {
             throw new DecoderException("Invalid fire-control station readout: " + ex.getMessage(), ex);
         }
@@ -716,6 +736,35 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         return HUD_PREFIX + "fire_reason." + reason.name().toLowerCase(Locale.ROOT);
     }
 
+    /** Translation key of one structured ballistic resolution/server diagnostic code. */
+    public static String fireControlBallisticLabelKey(BallisticResolution resolution) {
+        Objects.requireNonNull(resolution, "resolution");
+        return HUD_PREFIX + "ballistic." + resolution.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Localised ballistic explanation when the visible fire-control reason is
+     * {@link ExecutionReason#BALLISTICS_UNRESOLVED} and the server supplied a
+     * current diagnostic. Returns null otherwise, so an admission or safety
+     * lock is never hidden by a stale sub-reason. The round id is appended
+     * only when present; no raw exception or server-localized text is sent.
+     */
+    @Nullable
+    public static Component fireControlBallisticDetail(StationFireControlReadout readout) {
+        Objects.requireNonNull(readout, "readout");
+        BallisticDiagnostic diagnostic = readout.ballisticDiagnostic();
+        if (!readout.admitted() || readout.reason() != ExecutionReason.BALLISTICS_UNRESOLVED
+                || diagnostic == null) {
+            return null;
+        }
+        Component label = Component.translatable(fireControlBallisticLabelKey(diagnostic.resolution()));
+        if (diagnostic.roundId().isEmpty()) {
+            return label;
+        }
+        return Component.translatable(HUD_PREFIX + "ballistic.detail", label,
+                Component.literal(diagnostic.roundId()));
+    }
+
     public static String fireControlAimLabelKey(AimSource aimSource) {
         Objects.requireNonNull(aimSource, "aimSource");
         return HUD_PREFIX + "aim_source." + aimSource.serializedName();
@@ -858,13 +907,22 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             boundedArgs.add(bounded);
         }
         String targetNameKey = truncateUtf8(readout.targetNameKey(), MAX_NAME_KEY_BYTES);
+        BallisticDiagnostic ballistic = readout.ballisticDiagnostic();
+        if (ballistic != null) {
+            String boundedRoundId = truncateUtf8(ballistic.roundId(), MAX_BALLISTIC_ROUND_ID_BYTES);
+            if (!boundedRoundId.equals(ballistic.roundId())) {
+                ballistic = new BallisticDiagnostic(ballistic.resolution(), boundedRoundId);
+            }
+        }
         if (stationKey.equals(readout.stationKey()) && nameKey.equals(readout.nameKey()) && !argsChanged
-                && targetNameKey.equals(readout.targetNameKey())) {
+                && targetNameKey.equals(readout.targetNameKey())
+                && Objects.equals(ballistic, readout.ballisticDiagnostic())) {
             return readout;
         }
         return new StationFireControlReadout(stationKey, nameKey, argsChanged ? boundedArgs : args,
                 readout.aimSource(), readout.triggerGroup(), readout.activationMode(), readout.admitted(),
-                readout.status(), readout.reason(), readout.targetKind(), targetNameKey, readout.trackState());
+                readout.status(), readout.reason(), readout.targetKind(), targetNameKey, readout.trackState(),
+                ballistic);
     }
 
     /** Truncates to at most {@code maxBytes} UTF-8 bytes without splitting a code point. */

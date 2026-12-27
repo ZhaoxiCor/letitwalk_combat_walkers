@@ -2,6 +2,7 @@ package com.combatwalkers.armament.runtime;
 
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
 import com.combatwalkers.armament.contract.ExecutionStatus;
@@ -429,7 +430,7 @@ public final class ArmamentCoordinator {
                 if (stationReadout != null) {
                     displayReadouts.add(stationReadout);
                     fireControl.add(fireControlReadout(stationReadout, descriptor, admitted, result,
-                            assignedTrack));
+                            assignedTrack, station.ballisticDiagnostic()));
                 }
             }
             publishReadout(access, displayReadouts, fireControl);
@@ -492,7 +493,8 @@ public final class ArmamentCoordinator {
         private static StationFireControlReadout fireControlReadout(StationReadout readout,
                                                                      StationDescriptor descriptor, boolean admitted,
                                                                      ExecutionResult result,
-                                                                     @Nullable SharedTrackTable.TrackView track) {
+                                                                     @Nullable SharedTrackTable.TrackView track,
+                                                                     @Nullable BallisticDiagnostic ballisticDiagnostic) {
             ExecutionStatus status = result.status();
             ExecutionReason reason = result.reason();
             if (!admitted) {
@@ -504,7 +506,7 @@ public final class ArmamentCoordinator {
             SharedTrackTable.State trackState = track == null ? null : track.state();
             return new StationFireControlReadout(readout.stationKey(), readout.nameKey(), readout.nameArgs(),
                     descriptor.aimSource(), descriptor.triggerGroup(), descriptor.activationMode(), admitted,
-                    status, reason, targetKind, targetNameKey, trackState);
+                    status, reason, targetKind, targetNameKey, trackState, ballisticDiagnostic);
         }
 
         /** Diagnostic scan counter (incremented once per look-around scan). */

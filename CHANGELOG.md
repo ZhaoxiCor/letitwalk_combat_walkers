@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.45 — 弹道未解算诊断（候选版）
+
+- 新增中立 `BallisticResolution` 与 `BallisticDiagnostic`：分别报告可信 `FULL`、无待发弹、读取弹匣失败、非机炮弹药、空包/无弹体、弹体构造异常、未验证飞行模型、二次阻力、参数无效、炮材属性不可用、解算未收敛，并附带实际待发弹的物品注册 id。
+- `CbcRoundBallistics` 的只读探测保留每个拒绝分支的原因；`CbcBallisticsCache` 同时缓存验证档案或有界诊断，未知非空弹种也按完整物品与组件、维度缓存，不增加每 tick 临时弹体构造。
+- `WeaponStation` 可选只读诊断经协调器进入 `StationFireControlReadout` 与 `CombatWalkerArmamentHudPayload`；旧构造器与既有 wire 字段保持，诊断及限制长度的 id 追加在条目末尾。站点不保存诊断、不把诊断用作授权或发射证据，未知弹种继续只跟踪不请求开火。
+- 火控 HUD 在已准入且主要原因为 `BALLISTICS_UNRESOLVED` 时显示本地化的具体原因与待发弹 id（中英文同步）；其它状态保持原显示优先级。服务端仅在状态变化时记录告警，同一站点最小间隔 100 tick。
+- 验证：NeoForge `21.1.248` 离线构建成功；JUnit `11/11`；三次清空测试世界后的完整 GameTest 均 `133/133`（23.65s、21.18s、19.56s）。新增真实装配空包机炮诊断、有效/空包/空弹匣/错误物品探测分类、拒绝诊断缓存、HUD wire/枚举/截断测试。
+
 ## 0.0.44 — NeoForge 21.1.248 兼容修复（候选版）
 
 - 修复 `0.0.43` 在目标整合包的 NeoForge `21.1.248` 上于模组加载前失败：`requires neoforge 21.1.268 or above ... Currently, neoforge is 21.1.248`。

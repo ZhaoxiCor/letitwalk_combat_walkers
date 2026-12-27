@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionStatus;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
@@ -593,7 +594,9 @@ public final class AutonomousRealMountGameTests {
             }
             StationFireControlReadout emptyReadout = fireControl(rig);
             if (ammoCount(rig.auto()) != 0 || countItem(chest, "machine_gun_round") != 0
-                    || emptyReadout == null || emptyReadout.reason() != ExecutionReason.NO_AMMUNITION) {
+                    || emptyReadout == null || emptyReadout.reason() != ExecutionReason.NO_AMMUNITION
+                    || emptyReadout.ballisticDiagnostic() == null
+                    || emptyReadout.ballisticDiagnostic().resolution() != BallisticResolution.NO_ROUND) {
                 h.fail("empty breech must report NO_AMMUNITION without consuming anything: ammo="
                         + ammoCount(rig.auto()) + " chest=" + countItem(chest, "machine_gun_round")
                         + " readout=" + emptyReadout);
@@ -617,11 +620,79 @@ public final class AutonomousRealMountGameTests {
                 }
             }
             if (!supplied || !fired || ammoAfterSupply != 5
-                    || countItem(chest, "machine_gun_round") != 1) {
+                    || countItem(chest, "machine_gun_round") != 1
+                    || fireControl(rig) == null || fireControl(rig).ballisticDiagnostic() == null
+                    || fireControl(rig).ballisticDiagnostic().resolution() != BallisticResolution.FULL
+                    || !fireControl(rig).ballisticDiagnostic().roundId()
+                    .equals("createbigcannons:machine_gun_round")) {
                 h.fail("supply recovery failed: supplied=" + supplied + " fired=" + fired
                         + " ammoAfterSupply=" + ammoAfterSupply + " ammo=" + ammoCount(rig.auto())
                         + " chest=" + countItem(chest, "machine_gun_round") + " proxy=" + proxyPos
                         + " readout=" + fireControl(rig));
+                return;
+            }
+            target.discard();
+            h.succeed();
+        });
+    }
+
+    /**
+     * A real loaded blank casing stays tracking-only, but its HUD readout now
+     * identifies the exact cause and pending item instead of only showing the
+     * generic BALLISTICS_UNRESOLVED. No round is consumed by the probe.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonExplainsBlankRoundWithoutFiring(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 148);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 0);
+            if (rig == null) {
+                return;
+            }
+            ItemStack blank = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 1);
+            ItemStack remainder = rig.auto().insertItemIntoCannon(blank, false);
+            if (!remainder.isEmpty() || ammoCount(rig.auto()) != 1) {
+                h.fail("could not load a blank CBC casing for the diagnostic test: remainder=" + remainder
+                        + " ammo=" + ammoCount(rig.auto()));
+                return;
+            }
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
+                h.fail("could not spawn diagnostic test target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            StationFireControlReadout readout = null;
+            int firstDiagnosticTick = -1;
+            for (int i = 1; i <= 120; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+                readout = fireControl(rig);
+                if (readout != null && readout.reason() == ExecutionReason.BALLISTICS_UNRESOLVED) {
+                    firstDiagnosticTick = i;
+                    break;
+                }
+            }
+            // Let further scans and tracking refreshes run: the warning log is
+            // rate-limited, and the visible diagnostic/cached reason must stay stable.
+            for (int i = 0; i < 40 && readout != null
+                    && readout.reason() == ExecutionReason.BALLISTICS_UNRESOLVED; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+                readout = fireControl(rig);
+            }
+            if (firstDiagnosticTick < 0 || readout == null
+                    || readout.reason() != ExecutionReason.BALLISTICS_UNRESOLVED
+                    || readout.ballisticDiagnostic() == null
+                    || readout.ballisticDiagnostic().resolution() != BallisticResolution.NO_PROJECTILE
+                    || !readout.ballisticDiagnostic().roundId().equals("createbigcannons:autocannon_cartridge")
+                    || ammoCount(rig.auto()) != 1) {
+                h.fail("real blank round must report NO_PROJECTILE with its pending item id and never fire: tick="
+                        + firstDiagnosticTick + " ammo=" + ammoCount(rig.auto()) + " readout=" + readout);
+                target.discard();
                 return;
             }
             target.discard();

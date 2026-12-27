@@ -1,5 +1,7 @@
 package com.combatwalkers.armament.compat.createbigcannons;
 
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -66,6 +68,58 @@ public final class CbcRoundBallistics {
     private CbcRoundBallistics() {
     }
 
+    /** Result of reading the next pending round without touching the real breech/magazine. */
+    record RoundRead(ItemStack round, @Nullable BallisticResolution failure) {
+        static RoundRead ready(ItemStack round) {
+            return new RoundRead(round, null);
+        }
+
+        static RoundRead failed(BallisticResolution failure) {
+            return new RoundRead(ItemStack.EMPTY, failure);
+        }
+    }
+
+    /** Result of a live read-only probe, including the structured reason on failure. */
+    record ProbeResult(@Nullable BallisticSolver.Profile profile, BallisticDiagnostic diagnostic) {
+        static ProbeResult unresolved(BallisticResolution resolution, String roundId) {
+            return new ProbeResult(null, new BallisticDiagnostic(resolution, roundId));
+        }
+    }
+
+    /**
+     * Resolves the next round while preserving why an empty/unreadable value
+     * could not yield a stack. Only throwaway copies are polled.
+     */
+    static RoundRead readNextRound(@Nullable ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return RoundRead.failed(BallisticResolution.NO_ROUND);
+        }
+        if (stack.getItem() instanceof AutocannonAmmoContainerItem) {
+            try {
+                if (AutocannonAmmoContainerItem.getTotalAmmoCount(stack) <= 0) {
+                    return RoundRead.failed(BallisticResolution.NO_ROUND);
+                }
+                ItemStack polled = AutocannonAmmoContainerItem.pollItemFromContainer(stack.copyWithCount(1));
+                if (polled == null || polled.isEmpty()) {
+                    return RoundRead.failed(BallisticResolution.ROUND_RESOLUTION_FAILED);
+                }
+                return RoundRead.ready(polled.copyWithCount(1));
+            } catch (RuntimeException ex) {
+                return RoundRead.failed(BallisticResolution.ROUND_RESOLUTION_FAILED);
+            }
+        }
+        return RoundRead.ready(stack.copyWithCount(1));
+    }
+
+    /** Registry id of a stack's item, or an empty string when there is no item. */
+    static String registeredId(@Nullable ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return "";
+        }
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return id == null ? "" : id.toString();
+    }
+
     /**
      * Resolves the next round CBC would actually chamber from a raw breech
      * stack. Plain rounds/cartridges are returned as a one-count copy. An
@@ -75,21 +129,8 @@ public final class CbcRoundBallistics {
      * only code that consumes the real magazine.
      */
     public static ItemStack currentRound(@Nullable ItemStack stack) {
-        if (stack == null || stack.isEmpty()) {
-            return ItemStack.EMPTY;
-        }
-        if (stack.getItem() instanceof AutocannonAmmoContainerItem) {
-            try {
-                if (AutocannonAmmoContainerItem.getTotalAmmoCount(stack) <= 0) {
-                    return ItemStack.EMPTY;
-                }
-                ItemStack polled = AutocannonAmmoContainerItem.pollItemFromContainer(stack.copyWithCount(1));
-                return polled == null || polled.isEmpty() ? ItemStack.EMPTY : polled.copyWithCount(1);
-            } catch (RuntimeException ex) {
-                return ItemStack.EMPTY;
-            }
-        }
-        return stack.copyWithCount(1);
+        RoundRead read = readNextRound(stack);
+        return read.failure() == null ? read.round() : ItemStack.EMPTY;
     }
 
     /**
@@ -112,28 +153,40 @@ public final class CbcRoundBallistics {
      */
     @Nullable
     static BallisticSolver.Profile probeRound(@Nullable ServerLevel level, @Nullable ItemStack round) {
+        return probeRoundDetailed(level, round).profile();
+    }
+
+    /**
+     * Live read-only probe that classifies every rejection path instead of
+     * collapsing them into a null profile. Never adds the sample to the world.
+     */
+    static ProbeResult probeRoundDetailed(@Nullable ServerLevel level, @Nullable ItemStack round) {
+        String roundId = registeredId(round);
         if (level == null || round == null || round.isEmpty()) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.NO_ROUND, roundId);
         }
         if (!(round.getItem() instanceof AutocannonAmmoItem ammo)) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.NOT_AUTOCANNON_AMMO, roundId);
         }
         AbstractAutocannonProjectile projectile;
         try {
             projectile = ammo.getAutocannonProjectile(round, level);
         } catch (RuntimeException ex) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.PROJECTILE_FACTORY_FAILED, roundId);
         }
         if (projectile == null) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.NO_PROJECTILE, roundId);
         }
         Class<?> type = projectile.getClass();
         if (!isVerifiedFlightType(type) || !(projectile instanceof CbcProjectileBallistics probe)) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.UNVERIFIED_FLIGHT_MODEL, roundId);
         }
         BallisticPropertiesComponent properties = probe.cbw$ballisticProperties();
-        if (properties == null || properties.isQuadraticDrag()) {
-            return null;
+        if (properties == null) {
+            return ProbeResult.unresolved(BallisticResolution.INVALID_PARAMETERS, roundId);
+        }
+        if (properties.isQuadraticDrag()) {
+            return ProbeResult.unresolved(BallisticResolution.QUADRATIC_DRAG, roundId);
         }
         DimensionMunitionProperties dimension = DimensionMunitionPropertiesHandler.getProperties(level);
         double gravityMultiplier = dimension.gravityMultiplier();
@@ -146,15 +199,20 @@ public final class CbcRoundBallistics {
                 || !Double.isFinite(dragMultiplier) || dragMultiplier < 0.0D
                 || !Double.isFinite(gravityForce) || gravityForce > EPSILON
                 || !Double.isFinite(dragPerTick) || dragPerTick < 0.0D || dragPerTick >= 1.0D) {
-            return null;
+            return ProbeResult.unresolved(BallisticResolution.INVALID_PARAMETERS, roundId);
         }
-        ResourceLocation roundId = BuiltInRegistries.ITEM.getKey(round.getItem());
         String fingerprint = "cbc-" + CBC_VERSION + "|" + type.getSimpleName()
                 + "|g=" + gravityForce + "|dragProp=" + properties.drag() + "|drag=" + dragPerTick
                 + "|gMul=" + gravityMultiplier + "|dragMul=" + dragMultiplier
                 + "|quadratic=" + properties.isQuadraticDrag();
         // Profile gravity is positive downward; CBC's force is negative downward.
-        return new BallisticSolver.Profile(roundId, Math.max(0.0D, -gravityForce), dragPerTick, 0.0D, true, fingerprint);
+        ResourceLocation profileId = BuiltInRegistries.ITEM.getKey(round.getItem());
+        if (profileId == null) {
+            return ProbeResult.unresolved(BallisticResolution.INVALID_PARAMETERS, roundId);
+        }
+        BallisticSolver.Profile profile = new BallisticSolver.Profile(
+                profileId, Math.max(0.0D, -gravityForce), dragPerTick, 0.0D, true, fingerprint);
+        return new ProbeResult(profile, new BallisticDiagnostic(BallisticResolution.FULL, roundId));
     }
 
     /** Whether the exact projectile class uses CBC's standard linear-drag flight. */

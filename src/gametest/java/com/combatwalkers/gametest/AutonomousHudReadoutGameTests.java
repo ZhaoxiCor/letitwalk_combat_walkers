@@ -3,6 +3,8 @@ package com.combatwalkers.gametest;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.BallisticDiagnostic;
+import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionStatus;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
@@ -25,6 +27,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Read-only HUD fire-control readout tests (§14.9): pure wire round-trip and
@@ -104,6 +107,56 @@ public final class AutonomousHudReadoutGameTests {
             h.fail("fire-control server enum did not map to the expected translation keys");
             return;
         }
+        for (BallisticResolution resolution : BallisticResolution.values()) {
+            if (!CombatWalkerArmamentHudPayload.fireControlBallisticLabelKey(resolution)
+                    .equals(HUD + "ballistic." + resolution.name().toLowerCase(Locale.ROOT))) {
+                h.fail("ballistic resolution must map to its server-neutral translation key: " + resolution);
+                return;
+            }
+        }
+        BallisticDiagnostic blankDiagnostic = new BallisticDiagnostic(BallisticResolution.NO_PROJECTILE,
+                "createbigcannons:autocannon_cartridge");
+        StationFireControlReadout unresolved = new StationFireControlReadout("cbc_mount:20",
+                HUD + "cannon.autocannon.cast_iron", List.of("2"), AimSource.AUTONOMOUS,
+                TriggerGroup.AUTONOMOUS_1, ActivationMode.TOGGLE, true, ExecutionStatus.BLOCKED,
+                ExecutionReason.BALLISTICS_UNRESOLVED, AssistTargetKind.LIVING, "entity.minecraft.cow",
+                SharedTrackTable.State.OBSERVED, blankDiagnostic);
+        CombatWalkerArmamentHudPayload diagnosticPayload = CombatWalkerArmamentHudPayload.snapshot(
+                chairPos, null, null, null, new ArmamentReadout(List.of(autoStation), List.of(unresolved)));
+        FriendlyByteBuf diagnosticBuf = new FriendlyByteBuf(Unpooled.buffer());
+        CombatWalkerArmamentHudPayload.STREAM_CODEC.encode(diagnosticBuf, diagnosticPayload);
+        CombatWalkerArmamentHudPayload diagnosticDecoded =
+                CombatWalkerArmamentHudPayload.STREAM_CODEC.decode(diagnosticBuf);
+        if (diagnosticBuf.readableBytes() != 0 || !diagnosticDecoded.equals(diagnosticPayload)
+                || !diagnosticDecoded.fireControl().get(0).equals(unresolved)
+                || !CombatWalkerArmamentHudPayload.fireControlStatusKey(unresolved)
+                .equals(HUD + "fire_reason.ballistics_unresolved")) {
+            h.fail("ballistic diagnostic did not survive the HUD wire round-trip or changed the primary reason: "
+                    + diagnosticDecoded);
+            return;
+        }
+        Component detail = CombatWalkerArmamentHudPayload.fireControlBallisticDetail(unresolved);
+        StationFireControlReadout noRound = new StationFireControlReadout("cbc_mount:20",
+                HUD + "cannon.autocannon.cast_iron", List.of("2"), AimSource.AUTONOMOUS,
+                TriggerGroup.AUTONOMOUS_1, ActivationMode.TOGGLE, true, ExecutionStatus.BLOCKED,
+                ExecutionReason.BALLISTICS_UNRESOLVED, AssistTargetKind.LIVING, "entity.minecraft.cow",
+                SharedTrackTable.State.OBSERVED, new BallisticDiagnostic(BallisticResolution.SOLVER_NOT_CONVERGED));
+        Component labelOnly = CombatWalkerArmamentHudPayload.fireControlBallisticDetail(noRound);
+        StationFireControlReadout hiddenByAdmission = new StationFireControlReadout("cbc_mount:20",
+                HUD + "cannon.autocannon.cast_iron", List.of("2"), AimSource.AUTONOMOUS,
+                TriggerGroup.AUTONOMOUS_1, ActivationMode.TOGGLE, false, ExecutionStatus.BLOCKED,
+                ExecutionReason.BALLISTICS_UNRESOLVED, null, "", null, blankDiagnostic);
+        if (detail == null || !translationKey(detail).equals(HUD + "ballistic.detail")
+                || !translationKey(CombatWalkerArmamentHudPayload.fireControlDisplayName(unresolved))
+                .equals(HUD + "cannon.autocannon.cast_iron")
+                || labelOnly == null
+                || !translationKey(labelOnly).equals(HUD + "ballistic.solver_not_converged")
+                || CombatWalkerArmamentHudPayload.fireControlBallisticDetail(blocked) != null
+                || CombatWalkerArmamentHudPayload.fireControlBallisticDetail(hiddenByAdmission) != null) {
+            h.fail("ballistic detail must be a pure localized explanation only for an admitted unresolved reason: "
+                    + detail + " / " + labelOnly);
+            return;
+        }
         StationFireControlReadout notAdmitted = new StationFireControlReadout("cbc_mount:20",
                 HUD + "cannon.autocannon.cast_iron", List.of("2"), AimSource.AUTONOMOUS,
                 TriggerGroup.AUTONOMOUS_1, ActivationMode.TOGGLE, false, ExecutionStatus.IDLE,
@@ -145,7 +198,9 @@ public final class AutonomousHudReadoutGameTests {
                 List.of("4"), AimSource.AUTONOMOUS, TriggerGroup.AUTONOMOUS_4, ActivationMode.TOGGLE, true,
                 ExecutionStatus.BLOCKED, ExecutionReason.ELEVATION_OUT_OF_RANGE, AssistTargetKind.COMBAT_WALKER,
                 "t".repeat(StationFireControlReadout.MAX_TARGET_NAME_KEY_LENGTH),
-                SharedTrackTable.State.PREDICTED);
+                SharedTrackTable.State.PREDICTED,
+                new BallisticDiagnostic(BallisticResolution.UNVERIFIED_FLIGHT_MODEL,
+                        "r".repeat(StationFireControlReadout.MAX_TARGET_NAME_KEY_LENGTH)));
         List<StationFireControlReadout> many = new ArrayList<>();
         for (int i = 0; i < CombatWalkerArmamentHudPayload.MAX_FIRE_CONTROL_STATIONS + 3; i++) {
             many.add(new StationFireControlReadout("cbc_mount:" + i, HUD + "cannon.autocannon.steel",
@@ -179,7 +234,11 @@ public final class AutonomousHudReadoutGameTests {
                 || station.status() != ExecutionStatus.BLOCKED
                 || station.reason() != ExecutionReason.ELEVATION_OUT_OF_RANGE
                 || station.targetKind() != AssistTargetKind.COMBAT_WALKER
-                || station.trackState() != SharedTrackTable.State.PREDICTED) {
+                || station.trackState() != SharedTrackTable.State.PREDICTED
+                || station.ballisticDiagnostic() == null
+                || station.ballisticDiagnostic().resolution() != BallisticResolution.UNVERIFIED_FLIGHT_MODEL
+                || station.ballisticDiagnostic().roundId().getBytes(StandardCharsets.UTF_8).length
+                > CombatWalkerArmamentHudPayload.MAX_BALLISTIC_ROUND_ID_BYTES) {
             h.fail("fire-control string/station bounds or enum round-trip failed: " + station);
             return;
         }

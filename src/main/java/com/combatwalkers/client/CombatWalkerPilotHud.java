@@ -464,8 +464,11 @@ public final class CombatWalkerPilotHud {
      * Renders the read-only fire-control panel at the top-right corner. Every
      * row comes from the server snapshot: station name, aim source, trigger
      * binding, the server status/blocking reason, shared-track state and the
-     * assigned target category/name. The client only selects translation keys
-     * and never parses localized strings or guesses fire-control state.
+     * assigned target category/name. An unresolved ballistic check replaces
+     * the generic second line with its structured server reason and pending
+     * round id, so the explanation is not clipped behind track/target text.
+     * The client only selects translation keys and never parses localized
+     * strings or guesses fire-control state.
      */
     private static void renderFireControlPanel(GuiGraphics graphics, Font font, int width, int height) {
         if (fireControl.isEmpty()) {
@@ -506,21 +509,27 @@ public final class CombatWalkerPilotHud {
             drawScaledClipped(graphics, font, line1, x + FC_PADDING, y, FC_TEXT_SCALE, textW,
                     FC_NAME_COLOR, ELLIPSIS);
 
-            String status = Component.translatable(
-                    CombatWalkerArmamentHudPayload.fireControlStatusKey(station)).getString();
-            String track = Component.translatable(
-                    CombatWalkerArmamentHudPayload.fireControlTrackLabelKey(station.trackState())).getString();
-            String target;
-            if (!station.hasTarget()) {
-                target = Component.translatable("hud.letitwalk_combat_walkers.target.none").getString();
+            Component ballisticDetail = CombatWalkerArmamentHudPayload.fireControlBallisticDetail(station);
+            String line2;
+            if (ballisticDetail != null) {
+                line2 = "  " + ballisticDetail.getString();
             } else {
-                String kind = Component.translatable(
-                        CombatWalkerArmamentHudPayload.fireControlTargetKindLabelKey(station.targetKind()))
-                        .getString();
-                String targetName = CombatWalkerArmamentHudPayload.fireControlTargetName(station).getString();
-                target = targetName.equals(kind) ? kind : kind + ": " + targetName;
+                String status = Component.translatable(
+                        CombatWalkerArmamentHudPayload.fireControlStatusKey(station)).getString();
+                String track = Component.translatable(
+                        CombatWalkerArmamentHudPayload.fireControlTrackLabelKey(station.trackState())).getString();
+                String target;
+                if (!station.hasTarget()) {
+                    target = Component.translatable("hud.letitwalk_combat_walkers.target.none").getString();
+                } else {
+                    String kind = Component.translatable(
+                            CombatWalkerArmamentHudPayload.fireControlTargetKindLabelKey(station.targetKind()))
+                            .getString();
+                    String targetName = CombatWalkerArmamentHudPayload.fireControlTargetName(station).getString();
+                    target = targetName.equals(kind) ? kind : kind + ": " + targetName;
+                }
+                line2 = "  " + status + " · " + track + " · " + target;
             }
-            String line2 = "  " + status + " · " + track + " · " + target;
             drawScaledClipped(graphics, font, line2, x + FC_PADDING, y + FC_ROW_H, FC_TEXT_SCALE, textW,
                     fireControlStatusColor(station), ELLIPSIS);
             y += 2 * FC_ROW_H;
