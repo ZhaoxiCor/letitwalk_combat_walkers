@@ -5,6 +5,7 @@ import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.station.MountedStationDiscoveryContext;
 import com.combatwalkers.armament.station.MountedStationFactory;
 import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
@@ -90,8 +91,9 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
             }
             CannonMountInfo.Family family = infoFamily(head.family());
             FireAssignment assignment = effectiveAssignment(state, pos, family, order);
+            AimSource aimSource = effectiveAimSource(state, pos, family);
             StationId id = new StationId("cbc_mount:" + pos.asLong());
-            result.add(new CbcCannonMountStation(id, assignment, mount, head));
+            result.add(new CbcCannonMountStation(id, assignment, mount, head, aimSource));
         }
         return List.copyOf(result);
     }
@@ -125,6 +127,21 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
             return saved;
         }
         return defaultAssignment(sortedIndex);
+    }
+
+    /**
+     * Effective, always legal aim source for one mount. A missing tag (old
+     * save) or a value illegal for the family (for example a big cannon that
+     * was once an autocannon) resolves to follow-mouse, never to autonomous.
+     * The saved raw value is left untouched.
+     */
+    public static AimSource effectiveAimSource(@Nullable WalkerWeaponState state, BlockPos pos,
+                                               CannonMountInfo.Family family) {
+        AimSource saved = state == null ? null : state.cannonAimSource(pos);
+        if (saved != null && saved.isAllowedFor(family)) {
+            return saved;
+        }
+        return AimSource.FOLLOW_MOUSE;
     }
 
     /**

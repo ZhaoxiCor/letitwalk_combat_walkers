@@ -94,6 +94,10 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static final int BUTTON_CYCLE_FORWARD_BASE = 10;
     /** Buttons {@code 20..27}: cycle row 0..7 backward through legal bindings. */
     public static final int BUTTON_CYCLE_BACKWARD_BASE = 20;
+    /** Buttons {@code 30..37}: cycle row 0..7 forward through legal aim sources (§14.2). */
+    public static final int BUTTON_AIM_FORWARD_BASE = 30;
+    /** Buttons {@code 40..47}: cycle row 0..7 backward through legal aim sources. */
+    public static final int BUTTON_AIM_BACKWARD_BASE = 40;
     /** Menu data slot indices synced server -&gt; client. */
     public static final int DATA_ACTIVE_PAGE = 0;
     public static final int DATA_TOTAL_CANNONS = 1;
@@ -613,7 +617,10 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
      *     <li>{@code 0}/{@code 1}: switch {@link #activePage()};</li>
      *     <li>{@code 10..17}: cycle cannon row {@code id - 10} forward through the
      *     family's legal {@link FireAssignment}s;</li>
-     *     <li>{@code 20..27}: cycle cannon row {@code id - 20} backward.</li>
+     *     <li>{@code 20..27}: cycle cannon row {@code id - 20} backward;</li>
+     *     <li>{@code 30..37}/{@code 40..47}: cycle cannon row {@code id - 30} /
+     *     {@code id - 40} forward/backward through the family's legal
+     *     {@link AimSource}s (aim-source axis).</li>
      * </ul>
      * Cycling starts from the row's effective legal binding, saves the next
      * binding on the walker, bumps the cannon config revision (so the armament
@@ -630,12 +637,21 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         }
         boolean forward;
         int index;
+        boolean aimSourceAxis = false;
         if (id >= BUTTON_CYCLE_FORWARD_BASE && id < BUTTON_CYCLE_FORWARD_BASE + MAX_CANNONS) {
             index = id - BUTTON_CYCLE_FORWARD_BASE;
             forward = true;
         } else if (id >= BUTTON_CYCLE_BACKWARD_BASE && id < BUTTON_CYCLE_BACKWARD_BASE + MAX_CANNONS) {
             index = id - BUTTON_CYCLE_BACKWARD_BASE;
             forward = false;
+        } else if (id >= BUTTON_AIM_FORWARD_BASE && id < BUTTON_AIM_FORWARD_BASE + MAX_CANNONS) {
+            index = id - BUTTON_AIM_FORWARD_BASE;
+            forward = true;
+            aimSourceAxis = true;
+        } else if (id >= BUTTON_AIM_BACKWARD_BASE && id < BUTTON_AIM_BACKWARD_BASE + MAX_CANNONS) {
+            index = id - BUTTON_AIM_BACKWARD_BASE;
+            forward = false;
+            aimSourceAxis = true;
         } else {
             return false;
         }
@@ -646,6 +662,22 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         CannonMountInfo info = cannonAt(index);
         if (info == null) {
             return false;
+        }
+        if (aimSourceAxis) {
+            AimSource next = ArmamentStations.cycleCannonAimSource(info, forward);
+            if (next == info.aimSource()) {
+                // Single-option family (big cannon): no-op, never writes the state.
+                return true;
+            }
+            if (!serverState.setCannonAimSource(info.mountPos(), next)) {
+                return true;
+            }
+            serverCore.setChanged();
+            broadcastChanges();
+            List<CannonMountInfo> updated = new ArrayList<>(cannons);
+            updated.set(index, info.withAimSource(next));
+            publishCannonLayout(level, serverState, proxyPos, updated, totalCannonCount(), this);
+            return true;
         }
         FireAssignment next = ArmamentStations.cycleCannonAssignment(info, forward);
         if (!serverState.setCannonAssignment(info.mountPos(), next)) {

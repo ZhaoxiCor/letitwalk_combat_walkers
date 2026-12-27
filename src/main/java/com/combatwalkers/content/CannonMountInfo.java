@@ -26,11 +26,27 @@ import java.util.Objects;
  * @param ammoFilter         single-item filter stack, or {@link ItemStack#EMPTY}; the input is
  *                           normalized to a one-count copy so this record never shares a mutable
  *                           stack with the caller
+ * @param aimSource          legal aim source in effect for this mount (first axis of §14.2);
+ *                           never an illegal combination
  */
 public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation materialId,
                               int barrelCount, int chamberCount, int muzzleCount, int breechCount,
                               int recoilSpringCount, BreechKind breechKind, boolean autoLoadable,
-                              FireAssignment effectiveAssignment, ItemStack ammoFilter) {
+                              FireAssignment effectiveAssignment, ItemStack ammoFilter,
+                              AimSource aimSource) {
+
+    /**
+     * Compatibility constructor for callers that predate the two-axis config:
+     * the aim source defaults to follow-mouse.
+     */
+    public CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation materialId,
+                           int barrelCount, int chamberCount, int muzzleCount, int breechCount,
+                           int recoilSpringCount, BreechKind breechKind, boolean autoLoadable,
+                           FireAssignment effectiveAssignment, ItemStack ammoFilter) {
+        this(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount, breechCount,
+                recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
+                AimSource.FOLLOW_MOUSE);
+    }
 
     /** Cannon families recognised by the armament system. */
     public enum Family {
@@ -64,6 +80,11 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
         }
         Objects.requireNonNull(ammoFilter, "ammoFilter");
         ammoFilter = ammoFilter.isEmpty() ? ItemStack.EMPTY : ammoFilter.copyWithCount(1);
+        Objects.requireNonNull(aimSource, "aimSource");
+        if (!aimSource.isAllowedFor(family)) {
+            throw new IllegalArgumentException("Aim source " + aimSource.serializedName()
+                    + " is not allowed for cannon family " + family);
+        }
     }
 
     private static void requireNonNegative(int count, String name) {
@@ -79,7 +100,17 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
     public CannonMountInfo withAssignment(FireAssignment assignment) {
         Objects.requireNonNull(assignment, "assignment");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter);
+                breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter, aimSource);
+    }
+
+    /**
+     * Returns a copy of this projection with another effective aim source. The
+     * source must be legal for this mount's family.
+     */
+    public CannonMountInfo withAimSource(AimSource source) {
+        Objects.requireNonNull(source, "source");
+        return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
+                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter, source);
     }
 
     /**
@@ -90,7 +121,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
     public CannonMountInfo withFilter(ItemStack filter) {
         Objects.requireNonNull(filter, "filter");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, filter);
+                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, filter, aimSource);
     }
 
     /**
@@ -122,13 +153,14 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
                 && materialId.equals(that.materialId)
                 && breechKind == that.breechKind
                 && effectiveAssignment == that.effectiveAssignment
+                && aimSource == that.aimSource
                 && ItemStack.matches(ammoFilter, that.ammoFilter);
     }
 
     @Override
     public int hashCode() {
         int result = Objects.hash(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment);
+                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, aimSource);
         result = 31 * result + ammoFilter.getCount();
         result = 31 * result + (ammoFilter.isEmpty() ? 0 : ItemStack.hashItemAndComponents(ammoFilter));
         return result;

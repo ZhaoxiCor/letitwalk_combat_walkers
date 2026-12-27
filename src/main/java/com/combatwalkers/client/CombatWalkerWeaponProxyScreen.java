@@ -1,5 +1,6 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
@@ -76,6 +77,12 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     public static final int BIND_BUTTON_WIDTH = 118;
     public static final int BIND_BUTTON_Y_OFFSET = 17;
     public static final int BIND_BUTTON_HEIGHT = 9;
+    /** Trigger-axis button (left segment of the binding row). */
+    public static final int TRIGGER_BUTTON_X = BIND_BUTTON_X;
+    public static final int TRIGGER_BUTTON_WIDTH = 66;
+    /** Aim-source-axis button (right segment of the binding row). */
+    public static final int AIM_BUTTON_X = BIND_BUTTON_X + 68;
+    public static final int AIM_BUTTON_WIDTH = BIND_BUTTON_WIDTH - 68;
     /** Auto-load / manual-only indicator to the right of the binding button. */
     private static final int STATUS_X = BIND_BUTTON_X + BIND_BUTTON_WIDTH + 6;
     /** Filter label is right-aligned against the left side of the filter slot. */
@@ -337,16 +344,25 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             // Line 2: detailed part counts and breech kind.
             drawFitted(graphics, this.font, cannonDetailText(info),
                     CONTENT_X, rowY + 10, DETAIL_MAX_SCALE, DETAIL_MIN_SCALE, CONTENT_W, COLOR_DIM);
-            // Line 3: fire-binding cycle button.
+            // Line 3: two-axis configuration — trigger button (left) and aim-source button (right).
             int buttonY = rowY + BIND_BUTTON_Y_OFFSET;
             boolean hovered = isBindButtonHovered(i, uiMouseX, uiMouseY);
-            graphics.fill(BIND_BUTTON_X, buttonY, BIND_BUTTON_X + BIND_BUTTON_WIDTH,
+            graphics.fill(TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_X + TRIGGER_BUTTON_WIDTH,
                     buttonY + BIND_BUTTON_HEIGHT, hovered ? 0xFF2C4058 : 0xFF222D3A);
-            border(graphics, BIND_BUTTON_X, buttonY, BIND_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
+            border(graphics, TRIGGER_BUTTON_X, buttonY, TRIGGER_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
                     hovered ? 0xFF7FB4E8 : 0xFF4C6380);
             drawScaledClipped(graphics, this.font, bindingLabel(info.effectiveAssignment()),
-                    BIND_BUTTON_X + 6, buttonY + 2, BUTTON_TEXT_SCALE, BIND_BUTTON_WIDTH - 10,
+                    TRIGGER_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, TRIGGER_BUTTON_WIDTH - 7,
                     hovered ? COLOR_BRIGHT : COLOR_NAME);
+            boolean aimHovered = isAimButtonHovered(i, uiMouseX, uiMouseY);
+            boolean aimSelectable = AimSource.allowedFor(info.family()).size() > 1;
+            graphics.fill(AIM_BUTTON_X, buttonY, AIM_BUTTON_X + AIM_BUTTON_WIDTH,
+                    buttonY + BIND_BUTTON_HEIGHT, aimHovered && aimSelectable ? 0xFF2C4058 : 0xFF1B242E);
+            border(graphics, AIM_BUTTON_X, buttonY, AIM_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
+                    !aimSelectable ? 0xFF39424E : aimHovered ? 0xFF7FB4E8 : 0xFF4C6380);
+            drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
+                    AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
+                    !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
             // Auto-load / manual-only indicator next to the button, never overlapping it.
             boolean autoLoad = info.breechKind() == CannonMountInfo.BreechKind.QUICKFIRING
                     && info.autoLoadable();
@@ -413,6 +429,9 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 if (isBindButtonHovered(i, uiMouseX, uiMouseY)) {
                     return Component.translatable(KEY_PREFIX + "cannon_cycle_help");
                 }
+                if (isAimButtonHovered(i, uiMouseX, uiMouseY)) {
+                    return Component.translatable(KEY_PREFIX + "cannon_aim_cycle_help");
+                }
                 int slotX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
                 int slotY = rowY + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
                 if (uiMouseX >= slotX - 1 && uiMouseX < slotX + 17 && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
@@ -450,6 +469,14 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                         int id = forward
                                 ? CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_FORWARD_BASE + i
                                 : CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + i;
+                        sendMenuButton(id);
+                        return true;
+                    }
+                    if (isAimButtonHovered(i, uiX, uiY)) {
+                        boolean forward = button == 0 && !Screen.hasShiftDown();
+                        int id = forward
+                                ? CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + i
+                                : CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE + i;
                         sendMenuButton(id);
                         return true;
                     }
@@ -524,7 +551,18 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
                 + row * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
         int top = rowY + BIND_BUTTON_Y_OFFSET;
-        return uiX >= BIND_BUTTON_X && uiX < BIND_BUTTON_X + BIND_BUTTON_WIDTH
+        return uiX >= TRIGGER_BUTTON_X && uiX < TRIGGER_BUTTON_X + TRIGGER_BUTTON_WIDTH
+                && uiY >= top && uiY < top + BIND_BUTTON_HEIGHT;
+    }
+
+    private static boolean isAimButtonHovered(int row, double uiX, double uiY) {
+        if (row < 0) {
+            return false;
+        }
+        int rowY = CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
+                + row * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT;
+        int top = rowY + BIND_BUTTON_Y_OFFSET;
+        return uiX >= AIM_BUTTON_X && uiX < AIM_BUTTON_X + AIM_BUTTON_WIDTH
                 && uiY >= top && uiY < top + BIND_BUTTON_HEIGHT;
     }
 
@@ -598,6 +636,11 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             case FIRE_GROUP_3 -> Component.translatable(KEY_PREFIX + "cannon_mode.fire_group_3");
             case FIRE_GROUP_4 -> Component.translatable(KEY_PREFIX + "cannon_mode.fire_group_4");
         };
+    }
+
+    /** Aim-source button label; one translation key per {@link AimSource} constant. */
+    public static Component aimSourceLabel(AimSource source) {
+        return Component.translatable(KEY_PREFIX + "cannon_aim." + source.serializedName());
     }
 
     /**

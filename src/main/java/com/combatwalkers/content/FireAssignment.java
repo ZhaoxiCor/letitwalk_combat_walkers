@@ -16,15 +16,18 @@ import java.util.Objects;
  * be appended. Values of {@link #serializedName()} are the lower-case names
  * written to the optional {@code Assignment} NBT tag of a cannon entry.</p>
  *
- * <p>Binding matrix:</p>
+ * <p>Binding matrix (architecture doc §14.2 — trigger axis only; the aim
+ * source is the independent {@link AimSource} axis):</p>
  * <ul>
  *     <li>{@link #FOLLOW_LEFT} / {@link #FOLLOW_RIGHT}: wire ids 0 / 1, held
  *     with the legacy left/right mouse trigger ({@code PRIMARY}/{@code SECONDARY}),
  *     allowed for both cannon families.</li>
  *     <li>{@link #AUTONOMOUS_1}..{@link #AUTONOMOUS_4}: wire ids 10..13,
- *     latched {@code TOGGLE} on {@code AUTONOMOUS_1..4}, autocannons only.</li>
+ *     latched {@code TOGGLE} on {@code AUTONOMOUS_1..4} (displayed as fire
+ *     groups), allowed for both cannon families.</li>
  *     <li>{@link #FIRE_GROUP_1}..{@link #FIRE_GROUP_4}: wire ids 20..23,
- *     held {@code HOLD} on {@code FIRE_1..4}, big cannons only.</li>
+ *     held {@code HOLD} on {@code FIRE_1..4} (displayed as auto-fire groups),
+ *     autocannons only.</li>
  * </ul>
  */
 public enum FireAssignment {
@@ -41,15 +44,18 @@ public enum FireAssignment {
 
     /** Number of autonomous groups available to autocannons. */
     public static final int AUTONOMOUS_GROUP_COUNT = 4;
-    /** Number of fire groups available to big cannons. */
+    /** Number of held fire groups available to autocannons. */
     public static final int FIRE_GROUP_COUNT = 4;
 
+    /** All ten trigger bindings are legal for autocannons (§14.2). */
     private static final List<FireAssignment> AUTOCANNON_ALLOWED = List.of(
             FOLLOW_LEFT, FOLLOW_RIGHT,
-            AUTONOMOUS_1, AUTONOMOUS_2, AUTONOMOUS_3, AUTONOMOUS_4);
+            AUTONOMOUS_1, AUTONOMOUS_2, AUTONOMOUS_3, AUTONOMOUS_4,
+            FIRE_GROUP_1, FIRE_GROUP_2, FIRE_GROUP_3, FIRE_GROUP_4);
+    /** Big cannons use held left/right and the latched groups; never FIRE_GROUP_n. */
     private static final List<FireAssignment> BIG_CANNON_ALLOWED = List.of(
             FOLLOW_LEFT, FOLLOW_RIGHT,
-            FIRE_GROUP_1, FIRE_GROUP_2, FIRE_GROUP_3, FIRE_GROUP_4);
+            AUTONOMOUS_1, AUTONOMOUS_2, AUTONOMOUS_3, AUTONOMOUS_4);
 
     private static final Map<Integer, FireAssignment> BY_WIRE_ID;
     private static final Map<String, FireAssignment> BY_NAME;
@@ -131,12 +137,12 @@ public enum FireAssignment {
         return activationMode;
     }
 
-    /** True for the latched autocannon groups {@code AUTONOMOUS_1..4}. */
+    /** True for the latched groups {@code AUTONOMOUS_1..4}. */
     public boolean isAuto() {
         return this == AUTONOMOUS_1 || this == AUTONOMOUS_2 || this == AUTONOMOUS_3 || this == AUTONOMOUS_4;
     }
 
-    /** True for the held big-cannon groups {@code FIRE_GROUP_1..4}. */
+    /** True for the held autocannon groups {@code FIRE_GROUP_1..4}. */
     public boolean isFireGroup() {
         return this == FIRE_GROUP_1 || this == FIRE_GROUP_2 || this == FIRE_GROUP_3 || this == FIRE_GROUP_4;
     }
@@ -148,23 +154,23 @@ public enum FireAssignment {
 
     /**
      * Whether this binding may be attached to a cannon of the given family.
-     * Follow bindings work for both families; autonomous groups are autocannon
-     * only and fire groups are big-cannon only.
+     * Autocannons accept all ten bindings; big cannons accept held left/right
+     * and the latched {@code AUTONOMOUS_1..4} groups, never {@code FIRE_GROUP_n}.
      */
     public boolean isAllowedFor(CannonMountInfo.Family family) {
         Objects.requireNonNull(family, "family");
         return switch (this) {
             case FOLLOW_LEFT, FOLLOW_RIGHT -> true;
-            case AUTONOMOUS_1, AUTONOMOUS_2, AUTONOMOUS_3, AUTONOMOUS_4 ->
-                    family == CannonMountInfo.Family.AUTOCANNON;
+            case AUTONOMOUS_1, AUTONOMOUS_2, AUTONOMOUS_3, AUTONOMOUS_4 -> true;
             case FIRE_GROUP_1, FIRE_GROUP_2, FIRE_GROUP_3, FIRE_GROUP_4 ->
-                    family == CannonMountInfo.Family.BIG_CANNON;
+                    family == CannonMountInfo.Family.AUTOCANNON;
         };
     }
 
     /**
      * All legal bindings for a cannon family, in canonical UI cycling order:
-     * follow-left, follow-right, then the family's four group bindings.
+     * follow-left, follow-right, then the latched and the held group bindings
+     * that are legal for the family.
      */
     public static List<FireAssignment> allowedFor(CannonMountInfo.Family family) {
         Objects.requireNonNull(family, "family");

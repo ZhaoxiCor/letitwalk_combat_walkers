@@ -316,7 +316,7 @@ public final class CbcBindingAimGameTests {
                         default -> TriggerGroup.AUTONOMOUS_4;
                     };
                     expectedMode = ActivationMode.TOGGLE;
-                    autoAllowed = true; bigAllowed = false;
+                    autoAllowed = true; bigAllowed = true;
                 }
                 case FIRE_GROUP_1, FIRE_GROUP_2, FIRE_GROUP_3, FIRE_GROUP_4 -> {
                     int index = assignment.ordinal() - FireAssignment.FIRE_GROUP_1.ordinal();
@@ -328,7 +328,7 @@ public final class CbcBindingAimGameTests {
                         default -> TriggerGroup.FIRE_4;
                     };
                     expectedMode = ActivationMode.HOLD;
-                    autoAllowed = false; bigAllowed = true;
+                    autoAllowed = true; bigAllowed = false;
                 }
                 default -> throw new IllegalStateException("unhandled assignment " + assignment);
             }
@@ -347,7 +347,7 @@ public final class CbcBindingAimGameTests {
         }
         if (FireAssignment.byName("not_a_binding") != null || FireAssignment.byWireId(-1) != null
                 || FireAssignment.byWireId(2) != null
-                || FireAssignment.allowedFor(CannonMountInfo.Family.AUTOCANNON).size() != 6
+                || FireAssignment.allowedFor(CannonMountInfo.Family.AUTOCANNON).size() != 10
                 || FireAssignment.allowedFor(CannonMountInfo.Family.BIG_CANNON).size() != 6
                 || TriggerGroup.PRIMARY.ordinal() != 0 || TriggerGroup.SECONDARY.ordinal() != 1
                 || TriggerGroup.PRIMARY.bit() != 1 || TriggerGroup.SECONDARY.bit() != 2
@@ -374,12 +374,12 @@ public final class CbcBindingAimGameTests {
             h.fail("unconfigured mounts must use the default alternation");
             return;
         }
-        state.setCannonAssignment(pos0, FireAssignment.AUTONOMOUS_2);
-        state.setCannonAssignment(pos1, FireAssignment.FIRE_GROUP_2);
+        state.setCannonAssignment(pos0, FireAssignment.FIRE_GROUP_2);
+        state.setCannonAssignment(pos1, FireAssignment.AUTONOMOUS_3);
         if (CbcCannonMountStationFactory.effectiveAssignment(state, pos0, CannonMountInfo.Family.AUTOCANNON, 1)
-                != FireAssignment.AUTONOMOUS_2
+                != FireAssignment.FIRE_GROUP_2
                 || CbcCannonMountStationFactory.effectiveAssignment(state, pos1,
-                CannonMountInfo.Family.BIG_CANNON, 0) != FireAssignment.FIRE_GROUP_2) {
+                CannonMountInfo.Family.BIG_CANNON, 0) != FireAssignment.AUTONOMOUS_3) {
             h.fail("a legal explicit binding must override the default alternation");
             return;
         }
@@ -390,11 +390,9 @@ public final class CbcBindingAimGameTests {
                 || CbcCannonMountStationFactory.effectiveAssignment(state, pos0,
                 CannonMountInfo.Family.BIG_CANNON, 1) != FireAssignment.FOLLOW_RIGHT
                 || CbcCannonMountStationFactory.effectiveAssignment(state, pos1,
-                CannonMountInfo.Family.AUTOCANNON, 1) != FireAssignment.FOLLOW_RIGHT
-                || CbcCannonMountStationFactory.effectiveAssignment(state, pos1,
-                CannonMountInfo.Family.AUTOCANNON, 0) != FireAssignment.FOLLOW_LEFT
-                || state.cannonAssignment(pos0) != FireAssignment.AUTONOMOUS_2
-                || state.cannonAssignment(pos1) != FireAssignment.FIRE_GROUP_2) {
+                CannonMountInfo.Family.AUTOCANNON, 1) != FireAssignment.AUTONOMOUS_3
+                || state.cannonAssignment(pos0) != FireAssignment.FIRE_GROUP_2
+                || state.cannonAssignment(pos1) != FireAssignment.AUTONOMOUS_3) {
             h.fail("illegal saved binding must fall back to the default for that index without rewriting the raw value");
             return;
         }
@@ -513,7 +511,7 @@ public final class CbcBindingAimGameTests {
 
         // Cycling stays inside the family's legal bindings and returns to the start after a full loop.
         FireAssignment autoCursor = autoInfo.effectiveAssignment();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 10; i++) {
             FireAssignment next = ArmamentStations.cycleCannonAssignment(autoInfo.withAssignment(autoCursor), true);
             if (!next.isAllowedFor(CannonMountInfo.Family.AUTOCANNON) || next == autoCursor) {
                 h.fail("autocannon forward cycle produced an illegal or unchanged binding: " + next);
@@ -522,14 +520,16 @@ public final class CbcBindingAimGameTests {
             autoCursor = next;
         }
         if (autoCursor != FireAssignment.FOLLOW_LEFT) {
-            h.fail("six forward autocannon cycles must return to FOLLOW_LEFT, got " + autoCursor);
+            h.fail("ten forward autocannon cycles must return to FOLLOW_LEFT, got " + autoCursor);
             return;
         }
         FireAssignment autoBack = ArmamentStations.cycleCannonAssignment(autoInfo, false);
-        if (autoBack != FireAssignment.AUTONOMOUS_4
+        if (autoBack != FireAssignment.FIRE_GROUP_4
                 || ArmamentStations.cycleCannonAssignment(autoInfo.withAssignment(autoBack), false)
-                != FireAssignment.AUTONOMOUS_3
+                != FireAssignment.FIRE_GROUP_3
                 || ArmamentStations.cycleCannonAssignment(autoInfo.withAssignment(FireAssignment.AUTONOMOUS_4), true)
+                != FireAssignment.FIRE_GROUP_1
+                || ArmamentStations.cycleCannonAssignment(autoInfo.withAssignment(FireAssignment.FIRE_GROUP_4), true)
                 != FireAssignment.FOLLOW_LEFT) {
             h.fail("autocannon backward/wrap cycle mismatch: " + autoBack);
             return;
@@ -544,12 +544,12 @@ public final class CbcBindingAimGameTests {
             bigCursor = next;
         }
         if (bigCursor != FireAssignment.FOLLOW_LEFT
-                || ArmamentStations.cycleCannonAssignment(bigInfo, false) != FireAssignment.FIRE_GROUP_4
+                || ArmamentStations.cycleCannonAssignment(bigInfo, false) != FireAssignment.AUTONOMOUS_4
                 || ArmamentStations.cycleCannonAssignment(bigInfo.withAssignment(FireAssignment.FOLLOW_RIGHT), true)
-                != FireAssignment.FIRE_GROUP_1
-                || ArmamentStations.cycleCannonAssignment(bigInfo.withAssignment(FireAssignment.FIRE_GROUP_1), false)
+                != FireAssignment.AUTONOMOUS_1
+                || ArmamentStations.cycleCannonAssignment(bigInfo.withAssignment(FireAssignment.AUTONOMOUS_1), false)
                 != FireAssignment.FOLLOW_RIGHT) {
-            h.fail("big cannon cycle order must be FOLLOW_LEFT, FOLLOW_RIGHT, FIRE_GROUP_1..4");
+            h.fail("big cannon cycle order must be FOLLOW_LEFT, FOLLOW_RIGHT, AUTONOMOUS_1..4");
             return;
         }
 
@@ -617,9 +617,9 @@ public final class CbcBindingAimGameTests {
                 TriggerGroup.AUTONOMOUS_2, ActivationMode.TOGGLE, false);
         ResourceLocation unknownCbcMaterial = cbc("unobtainium");
         CbcCannonMountStation unknownBig = new CbcCannonMountStation(new StationId("big_other"),
-                FireAssignment.FIRE_GROUP_3, mount, bigHead(unknownCbcMaterial, 7));
+                FireAssignment.AUTONOMOUS_3, mount, bigHead(unknownCbcMaterial, 7));
         expectReadout(h, unknownBig, HUD + "cannon.other", List.of("7", unknownCbcMaterial.toString()),
-                TriggerGroup.FIRE_3, ActivationMode.HOLD, false);
+                TriggerGroup.AUTONOMOUS_3, ActivationMode.TOGGLE, false);
         if (!unknownAuto.descriptor().supportsAimAssist() || !unknownAuto.descriptor().usesAmmunition()
                 || !unknownBig.descriptor().supportsAimAssist() || !unknownBig.descriptor().usesAmmunition()) {
             h.fail("all CBC cannon stations must advertise ammunition use and crosshair-assist support");
@@ -638,12 +638,12 @@ public final class CbcBindingAimGameTests {
         boolean rejected = false;
         try {
             new CbcCannonMountStation(new StationId("illegal_binding"), FireAssignment.FIRE_GROUP_1, mount,
-                    autoHead(cbc("cast_iron"), 2));
+                    bigHead(cbc("steel"), 2));
         } catch (IllegalArgumentException expected) {
             rejected = true;
         }
         if (!rejected) {
-            h.fail("an illegal fire-group binding on an autocannon must be rejected by the station constructor");
+            h.fail("an illegal held fire-group binding on a big cannon must be rejected by the station constructor");
             return;
         }
         h.succeed();

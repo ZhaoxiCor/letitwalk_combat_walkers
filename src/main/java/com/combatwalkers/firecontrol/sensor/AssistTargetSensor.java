@@ -50,7 +50,8 @@ public final class AssistTargetSensor {
                 entity -> isLivingCandidate(entity, pilotId))) {
             AssistTargetKind kind = kindFor(living);
             result.add(TargetObservation.of(
-                    new AssistTargetKey(kind, living.getUUID()), living.getBoundingBox()));
+                    new AssistTargetKey(kind, living.getUUID()), living.getBoundingBox(),
+                    living.getType().getDescriptionId()));
         }
 
         collectCombatWalkers(level, selfCore, search, result);
@@ -113,7 +114,8 @@ public final class AssistTargetSensor {
             AABB bounds = worldBounds(sub, corePos);
             if (bounds != null && bounds.intersects(search)) {
                 out.add(TargetObservation.of(
-                        new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, other.walkerId()), bounds));
+                        new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, other.walkerId()), bounds,
+                        "hud.letitwalk_combat_walkers.target.combat_walker"));
             }
         }
     }

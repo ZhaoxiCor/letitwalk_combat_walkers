@@ -10,13 +10,21 @@ import java.util.Objects;
  * used to drive stations or the network back.
  *
  * @param stations station readouts in the coordinator's stable station order
+ * @param fireControl fire-control readouts in the same stable station order;
+ *                    empty for legacy callers that only publish display names
  */
-public record ArmamentReadout(List<StationReadout> stations) {
+public record ArmamentReadout(List<StationReadout> stations, List<StationFireControlReadout> fireControl) {
     /** A readout with no active stations; also used when armament is cleared. */
-    public static final ArmamentReadout EMPTY = new ArmamentReadout(List.of());
+    public static final ArmamentReadout EMPTY = new ArmamentReadout(List.of(), List.of());
+
+    /** Compatibility constructor: a readout without fire-control snapshots. */
+    public ArmamentReadout(List<StationReadout> stations) {
+        this(stations, List.of());
+    }
 
     public ArmamentReadout {
         stations = List.copyOf(Objects.requireNonNull(stations, "stations"));
+        fireControl = List.copyOf(Objects.requireNonNull(fireControl, "fireControl"));
     }
 
     /**
@@ -43,5 +51,19 @@ public record ArmamentReadout(List<StationReadout> stations) {
             }
         }
         return List.copyOf(result);
+    }
+
+    /**
+     * Returns the fire-control snapshot published for {@code stationKey}, or
+     * {@code null} when the station has none.
+     */
+    public StationFireControlReadout fireControlFor(String stationKey) {
+        Objects.requireNonNull(stationKey, "stationKey");
+        for (StationFireControlReadout readout : fireControl) {
+            if (readout.stationKey().equals(stationKey)) {
+                return readout;
+            }
+        }
+        return null;
     }
 }

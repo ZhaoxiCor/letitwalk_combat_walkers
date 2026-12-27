@@ -7,6 +7,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationF
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.own.TrainingFirearmStationFactory;
 import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -85,6 +86,15 @@ public final class ArmamentStations {
      */
     public static FireAssignment cycleCannonAssignment(CannonMountInfo info, boolean forward) {
         return CbcCannonMountCatalog.cycleCannonAssignment(info, forward);
+    }
+
+    /**
+     * Vendor-neutral bridge for the proxy page's aim-source buttons: the next
+     * legal aim source for this mount walking forwards or backwards through
+     * {@link AimSource#allowedFor(CannonMountInfo.Family)} order.
+     */
+    public static AimSource cycleCannonAimSource(CannonMountInfo info, boolean forward) {
+        return CbcCannonMountCatalog.cycleCannonAimSource(info, forward);
     }
 
     /**

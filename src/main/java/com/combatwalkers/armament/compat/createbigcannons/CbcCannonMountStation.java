@@ -12,18 +12,32 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
+import com.combatwalkers.firecontrol.model.AssistTargetKey;
+import com.combatwalkers.firecontrol.policy.AutonomousStation;
+import com.combatwalkers.firecontrol.policy.EngagementScore;
+import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
+import rbasamoyai.createbigcannons.cannons.autocannon.material.AutocannonMaterial;
+import rbasamoyai.createbigcannons.cannons.autocannon.material.AutocannonMaterialProperties;
 
 import java.util.List;
 import java.util.Objects;
@@ -44,7 +58,7 @@ import java.util.Set;
  * mount bridge performs the Sable plot-frame conversion for both aiming and
  * the alignment check.</p>
  */
-public final class CbcCannonMountStation implements WeaponStation {
+public final class CbcCannonMountStation implements WeaponStation, AutonomousStation {
     public static final ResourceLocation DRIVER_ID = ResourceLocation.fromNamespaceAndPath("letitwalk_combat_walkers",
             "cbc_cannon_mount");
     /** Powered actuator slew limit; intentionally independent of CBC shaft speed. */
@@ -52,6 +66,13 @@ public final class CbcCannonMountStation implements WeaponStation {
     public static final float MAX_PITCH_DEGREES_PER_TICK = 3.0F;
     public static final float FIRE_ALIGNMENT_DEGREES = 2.0F;
     public static final int MAX_AUTOCANNON_POWER = 15;
+    /** Base autonomous rate coefficient: 1/4 of the 300 rds/min manual rate (§14.8). */
+    public static final double BASE_AUTONOMOUS_FIRE_RATE_FACTOR = 0.25D;
+    /** Native rounds per tick at CBC gear 15 (4 tick cooldown = 300 rds/min). */
+    public static final double NATIVE_ROUNDS_PER_TICK = 0.25D;
+    public static final double AUTONOMOUS_CREDIT_CAP = 1.0D;
+    public static final int ALIGNMENT_STABLE_TICKS = 3;
+    public static final double MIN_ENGAGEMENT_RANGE = 2.0D;
 
     /** Translation key prefix of autocannon display names (HUD / proxy localise on the client). */
     public static final String AUTOCANNON_NAME_PREFIX = "hud.letitwalk_combat_walkers.cannon.autocannon.";
@@ -65,10 +86,24 @@ public final class CbcCannonMountStation implements WeaponStation {
 
     private final StationId id;
     private final FireAssignment assignment;
+    private final AimSource aimSource;
     private final BlockPos mountPos;
     private final CbcCannonHeadClassifier.Head head;
     private final StationDescriptor descriptor;
     private final StationReadout readout;
+    /** Transient autonomous fire credit in rounds, capped at one; never persisted. */
+    private double fireCredit;
+    /** Capability snapshot value of the autonomous rate factor (§14.8); base 0.25. */
+    private double autonomousFireRateFactor = BASE_AUTONOMOUS_FIRE_RATE_FACTOR;
+    @Nullable
+    private AssistTargetKey stabilizedTarget;
+    private int stableAlignedTicks;
+    /** Cached live-probed round profile (verified FULL or null = unresolved). */
+    @Nullable
+    private BallisticSolver.Profile cachedProfile;
+    /** Full chambered stack (count 1) the cached profile was probed from. */
+    private ItemStack cachedProfileSample = ItemStack.EMPTY;
+    private long cachedProfileTick = Long.MIN_VALUE;
 
     /**
      * Canonical constructor. The binding must be legal for the head's family;
@@ -77,8 +112,18 @@ public final class CbcCannonMountStation implements WeaponStation {
      */
     public CbcCannonMountStation(StationId id, FireAssignment assignment, CannonMountBlockEntity mount,
                                  CbcCannonHeadClassifier.Head head) {
+        this(id, assignment, mount, head, AimSource.FOLLOW_MOUSE);
+    }
+
+    /**
+     * Canonical constructor for the two-axis configuration (§14.2). Both the
+     * trigger binding and the aim source must be legal for the head's family.
+     */
+    public CbcCannonMountStation(StationId id, FireAssignment assignment, CannonMountBlockEntity mount,
+                                 CbcCannonHeadClassifier.Head head, AimSource aimSource) {
         this.id = Objects.requireNonNull(id, "id");
         this.assignment = Objects.requireNonNull(assignment, "assignment");
+        this.aimSource = Objects.requireNonNull(aimSource, "aimSource");
         this.mountPos = Objects.requireNonNull(mount, "mount").getBlockPos().immutable();
         this.head = Objects.requireNonNull(head, "head");
         CannonMountInfo.Family family = CbcCannonMountStationFactory.infoFamily(head.family());
@@ -86,8 +131,12 @@ public final class CbcCannonMountStation implements WeaponStation {
             throw new IllegalArgumentException("Fire assignment " + assignment.serializedName()
                     + " is not allowed for cannon family " + family);
         }
+        if (!aimSource.isAllowedFor(family)) {
+            throw new IllegalArgumentException("Aim source " + aimSource.serializedName()
+                    + " is not allowed for cannon family " + family);
+        }
         this.descriptor = new StationDescriptor(id, DRIVER_ID, assignment.triggerGroup(),
-                assignment.activationMode(), true, true);
+                assignment.activationMode(), true, true, aimSource);
         this.readout = buildReadout(id, assignment, head);
     }
 
@@ -122,6 +171,21 @@ public final class CbcCannonMountStation implements WeaponStation {
     /** Effective legal binding driving this station. */
     public FireAssignment assignment() {
         return assignment;
+    }
+
+    /** Effective legal aim source driving this station. */
+    public AimSource aimSource() {
+        return aimSource;
+    }
+
+    /** Current autonomous fire-rate coefficient (base 0.25, no boosters this phase). */
+    public double autonomousFireRateFactor() {
+        return autonomousFireRateFactor;
+    }
+
+    /** Current transient fire credit in rounds (diagnostics/tests). */
+    public double fireCredit() {
+        return fireCredit;
     }
 
     @Override
@@ -195,6 +259,10 @@ public final class CbcCannonMountStation implements WeaponStation {
         // our station, not CBC's redstone/tick path, decides the trigger.
         silenceAutocannon(mount, cannon);
 
+        if (aimSource.isAutonomous()) {
+            return tickAutonomous(context, trigger, control, mount, cannon, changed);
+        }
+
         // Safety first: a locked fire control never aims, feeds or fires.
         if (!trigger.authorized()) {
             control.cbw$armShellRecovery(null);
@@ -259,6 +327,298 @@ public final class CbcCannonMountStation implements WeaponStation {
         // requests (autonomous groups) both report an active request; CBC's
         // native cadence decides how many shots actually leave the barrel.
         return ExecutionResult.active(changed);
+    }
+
+    /**
+     * Autonomous engagement branch (§14.3–14.8). Safety off (or admission
+     * withdrawn, which clears {@code trigger.authorized()}) parks the barrel at
+     * the assembly default pose; trigger inactive holds position and stops
+     * accumulating credit; an active station accumulates credit every tick and
+     * only requests a CBC shot when every gate passes and a full round of
+     * credit is available.
+     */
+    private ExecutionResult tickAutonomous(StationTickContext context, TriggerIntent trigger,
+                                           CbcFireControlMount control, CannonMountBlockEntity mount,
+                                           AbstractMountedCannonContraption cannon, boolean changed) {
+        if (!trigger.authorized()) {
+            resetEngagement();
+            control.cbw$armShellRecovery(null);
+            control.cbw$returnToDefaultPose(MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
+            return ExecutionResult.idle(ExecutionReason.SAFETY_LOCKED, changed);
+        }
+        if (!trigger.activeFor(descriptor.activationMode())) {
+            // Not started: no scan, no supply, no fire, no parking. Freeze the
+            // barrel where it is and do not bank credit while the trigger is off.
+            fireCredit = 0.0D;
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.idle(ExecutionReason.TRIGGER_INACTIVE, changed);
+        }
+        fireCredit = Math.min(AUTONOMOUS_CREDIT_CAP,
+                fireCredit + NATIVE_ROUNDS_PER_TICK * autonomousFireRateFactor);
+        long gameTime = context.gameTime();
+        SharedTrackTable.TrackView track = context.assignedTrack();
+        if (track == null) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NO_ENGAGEMENT_TARGET, changed);
+        }
+        if (stabilizedTarget == null || !stabilizedTarget.equals(track.key())) {
+            stabilizedTarget = track.key();
+            stableAlignedTicks = 0;
+        }
+        if (!track.observable(gameTime)) {
+            // Predicted track: follow the extrapolated centre, never fire.
+            control.cbw$aimControlledCannon(track.center(), MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.TRACK_EXPIRED, changed);
+        }
+        CbcMuzzlePose muzzle = control.cbw$muzzleWorldPose();
+        PitchOrientedContraptionEntity entity = mount.getContraption();
+        if (muzzle == null || entity == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NO_WEAPON, changed);
+        }
+        // Muzzle speed and lifetime are read live from the cannon material.
+        AutocannonMaterial material = AutocannonMaterial.fromNameOrNull(head.materialId());
+        AutocannonMaterialProperties properties = material == null ? null : material.properties();
+        if (properties == null) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
+        }
+        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
+                properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
+        double lifetime = properties.projectileLifetime();
+        double maxRange = speed * lifetime;
+        Vec3 center = track.center();
+        Vec3 reference = muzzle.referencePoint();
+        double distance = reference.distanceTo(center);
+        // Live round profile: the chambered stack is probed read-only through
+        // CBC's own projectile properties; rounds without a verified linear
+        // flight model or with invalid parameters stay UNRESOLVED (track only).
+        CbcBreechState breech = control.cbw$breechState();
+        boolean emptyAtStart = breech == null || !breech.hasRound();
+        ResourceLocation roundId = breech == null ? null : breech.roundId();
+        // Cartridges and ammo containers share one item id while their
+        // projectile component decides the round (AP, flak, blank, addon
+        // types). Cache by the complete single-round sample, never by item
+        // id alone, so a main/tracer mix or magazine change is re-probed
+        // immediately instead of serving another projectile's stale profile.
+        ItemStack roundSample = breech == null ? ItemStack.EMPTY : breech.roundSample();
+        if (!ItemStack.matches(roundSample, cachedProfileSample)
+                || cachedProfileTick == Long.MIN_VALUE
+                || gameTime - cachedProfileTick >= 20L) {
+            cachedProfileSample = roundSample.copyWithCount(1);
+            cachedProfileTick = gameTime;
+            cachedProfile = roundSample.isEmpty()
+                    ? null : CbcRoundBallistics.probe(context.level(), roundSample);
+        }
+        BallisticSolver.Profile profile = cachedProfile;
+        // CBC spawns the projectile at muzzle reference - axis * 1.5; the
+        // solver models flight from that spawn point along the barrel axis.
+        Vec3 launchOrigin = muzzle.spawnPoint();
+        BallisticSolver.Solution solution = BallisticSolver.solve(
+                new BallisticSolver.Request(launchOrigin, muzzle.axis(), speed, center,
+                        track.velocityPerTick(), track.bounds()), roundId, profile);
+        control.cbw$aimControlledCannon(solution.aimPoint(), MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
+        if (distance < MIN_ENGAGEMENT_RANGE) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.TOO_CLOSE, changed);
+        }
+        if (distance > maxRange) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.OUT_OF_RANGE, changed);
+        }
+        // Elevation limits are the mount's own depression/elevation envelope.
+        double dx = center.x - reference.x;
+        double dy = center.y - reference.y;
+        double dz = center.z - reference.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        double requiredUpDegrees = Math.toDegrees(Math.atan2(dy, horizontal));
+        double elevationLimit = entity.maximumElevation() + 0.01D;
+        double depressionLimit = entity.maximumDepression() + 0.01D;
+        if (requiredUpDegrees > elevationLimit || requiredUpDegrees < -depressionLimit) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.ELEVATION_OUT_OF_RANGE, changed);
+        }
+        if (!solution.allowsFire() && !emptyAtStart) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
+        }
+        // Muzzle line of sight: from just ahead of the muzzle reference along
+        // the barrel axis to the aim point. Own hull and other structures are
+        // NOT ignored. A hit inside the target's own inflated bounds passes.
+        Vec3 rayStart = reference.add(muzzle.axis().scale(1.0D));
+        if (!muzzleLineClear(context.level(), rayStart, solution.aimPoint(), track.bounds())) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.LINE_OF_SIGHT_BLOCKED, changed);
+        }
+        // Alignment against the solved expected barrel direction (virtual point).
+        if (control.cbw$controlledAimErrorDegrees(solution.aimPoint()) > FIRE_ALIGNMENT_DEGREES) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+        }
+        stableAlignedTicks++;
+        if (stableAlignedTicks < ALIGNMENT_STABLE_TICKS) {
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+        }
+        // Read-only breech inspection: never extractNextInput() for queries.
+        WalkerWeaponState weaponState = context.access().getWeaponState();
+        boolean ready = breech != null && breech.hasRound();
+        if (!ready && weaponState != null) {
+            // Supply logistics may top up CBC's native queue; then re-check.
+            CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
+            breech = control.cbw$breechState();
+            ready = breech != null && breech.hasRound();
+        }
+        if (!ready) {
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
+        }
+        if (emptyAtStart) {
+            // Supply loaded a round through this tick, after the empty-breech
+            // pass had to aim without a ballistic profile. Never fire with
+            // that stale centre-only solution: restart the alignment window so
+            // the next tick solves with the newly probeable round.
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+        }
+        if (fireCredit < AUTONOMOUS_CREDIT_CAP - 1.0E-9D) {
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.RATE_LIMITED, changed);
+        }
+        // Native request setup: CBC's canFire() means "gear > 0 and native
+        // firing cooldown elapsed". While silenced the gear is 0, so the gear
+        // is raised to 15 first (native onRedstoneUpdate), then canFire() is
+        // read again read-only to honour CBC's cooldown before firing.
+        cannon.onRedstoneUpdate(context.level(), mount.getContraption(), true, MAX_AUTOCANNON_POWER, mount);
+        CbcBreechState nativeState = control.cbw$breechState();
+        if (nativeState == null || !nativeState.canFire()) {
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.WAITING_FOR_RELOAD, changed);
+        }
+        control.cbw$armShellRecovery(CbcShellRecovery.sink(context.level(), context.core(), weaponState));
+        boolean invoked;
+        try {
+            invoked = control.cbw$fireAuthorizedShot();
+        } finally {
+            control.cbw$armShellRecovery(null);
+        }
+        if (!invoked) {
+            return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
+        }
+        // A submitted shot consumes one round of credit; CBC's native cadence
+        // still decides whether the shot actually leaves the barrel.
+        fireCredit = Math.max(0.0D, fireCredit - AUTONOMOUS_CREDIT_CAP);
+        return ExecutionResult.active(changed);
+    }
+
+    private void resetEngagement() {
+        fireCredit = 0.0D;
+        stableAlignedTicks = 0;
+        stabilizedTarget = null;
+    }
+
+    private static boolean muzzleLineClear(ServerLevel level, Vec3 from, Vec3 to, net.minecraft.world.phys.AABB targetBounds) {
+        Vec3 delta = to.subtract(from);
+        if (delta.lengthSqr() < 1.0E-8D) {
+            return true;
+        }
+        ClipContext clip = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                CollisionContext.empty());
+        // Sable's clip reports sub-level block hits in plot coordinates;
+        // project them back to logical world space before comparing with the
+        // target bounds. Own hull / limbs are deliberately not ignored.
+        HitResult hit = WalkerBodyFilter.toWorldHit(level, level.clip(clip));
+        if (hit.getType() == HitResult.Type.BLOCK && hit instanceof BlockHitResult blockHit) {
+            return targetBounds.inflate(0.35D).contains(blockHit.getLocation());
+        }
+        return true;
+    }
+
+    /**
+     * Hard filter + ranking inputs for the neutral allocator (§14.6). Only
+     * tracks inside this cannon's live range and elevation envelope are
+     * feasible; unresolved geometry and non-autonomous/follow-mouse stations
+     * return null. A predicted track stays assigned for extrapolated tracking
+     * only (the tick branch refuses to fire with TRACK_EXPIRED) until the
+     * shared table expires it, so HUD track state and assignment follow the
+     * observed -> predicted -> expired lifecycle.
+     */
+    @Override
+    @Nullable
+    public EngagementScore scoreEngagement(ServerLevel level, SharedTrackTable.TrackView track, long gameTime) {
+        if (!aimSource.isAutonomous() || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
+            return null;
+        }
+        CannonMountBlockEntity mount = liveMount(level);
+        if (!(mount instanceof CbcFireControlMount control)) {
+            return null;
+        }
+        CbcMuzzlePose muzzle = control.cbw$muzzleWorldPose();
+        PitchOrientedContraptionEntity entity = mount.getContraption();
+        if (muzzle == null || entity == null) {
+            return null;
+        }
+        AutocannonMaterial material = AutocannonMaterial.fromNameOrNull(head.materialId());
+        AutocannonMaterialProperties properties = material == null ? null : material.properties();
+        if (properties == null) {
+            return null;
+        }
+        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
+                properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
+        if (!(speed > 0.0D)) {
+            return null;
+        }
+        double maxRange = speed * properties.projectileLifetime();
+        Vec3 reference = muzzle.referencePoint();
+        Vec3 center = track.center();
+        double distance = reference.distanceTo(center);
+        if (distance < MIN_ENGAGEMENT_RANGE || distance > maxRange) {
+            return null;
+        }
+        double dx = center.x - reference.x;
+        double dy = center.y - reference.y;
+        double dz = center.z - reference.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        double requiredUpDegrees = Math.toDegrees(Math.atan2(dy, horizontal));
+        if (requiredUpDegrees > entity.maximumElevation() + 0.01D
+                || requiredUpDegrees < -(entity.maximumDepression() + 0.01D)) {
+            return null;
+        }
+        // Response time estimate: 4 deg/tick yaw, 3 deg/tick pitch, shortest turn.
+        Vec3 axis = muzzle.axis();
+        double axisHorizontal = Math.sqrt(axis.x * axis.x + axis.z * axis.z);
+        double yawError;
+        if (horizontal < 1.0E-6D || axisHorizontal < 1.0E-6D) {
+            yawError = horizontal < 1.0E-6D && axisHorizontal < 1.0E-6D ? 0.0D : 180.0D;
+        } else {
+            double desiredYaw = Math.toDegrees(Math.atan2(dz, dx));
+            double currentYaw = Math.toDegrees(Math.atan2(axis.z, axis.x));
+            yawError = Math.abs(net.minecraft.util.Mth.wrapDegrees((float) (desiredYaw - currentYaw)));
+        }
+        double currentUpDegrees = Math.toDegrees(Math.atan2(axis.y, axisHorizontal));
+        double pitchError = Math.abs(requiredUpDegrees - currentUpDegrees);
+        double responseTicks = Math.max(yawError / MAX_YAW_DEGREES_PER_TICK,
+                pitchError / MAX_PITCH_DEGREES_PER_TICK);
+        double flightTicks = distance / speed;
+        int threat = switch (track.kind()) {
+            case COMBAT_WALKER -> EngagementScore.THREAT_ARMED_WALKER;
+            case LIVING, SABLELIFE -> EngagementScore.THREAT_HOSTILE_LIVING;
+            case PLAYER -> EngagementScore.THREAT_OTHER;
+        };
+        return new EngagementScore(threat, responseTicks, flightTicks, 0.0D);
     }
 
     @Nullable

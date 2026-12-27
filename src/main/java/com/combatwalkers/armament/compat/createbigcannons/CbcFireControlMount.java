@@ -32,4 +32,30 @@ public interface CbcFireControlMount {
     /** The currently armed shell sink, or {@code null} when no shot is in flight. */
     @Nullable
     CbcShellRecovery.CbcShellSink cbw$shellSink();
+
+    /**
+     * Drives the barrel toward the mount's assembly default pose
+     * ({@code cannonPitch = 0}, {@code cannonYaw = getContraptionDirection().toYRot()})
+     * through the same rate-limited actuator used for aiming. Does not clear
+     * takeover: the mount remains exclusively controlled while parking.
+     */
+    void cbw$returnToDefaultPose(float maxYawStepDegrees, float maxPitchStepDegrees);
+
+    /** True when the barrel is within a small epsilon of the assembly default pose. */
+    boolean cbw$isAtDefaultPose();
+
+    /**
+     * Read-only muzzle geometry of the live assembled autocannon, or null
+     * when no live autocannon is mounted. Never mutates CBC state.
+     */
+    @Nullable
+    CbcMuzzlePose cbw$muzzleWorldPose();
+
+    /**
+     * Read-only autocannon breech snapshot, or null when the live contraption
+     * is not an autocannon or has no autocannon breech block entity. Never
+     * calls {@code extractNextInput()} or any other mutating query.
+     */
+    @Nullable
+    CbcBreechState cbw$breechState();
 }

@@ -3,9 +3,13 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ArmamentReadout;
+import com.combatwalkers.armament.contract.ExecutionReason;
+import com.combatwalkers.armament.contract.ExecutionStatus;
+import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.client.CombatWalkerPilotHud;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ControlChairBlockEntity;
@@ -13,6 +17,8 @@ import com.combatwalkers.content.WalkerFirearm;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
+import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
@@ -39,6 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -63,10 +70,13 @@ import java.util.UUID;
 public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
                                              HandAmmo left, HandAmmo right,
                                              List<StationReadout> followLeft,
-                                             List<StationReadout> followRight)
+                                             List<StationReadout> followRight,
+                                             List<StationFireControlReadout> fireControl)
         implements CustomPacketPayload {
     /** Maximum followers published per HUD side (PLAN 5.3). */
     public static final int MAX_FOLLOWERS_PER_SIDE = 8;
+    /** Maximum fire-control station snapshots carried by one HUD payload (§14.9). */
+    public static final int MAX_FIRE_CONTROL_STATIONS = 16;
     /** Encoded byte limit of one ammo kind item id. */
     public static final int MAX_AMMO_KIND_ID_BYTES = 128;
     /** Encoded byte limit of one station key. */
@@ -92,7 +102,7 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
 
     public static final CombatWalkerArmamentHudPayload INACTIVE =
             new CombatWalkerArmamentHudPayload(false, BlockPos.ZERO, HandAmmo.EMPTY_SLOT, HandAmmo.EMPTY_SLOT,
-                    List.of(), List.of());
+                    List.of(), List.of(), List.of());
 
     public static final StreamCodec<FriendlyByteBuf, CombatWalkerArmamentHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerArmamentHudPayload::encode, CombatWalkerArmamentHudPayload::decode);
@@ -174,6 +184,7 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         right = right == null ? HandAmmo.EMPTY_SLOT : right;
         followLeft = normalizeFollowers(followLeft, TriggerGroup.PRIMARY);
         followRight = normalizeFollowers(followRight, TriggerGroup.SECONDARY);
+        fireControl = normalizeFireControl(fireControl);
         if (!active) {
             // A non-active snapshot never carries payload data (PLAN 5.3 / 7.2).
             chairPos = BlockPos.ZERO;
@@ -181,7 +192,14 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             right = HandAmmo.EMPTY_SLOT;
             followLeft = List.of();
             followRight = List.of();
+            fireControl = List.of();
         }
+    }
+
+    /** Compatibility constructor: a payload without fire-control station snapshots. */
+    public CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos, HandAmmo left, HandAmmo right,
+                                          List<StationReadout> followLeft, List<StationReadout> followRight) {
+        this(active, chairPos, left, right, followLeft, followRight, List.of());
     }
 
     public String leftAmmoKindId() {
@@ -262,8 +280,10 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         HandAmmo rightKind = handAmmo(weapons, rightHand);
         List<StationReadout> leftFollowers = readout == null ? List.of() : readout.followers(TriggerGroup.PRIMARY);
         List<StationReadout> rightFollowers = readout == null ? List.of() : readout.followers(TriggerGroup.SECONDARY);
+        List<StationFireControlReadout> fireControl = readout == null
+                ? List.of() : readout.fireControl();
         return new CombatWalkerArmamentHudPayload(true, chairPos, leftKind, rightKind,
-                leftFollowers, rightFollowers);
+                leftFollowers, rightFollowers, fireControl);
     }
 
     /**
@@ -317,6 +337,7 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         writeHand(buf, payload.right());
         writeFollowers(buf, payload.followLeft());
         writeFollowers(buf, payload.followRight());
+        writeFireControl(buf, payload.fireControl());
     }
 
     private static CombatWalkerArmamentHudPayload decode(FriendlyByteBuf buf) {
@@ -326,7 +347,9 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         HandAmmo right = readHand(buf);
         List<StationReadout> followLeft = readFollowers(buf);
         List<StationReadout> followRight = readFollowers(buf);
-        return new CombatWalkerArmamentHudPayload(active, chairPos, left, right, followLeft, followRight);
+        List<StationFireControlReadout> fireControl = readFireControl(buf);
+        return new CombatWalkerArmamentHudPayload(active, chairPos, left, right, followLeft, followRight,
+                fireControl);
     }
 
     private static void writeHand(FriendlyByteBuf buf, HandAmmo hand) {
@@ -404,6 +427,122 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
                     followsTrigger);
         } catch (RuntimeException ex) {
             throw new DecoderException("Invalid station readout: " + ex.getMessage(), ex);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Fire-control station readout codec (§14.9)
+    // ------------------------------------------------------------------
+
+    private static void writeFireControl(FriendlyByteBuf buf, List<StationFireControlReadout> readouts) {
+        int count = Math.min(readouts.size(), MAX_FIRE_CONTROL_STATIONS);
+        buf.writeVarInt(count);
+        for (int i = 0; i < count; i++) {
+            writeFireControlStation(buf, readouts.get(i));
+        }
+    }
+
+    private static List<StationFireControlReadout> readFireControl(FriendlyByteBuf buf) {
+        int count = buf.readVarInt();
+        if (count < 0 || count > MAX_FIRE_CONTROL_STATIONS) {
+            throw new DecoderException("Too many fire-control HUD stations: " + count);
+        }
+        List<StationFireControlReadout> result = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            result.add(readFireControlStation(buf));
+        }
+        return result;
+    }
+
+    private static void writeFireControlStation(FriendlyByteBuf buf, StationFireControlReadout readout) {
+        writeString(buf, readout.stationKey(), MAX_STATION_KEY_BYTES);
+        writeString(buf, readout.nameKey(), MAX_NAME_KEY_BYTES);
+        List<String> args = readout.nameArgs();
+        buf.writeVarInt(args.size());
+        for (String arg : args) {
+            writeString(buf, arg, MAX_NAME_ARG_BYTES);
+        }
+        buf.writeVarInt(readout.aimSource().wireId());
+        buf.writeVarInt(readout.triggerGroup().ordinal());
+        buf.writeVarInt(readout.activationMode().ordinal());
+        buf.writeBoolean(readout.admitted());
+        buf.writeVarInt(readout.status().ordinal());
+        buf.writeVarInt(readout.reason().ordinal());
+        AssistTargetKind kind = readout.targetKind();
+        buf.writeBoolean(kind != null);
+        if (kind != null) {
+            buf.writeVarInt(kind.ordinal());
+        }
+        writeString(buf, readout.targetNameKey(), MAX_NAME_KEY_BYTES);
+        SharedTrackTable.State state = readout.trackState();
+        buf.writeBoolean(state != null);
+        if (state != null) {
+            buf.writeVarInt(state.ordinal());
+        }
+    }
+
+    private static StationFireControlReadout readFireControlStation(FriendlyByteBuf buf) {
+        String stationKey = readString(buf, MAX_STATION_KEY_BYTES);
+        String nameKey = readString(buf, MAX_NAME_KEY_BYTES);
+        int argCount = buf.readVarInt();
+        if (argCount < 0 || argCount > StationFireControlReadout.MAX_NAME_ARGS) {
+            throw new DecoderException("Too many fire-control station name args: " + argCount);
+        }
+        List<String> args = new ArrayList<>(argCount);
+        for (int i = 0; i < argCount; i++) {
+            args.add(readString(buf, MAX_NAME_ARG_BYTES));
+        }
+        int aimWireId = buf.readVarInt();
+        AimSource aimSource = AimSource.byWireId(aimWireId);
+        if (aimSource == null) {
+            throw new DecoderException("Unknown fire-control aim source wire id: " + aimWireId);
+        }
+        TriggerGroup[] groups = TriggerGroup.values();
+        int groupOrdinal = buf.readVarInt();
+        if (groupOrdinal < 0 || groupOrdinal >= groups.length) {
+            throw new DecoderException("Unknown fire-control trigger group ordinal: " + groupOrdinal);
+        }
+        ActivationMode[] modes = ActivationMode.values();
+        int modeOrdinal = buf.readVarInt();
+        if (modeOrdinal < 0 || modeOrdinal >= modes.length) {
+            throw new DecoderException("Unknown fire-control activation mode ordinal: " + modeOrdinal);
+        }
+        boolean admitted = buf.readBoolean();
+        ExecutionStatus[] statuses = ExecutionStatus.values();
+        int statusOrdinal = buf.readVarInt();
+        if (statusOrdinal < 0 || statusOrdinal >= statuses.length) {
+            throw new DecoderException("Unknown fire-control execution status ordinal: " + statusOrdinal);
+        }
+        ExecutionReason[] reasons = ExecutionReason.values();
+        int reasonOrdinal = buf.readVarInt();
+        if (reasonOrdinal < 0 || reasonOrdinal >= reasons.length) {
+            throw new DecoderException("Unknown fire-control execution reason ordinal: " + reasonOrdinal);
+        }
+        AssistTargetKind targetKind = null;
+        if (buf.readBoolean()) {
+            AssistTargetKind[] kinds = AssistTargetKind.values();
+            int kindOrdinal = buf.readVarInt();
+            if (kindOrdinal < 0 || kindOrdinal >= kinds.length) {
+                throw new DecoderException("Unknown fire-control target kind ordinal: " + kindOrdinal);
+            }
+            targetKind = kinds[kindOrdinal];
+        }
+        String targetNameKey = readString(buf, MAX_NAME_KEY_BYTES);
+        SharedTrackTable.State trackState = null;
+        if (buf.readBoolean()) {
+            SharedTrackTable.State[] states = SharedTrackTable.State.values();
+            int stateOrdinal = buf.readVarInt();
+            if (stateOrdinal < 0 || stateOrdinal >= states.length) {
+                throw new DecoderException("Unknown fire-control track state ordinal: " + stateOrdinal);
+            }
+            trackState = states[stateOrdinal];
+        }
+        try {
+            return new StationFireControlReadout(stationKey, nameKey, args, aimSource, groups[groupOrdinal],
+                    modes[modeOrdinal], admitted, statuses[statusOrdinal], reasons[reasonOrdinal],
+                    targetKind, targetNameKey, trackState);
+        } catch (RuntimeException ex) {
+            throw new DecoderException("Invalid fire-control station readout: " + ex.getMessage(), ex);
         }
     }
 
@@ -498,9 +637,18 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
      */
     public static Component readoutDisplayName(StationReadout readout) {
         Objects.requireNonNull(readout, "readout");
-        List<String> nameArgs = readout.nameArgs();
+        return stationDisplayName(readout.nameKey(), readout.nameArgs());
+    }
+
+    /** Localises the station name carried by a fire-control readout. */
+    public static Component fireControlDisplayName(StationFireControlReadout readout) {
+        Objects.requireNonNull(readout, "readout");
+        return stationDisplayName(readout.nameKey(), readout.nameArgs());
+    }
+
+    private static Component stationDisplayName(String nameKey, List<String> nameArgs) {
         Object[] args = new Object[nameArgs.size()];
-        String key = readout.nameKey();
+        String key = nameKey;
         boolean otherMaterial = (key.startsWith(AUTOCANNON_NAME_PREFIX) || key.startsWith(BIG_CANNON_NAME_PREFIX))
                 && key.endsWith("." + OTHER_MATERIAL_SUFFIX);
         for (int i = 0; i < args.length; i++) {
@@ -512,6 +660,82 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             }
         }
         return Component.translatable(key, args);
+    }
+
+    /**
+     * Translation key of the current state or blocking reason. A station that
+     * is not admitted always reports {@link ExecutionReason#ADMISSION_DENIED};
+     * otherwise the station's own server reason wins over the broad status
+     * when it has one, and a clean tick falls back to the status key. Only
+     * server enums are mapped — no localized text is parsed.
+     */
+    public static String fireControlStatusKey(StationFireControlReadout readout) {
+        Objects.requireNonNull(readout, "readout");
+        if (!readout.admitted()) {
+            return HUD_PREFIX + "fire_reason.admission_denied";
+        }
+        if (readout.reason() != ExecutionReason.NONE) {
+            return reasonKey(readout.reason());
+        }
+        return HUD_PREFIX + "fire_status." + readout.status().name().toLowerCase(Locale.ROOT);
+    }
+
+    private static String reasonKey(ExecutionReason reason) {
+        return HUD_PREFIX + "fire_reason." + reason.name().toLowerCase(Locale.ROOT);
+    }
+
+    public static String fireControlAimLabelKey(AimSource aimSource) {
+        Objects.requireNonNull(aimSource, "aimSource");
+        return HUD_PREFIX + "aim_source." + aimSource.serializedName();
+    }
+
+    /** Translation key of a trigger group using the shared cannon binding labels. */
+    public static String fireControlTriggerLabelKey(TriggerGroup group) {
+        Objects.requireNonNull(group, "group");
+        return switch (group) {
+            case PRIMARY -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.follow_left";
+            case SECONDARY -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.follow_right";
+            case AUTONOMOUS_1 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.autonomous_1";
+            case AUTONOMOUS_2 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.autonomous_2";
+            case AUTONOMOUS_3 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.autonomous_3";
+            case AUTONOMOUS_4 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.autonomous_4";
+            case FIRE_1 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.fire_group_1";
+            case FIRE_2 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.fire_group_2";
+            case FIRE_3 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.fire_group_3";
+            case FIRE_4 -> "gui.letitwalk_combat_walkers.weapon_proxy.cannon_mode.fire_group_4";
+        };
+    }
+
+    /** Translation key of the assigned shared-track state (or of "no track"). */
+    public static String fireControlTrackLabelKey(@Nullable SharedTrackTable.State state) {
+        if (state == null) {
+            return HUD_PREFIX + "track.none";
+        }
+        return HUD_PREFIX + "track." + state.name().toLowerCase(Locale.ROOT);
+    }
+
+    /** Translation key of the target category (or of "no target"). */
+    public static String fireControlTargetKindLabelKey(@Nullable AssistTargetKind kind) {
+        if (kind == null) {
+            return HUD_PREFIX + "target.none";
+        }
+        return HUD_PREFIX + "target_kind." + kind.name().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Localises the target name translation key carried by the readout. An
+     * empty or absent name falls back to the category label; no server-side
+     * localized text is involved.
+     */
+    public static Component fireControlTargetName(StationFireControlReadout readout) {
+        Objects.requireNonNull(readout, "readout");
+        if (readout.targetKind() == null) {
+            return Component.translatable(HUD_PREFIX + "target.none");
+        }
+        if (readout.targetNameKey().isEmpty()) {
+            return Component.translatable(fireControlTargetKindLabelKey(readout.targetKind()));
+        }
+        return Component.translatable(readout.targetNameKey());
     }
 
     /**
@@ -568,6 +792,47 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
         }
         return new StationReadout(stationKey, nameKey, args, readout.group(), readout.mode(),
                 readout.followsTrigger());
+    }
+
+    private static List<StationFireControlReadout> normalizeFireControl(
+            @Nullable List<StationFireControlReadout> source) {
+        if (source == null || source.isEmpty()) {
+            return List.of();
+        }
+        List<StationFireControlReadout> result = new ArrayList<>(Math.min(source.size(), MAX_FIRE_CONTROL_STATIONS));
+        for (StationFireControlReadout readout : source) {
+            if (result.size() >= MAX_FIRE_CONTROL_STATIONS) {
+                break;
+            }
+            if (readout == null) {
+                continue;
+            }
+            result.add(sanitize(readout));
+        }
+        return List.copyOf(result);
+    }
+
+    private static StationFireControlReadout sanitize(StationFireControlReadout readout) {
+        String stationKey = truncateUtf8(readout.stationKey(), MAX_STATION_KEY_BYTES);
+        String nameKey = truncateUtf8(readout.nameKey(), MAX_NAME_KEY_BYTES);
+        List<String> args = readout.nameArgs();
+        List<String> boundedArgs = new ArrayList<>(args.size());
+        boolean argsChanged = false;
+        for (String arg : args) {
+            String bounded = truncateUtf8(arg, MAX_NAME_ARG_BYTES);
+            if (!bounded.equals(arg)) {
+                argsChanged = true;
+            }
+            boundedArgs.add(bounded);
+        }
+        String targetNameKey = truncateUtf8(readout.targetNameKey(), MAX_NAME_KEY_BYTES);
+        if (stationKey.equals(readout.stationKey()) && nameKey.equals(readout.nameKey()) && !argsChanged
+                && targetNameKey.equals(readout.targetNameKey())) {
+            return readout;
+        }
+        return new StationFireControlReadout(stationKey, nameKey, argsChanged ? boundedArgs : args,
+                readout.aimSource(), readout.triggerGroup(), readout.activationMode(), readout.admitted(),
+                readout.status(), readout.reason(), readout.targetKind(), targetNameKey, readout.trackState());
     }
 
     /** Truncates to at most {@code maxBytes} UTF-8 bytes without splitting a code point. */

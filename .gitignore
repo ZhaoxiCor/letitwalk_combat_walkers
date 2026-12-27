@@ -5,9 +5,10 @@ run/
 logs/
 *.log
 
-# Local test worlds and crash reports
+# Local test worlds, crash reports and pre-deployment jar backups
 run-data/
 crash-reports/
+deploy-backups/
 
 # IDE files
 .idea/

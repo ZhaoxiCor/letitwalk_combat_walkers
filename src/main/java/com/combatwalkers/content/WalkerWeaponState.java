@@ -28,6 +28,7 @@ public final class WalkerWeaponState {
     private static final String TAG_MOUNTED = "Mounted";
     private static final String TAG_CANNONS = "Cannons";
     private static final String TAG_ASSIGNMENT = "Assignment";
+    private static final String TAG_AIM_SOURCE = "AimSource";
     private static final String TAG_PROXY_POS = "ProxyPos";
     private static final String TAG_POS = "Pos";
     private static final String TAG_WEAPON = "Weapon";
@@ -193,7 +194,9 @@ public final class WalkerWeaponState {
     /**
      * Sparse per-mount cannon configuration (PLAN 4.3): an optional explicit
      * fire assignment (null means never configured, so the runtime default
-     * alternation applies) and an optional single-item ammo filter. Entries are
+     * alternation applies), an optional explicit aim source (null means an old
+     * save without the tag, which always resolves to follow-mouse, never to
+     * autonomous) and an optional single-item ammo filter. Entries are
      * keyed by the mount's plot-local block position, exactly like the CBC
      * mount block entity position and the mounted station id. The class is a
      * read-only view for callers: only {@link WalkerWeaponState} mutates it.
@@ -202,6 +205,8 @@ public final class WalkerWeaponState {
         private final BlockPos pos;
         @Nullable
         private FireAssignment assignment;
+        @Nullable
+        private AimSource aimSource;
         private ItemStack ammoFilter = ItemStack.EMPTY;
 
         private CannonEntry(BlockPos pos) {
@@ -218,13 +223,19 @@ public final class WalkerWeaponState {
             return assignment;
         }
 
+        /** Explicit saved aim source, or null when the old save had no such tag. */
+        @Nullable
+        public AimSource aimSource() {
+            return aimSource;
+        }
+
         /** Single-item copy of the ammo filter, or {@link ItemStack#EMPTY}. */
         public ItemStack ammoFilter() {
             return ammoFilter.copy();
         }
 
         private boolean isEmpty() {
-            return assignment == null && ammoFilter.isEmpty();
+            return assignment == null && aimSource == null && ammoFilter.isEmpty();
         }
     }
 
@@ -326,6 +337,18 @@ public final class WalkerWeaponState {
     }
 
     /**
+     * The explicit aim source saved for this mount position.
+     *
+     * @return the saved aim source, or null for an old save without the tag
+     *         (resolves to follow-mouse, never to autonomous)
+     */
+    @Nullable
+    public AimSource cannonAimSource(BlockPos pos) {
+        CannonEntry entry = cannons.get(pos);
+        return entry == null ? null : entry.aimSource;
+    }
+
+    /**
      * Stores or clears the explicit binding of one cannon mount. The value is
      * kept verbatim even when it is illegal for the mount's current family, so
      * a later model swap can restore the player's choice; the runtime resolves
@@ -351,6 +374,38 @@ public final class WalkerWeaponState {
             return false;
         }
         existing.assignment = assignment;
+        cannonConfigRevision++;
+        if (existing.isEmpty()) {
+            cannons.remove(existing.pos);
+        }
+        return true;
+    }
+
+    /**
+     * Stores or clears the explicit aim source of one cannon mount. The value
+     * is kept verbatim even when it is illegal for the mount's current family;
+     * the runtime resolves legality (big cannons only ever follow the mouse).
+     *
+     * @param aimSource the aim source to save, or null to clear the explicit value
+     * @return whether the stored configuration changed
+     */
+    public boolean setCannonAimSource(BlockPos pos, @Nullable AimSource aimSource) {
+        Objects.requireNonNull(pos, "pos");
+        CannonEntry existing = cannons.get(pos);
+        if (existing == null) {
+            if (aimSource == null) {
+                return false;
+            }
+            CannonEntry entry = new CannonEntry(pos.immutable());
+            entry.aimSource = aimSource;
+            cannons.put(entry.pos, entry);
+            cannonConfigRevision++;
+            return true;
+        }
+        if (existing.aimSource == aimSource) {
+            return false;
+        }
+        existing.aimSource = aimSource;
         cannonConfigRevision++;
         if (existing.isEmpty()) {
             cannons.remove(existing.pos);
@@ -400,7 +455,7 @@ public final class WalkerWeaponState {
     }
 
     /**
-     * Transient revision advanced whenever a cannon assignment or filter
+     * Transient revision advanced whenever a cannon assignment, aim source or filter
      * actually changes. Starts at zero after construction/load and is never
      * persisted; the armament coordinator watches it to rebuild mounted
      * stations. Reading this value is side-effect free because reading a
@@ -459,6 +514,9 @@ public final class WalkerWeaponState {
             tag.putLong(TAG_POS, entry.pos.asLong());
             if (entry.assignment != null) {
                 tag.putString(TAG_ASSIGNMENT, entry.assignment.serializedName());
+            }
+            if (entry.aimSource != null) {
+                tag.putString(TAG_AIM_SOURCE, entry.aimSource.serializedName());
             }
             putStack(tag, TAG_AMMO_FILTER, entry.ammoFilter, registries);
             cannonList.add(tag);
@@ -519,12 +577,17 @@ public final class WalkerWeaponState {
             BlockPos pos = BlockPos.of(tag.getLong(TAG_POS));
             FireAssignment assignment = tag.contains(TAG_ASSIGNMENT, Tag.TAG_STRING)
                     ? FireAssignment.byName(tag.getString(TAG_ASSIGNMENT)) : null;
+            // Old saves have no AimSource tag: aimSource stays null and the
+            // runtime resolves it to follow-mouse, never to autonomous.
+            AimSource aimSource = tag.contains(TAG_AIM_SOURCE, Tag.TAG_STRING)
+                    ? AimSource.byName(tag.getString(TAG_AIM_SOURCE)) : null;
             ItemStack filter = single(readStack(tag, TAG_AMMO_FILTER, registries));
-            if (assignment == null && filter.isEmpty()) {
+            if (assignment == null && aimSource == null && filter.isEmpty()) {
                 continue;
             }
             CannonEntry entry = new CannonEntry(pos);
             entry.assignment = assignment;
+            entry.aimSource = aimSource;
             entry.ammoFilter = filter;
             state.cannons.put(pos, entry);
         }

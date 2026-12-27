@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.armament.contract.StationReadout;
+import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
@@ -90,6 +91,7 @@ public final class CombatWalkerPilotHud {
     private static HandAmmoState rightAmmoKindState;
     private static List<StationReadout> followLeft = List.of();
     private static List<StationReadout> followRight = List.of();
+    private static List<StationFireControlReadout> fireControl = List.of();
 
     private static final int HAND_PANEL_W = 108;
     private static final int HAND_PANEL_H = 26;
@@ -124,6 +126,21 @@ public final class CombatWalkerPilotHud {
     private static final int FOLLOW_MORE_COLOR = 0xFFB7C7DB;
     private static final int FOLLOW_TOGGLE_GAP = 3;
     private static final int FOLLOW_CENTER_CLEARANCE = 20;
+    // Fire-control status panel (top-right): one station name row plus one
+    // state/target row. Text is read from the server's enum/key snapshot.
+    private static final int FC_PANEL_W = 236;
+    private static final int FC_MARGIN = 6;
+    private static final int FC_PADDING = 5;
+    private static final int FC_TITLE_H = 10;
+    private static final int FC_ROW_H = 10;
+    private static final float FC_TITLE_SCALE = 0.72F;
+    private static final float FC_TEXT_SCALE = 0.66F;
+    private static final int FC_TITLE_COLOR = 0xFF8FA9C4;
+    private static final int FC_NAME_COLOR = 0xFFDDEBFF;
+    private static final int FC_OK_COLOR = 0xFFB7F0C4;
+    private static final int FC_WARN_COLOR = 0xFFFFC857;
+    private static final int FC_BLOCK_COLOR = 0xFFFF8A8A;
+    private static final int FC_IDLE_COLOR = 0xFF9AA5B1;
     private static final String ELLIPSIS = "…";
 
     private static final int VERTICAL_BAR_LENGTH_SCALE = 18; // 1.8x in tenths
@@ -267,6 +284,7 @@ public final class CombatWalkerPilotHud {
         rightAmmoKindState = payload.right().ammoKindState();
         followLeft = payload.followLeft();
         followRight = payload.followRight();
+        fireControl = payload.fireControl();
     }
 
     /** Drops every field received through the armament HUD snapshot. */
@@ -278,6 +296,7 @@ public final class CombatWalkerPilotHud {
         rightAmmoKindState = null;
         followLeft = List.of();
         followRight = List.of();
+        fireControl = List.of();
     }
 
     /**
@@ -369,6 +388,7 @@ public final class CombatWalkerPilotHud {
                     "hud.letitwalk_combat_walkers.follow.left", followLeft);
             renderFollowerList(graphics, font, rightX, y, height, false,
                     "hud.letitwalk_combat_walkers.follow.right", followRight);
+            renderFireControlPanel(graphics, font, width, height);
         }
         renderHandWeaponPanel(graphics, font, leftX, y,
                 "hud.letitwalk_combat_walkers.hand_left",
@@ -436,6 +456,96 @@ public final class CombatWalkerPilotHud {
                     top + FOLLOW_TITLE_H + nameRows * FOLLOW_ROW_H, FOLLOW_ENTRY_SCALE, FOLLOW_LIST_W,
                     FOLLOW_MORE_COLOR, ELLIPSIS);
         }
+    }
+
+    /**
+     * Renders the read-only fire-control panel at the top-right corner. Every
+     * row comes from the server snapshot: station name, aim source, trigger
+     * binding, the server status/blocking reason, shared-track state and the
+     * assigned target category/name. The client only selects translation keys
+     * and never parses localized strings or guesses fire-control state.
+     */
+    private static void renderFireControlPanel(GuiGraphics graphics, Font font, int width, int height) {
+        if (fireControl.isEmpty()) {
+            return;
+        }
+        int panelW = Math.max(120, Math.min(FC_PANEL_W, width / 2 - 8));
+        int x = width - FC_MARGIN - panelW;
+        int top = FC_MARGIN;
+        int maxStations = Math.max(1,
+                (height - 2 * FC_MARGIN - 2 * FC_PADDING - FC_TITLE_H) / (2 * FC_ROW_H));
+        int total = fireControl.size();
+        boolean more = total > maxStations;
+        int shown = more ? maxStations - 1 : total;
+        int rows = shown * 2 + (more ? 1 : 0);
+        int panelH = 2 * FC_PADDING + FC_TITLE_H + rows * FC_ROW_H;
+
+        graphics.fill(x, top, x + panelW, top + panelH, 0xA610151C);
+        int border = 0xCC6B7C93;
+        graphics.fill(x, top, x + panelW, top + 1, border);
+        graphics.fill(x, top + panelH - 1, x + panelW, top + panelH, border);
+        graphics.fill(x, top, x + 1, top + panelH, border);
+        graphics.fill(x + panelW - 1, top, x + panelW, top + panelH, border);
+
+        String title = Component.translatable("hud.letitwalk_combat_walkers.fire_control.panel")
+                .getString();
+        drawScaledClipped(graphics, font, title, x + FC_PADDING, top + FC_PADDING, FC_TITLE_SCALE,
+                panelW - 2 * FC_PADDING, FC_TITLE_COLOR, ELLIPSIS);
+        int y = top + FC_PADDING + FC_TITLE_H;
+        int textW = panelW - 2 * FC_PADDING;
+        for (int i = 0; i < shown; i++) {
+            StationFireControlReadout station = fireControl.get(i);
+            String name = CombatWalkerArmamentHudPayload.fireControlDisplayName(station).getString();
+            String aim = Component.translatable(
+                    CombatWalkerArmamentHudPayload.fireControlAimLabelKey(station.aimSource())).getString();
+            String trigger = Component.translatable(
+                    CombatWalkerArmamentHudPayload.fireControlTriggerLabelKey(station.triggerGroup())).getString();
+            String line1 = "▸ " + name + " · " + aim + " · " + trigger;
+            drawScaledClipped(graphics, font, line1, x + FC_PADDING, y, FC_TEXT_SCALE, textW,
+                    FC_NAME_COLOR, ELLIPSIS);
+
+            String status = Component.translatable(
+                    CombatWalkerArmamentHudPayload.fireControlStatusKey(station)).getString();
+            String track = Component.translatable(
+                    CombatWalkerArmamentHudPayload.fireControlTrackLabelKey(station.trackState())).getString();
+            String target;
+            if (!station.hasTarget()) {
+                target = Component.translatable("hud.letitwalk_combat_walkers.target.none").getString();
+            } else {
+                String kind = Component.translatable(
+                        CombatWalkerArmamentHudPayload.fireControlTargetKindLabelKey(station.targetKind()))
+                        .getString();
+                String targetName = CombatWalkerArmamentHudPayload.fireControlTargetName(station).getString();
+                target = targetName.equals(kind) ? kind : kind + ": " + targetName;
+            }
+            String line2 = "  " + status + " · " + track + " · " + target;
+            drawScaledClipped(graphics, font, line2, x + FC_PADDING, y + FC_ROW_H, FC_TEXT_SCALE, textW,
+                    fireControlStatusColor(station), ELLIPSIS);
+            y += 2 * FC_ROW_H;
+        }
+        if (more) {
+            String moreText = Component.translatable("hud.letitwalk_combat_walkers.follow.more",
+                    total - shown).getString();
+            drawScaledClipped(graphics, font, moreText, x + FC_PADDING, y, FC_TEXT_SCALE, textW,
+                    FC_IDLE_COLOR, ELLIPSIS);
+        }
+    }
+
+    private static int fireControlStatusColor(StationFireControlReadout station) {
+        if (!station.admitted()) {
+            return FC_BLOCK_COLOR;
+        }
+        return switch (station.reason()) {
+            case NONE -> switch (station.status()) {
+                case ACTIVE, FIRED -> FC_OK_COLOR;
+                case BLOCKED -> FC_BLOCK_COLOR;
+                case RELOADING -> FC_WARN_COLOR;
+                case IDLE -> FC_IDLE_COLOR;
+            };
+            case RATE_LIMITED, WAITING_FOR_RELOAD, NOT_ALIGNED, COOLDOWN, TRIGGER_INACTIVE, SAFETY_LOCKED ->
+                    FC_WARN_COLOR;
+            default -> FC_BLOCK_COLOR;
+        };
     }
 
     private static void renderHandWeaponPanel(GuiGraphics graphics, Font font, int x, int y,

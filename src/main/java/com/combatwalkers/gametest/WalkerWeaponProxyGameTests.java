@@ -3,6 +3,7 @@ package com.combatwalkers.gametest;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
@@ -864,8 +865,9 @@ public final class WalkerWeaponProxyGameTests {
     /**
      * S3 fire-binding cycle matrix through the server-authoritative menu buttons:
      * page ids 0/1, forward ids 10..17, backward ids 20..27, illegal ids and
-     * empty rows. Autocannons only ever reach FOLLOW_LEFT/RIGHT and
-     * AUTONOMOUS_1..4; big cannons only FOLLOW_LEFT/RIGHT and FIRE_GROUP_1..4.
+     * empty rows, plus the aim-source axis buttons. Autocannons reach all ten
+     * trigger bindings; big cannons reach FOLLOW_LEFT/RIGHT and AUTONOMOUS_1..4.
+     * Aim sources: autocannons FOLLOW_MOUSE/AUTONOMOUS, big cannons FOLLOW_MOUSE only.
      */
     @GameTest(template = "chair_test", batch = "weapon_proxy")
     public static void weaponProxyCannonButtonsCycleLegalBindings(GameTestHelper h) {
@@ -888,7 +890,7 @@ public final class WalkerWeaponProxyGameTests {
             h.fail("button 1 must select the cannon page");
             return;
         }
-        for (int invalid : new int[]{-1, 2, 3, 9, 18, 19, 28, 29, 30, 99}) {
+        for (int invalid : new int[]{-1, 2, 3, 9, 18, 19, 28, 29, 38, 39, 48, 99}) {
             if (menu.clickMenuButton(player, invalid) || menu.activePage() != CombatWalkerWeaponProxyMenu.PAGE_CANNONS
                     || !state.cannonAmmoFilter(autoMount).isEmpty() || state.cannonAssignment(autoMount) != null) {
                 h.fail("invalid menu button id " + invalid + " must return false without side effects");
@@ -899,7 +901,9 @@ public final class WalkerWeaponProxyGameTests {
         long revisionBefore = state.cannonConfigRevision();
         for (int row = 2; row < CombatWalkerWeaponProxyMenu.MAX_CANNONS; row++) {
             if (menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_FORWARD_BASE + row)
-                    || menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + row)) {
+                    || menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + row)
+                    || menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + row)
+                    || menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE + row)) {
                 h.fail("cycle button for empty cannon row " + row + " must return false");
                 return;
             }
@@ -916,10 +920,11 @@ public final class WalkerWeaponProxyGameTests {
             return;
         }
 
-        // Autocannon forward: FOLLOW_LEFT -> FOLLOW_RIGHT -> AUTONOMOUS_1..4 -> FOLLOW_LEFT.
+        // Autocannon forward: FOLLOW_LEFT -> FOLLOW_RIGHT -> AUTONOMOUS_1..4 -> FIRE_GROUP_1..4 -> FOLLOW_LEFT.
         FireAssignment[] autoForward = {FireAssignment.FOLLOW_RIGHT, FireAssignment.AUTONOMOUS_1,
                 FireAssignment.AUTONOMOUS_2, FireAssignment.AUTONOMOUS_3, FireAssignment.AUTONOMOUS_4,
-                FireAssignment.FOLLOW_LEFT};
+                FireAssignment.FIRE_GROUP_1, FireAssignment.FIRE_GROUP_2, FireAssignment.FIRE_GROUP_3,
+                FireAssignment.FIRE_GROUP_4, FireAssignment.FOLLOW_LEFT};
         for (FireAssignment expected : autoForward) {
             long before = state.cannonConfigRevision();
             FireAssignment previous = menu.cannonAt(0).effectiveAssignment();
@@ -938,10 +943,6 @@ public final class WalkerWeaponProxyGameTests {
                 h.fail("autonomous binding " + expected + " must map to its AUTONOMOUS_n trigger group");
                 return;
             }
-            if (expected.isFireGroup()) {
-                h.fail("autocannon cycle produced a big-cannon-only binding: " + expected);
-                return;
-            }
         }
         // Big row untouched by autocannon cycles.
         if (state.cannonAssignment(bigMount) != null
@@ -949,24 +950,26 @@ public final class WalkerWeaponProxyGameTests {
             h.fail("cycling the autocannon row changed the big cannon row");
             return;
         }
-        // Autocannon backward: FOLLOW_LEFT -> AUTONOMOUS_4 -> ... -> FOLLOW_RIGHT -> FOLLOW_LEFT.
-        FireAssignment[] autoBackward = {FireAssignment.AUTONOMOUS_4, FireAssignment.AUTONOMOUS_3,
+        // Autocannon backward: FOLLOW_LEFT -> FIRE_GROUP_4 -> ... -> FOLLOW_RIGHT -> FOLLOW_LEFT.
+        FireAssignment[] autoBackward = {FireAssignment.FIRE_GROUP_4, FireAssignment.FIRE_GROUP_3,
+                FireAssignment.FIRE_GROUP_2, FireAssignment.FIRE_GROUP_1, FireAssignment.AUTONOMOUS_4,
+                FireAssignment.AUTONOMOUS_3,
                 FireAssignment.AUTONOMOUS_2, FireAssignment.AUTONOMOUS_1, FireAssignment.FOLLOW_RIGHT,
                 FireAssignment.FOLLOW_LEFT};
         for (FireAssignment expected : autoBackward) {
             if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE)
                     || state.cannonAssignment(autoMount) != expected
                     || menu.cannonAt(0).effectiveAssignment() != expected
-                    || !expected.isAllowedFor(CannonMountInfo.Family.AUTOCANNON) || expected.isFireGroup()) {
+                    || !expected.isAllowedFor(CannonMountInfo.Family.AUTOCANNON)) {
                 h.fail("autocannon backward cycle mismatch: expected " + expected + " got saved="
                         + state.cannonAssignment(autoMount) + " effective=" + menu.cannonAt(0).effectiveAssignment());
                 return;
             }
         }
 
-        // Big cannon forward: FOLLOW_RIGHT -> FIRE_GROUP_1..4 -> FOLLOW_LEFT -> FOLLOW_RIGHT.
-        FireAssignment[] bigForward = {FireAssignment.FIRE_GROUP_1, FireAssignment.FIRE_GROUP_2,
-                FireAssignment.FIRE_GROUP_3, FireAssignment.FIRE_GROUP_4, FireAssignment.FOLLOW_LEFT,
+        // Big cannon forward: FOLLOW_RIGHT -> AUTONOMOUS_1..4 -> FOLLOW_LEFT -> FOLLOW_RIGHT.
+        FireAssignment[] bigForward = {FireAssignment.AUTONOMOUS_1, FireAssignment.AUTONOMOUS_2,
+                FireAssignment.AUTONOMOUS_3, FireAssignment.AUTONOMOUS_4, FireAssignment.FOLLOW_LEFT,
                 FireAssignment.FOLLOW_RIGHT};
         for (FireAssignment expected : bigForward) {
             long before = state.cannonConfigRevision();
@@ -975,7 +978,7 @@ public final class WalkerWeaponProxyGameTests {
                     || state.cannonAssignment(bigMount) != expected
                     || state.cannonConfigRevision() != before + 1
                     || menu.cannonAt(1).effectiveAssignment() != expected
-                    || !expected.isAllowedFor(CannonMountInfo.Family.BIG_CANNON) || expected.isAuto()
+                    || !expected.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)
                     || !menu.cannonAt(1).equals(bigRow.withAssignment(expected))
                     || menu.cannonAt(1).effectiveAssignment() == previous) {
                 h.fail("big cannon forward cycle mismatch: expected " + expected + " got saved="
@@ -993,25 +996,59 @@ public final class WalkerWeaponProxyGameTests {
             h.fail("cycling the big cannon row changed the autocannon row");
             return;
         }
-        // Big cannon backward through the canonical order [FOLLOW_LEFT, FOLLOW_RIGHT, FIRE_GROUP_1..4]:
-        // FOLLOW_RIGHT -> FOLLOW_LEFT -> FIRE_GROUP_4 -> ... -> FIRE_GROUP_1 -> FOLLOW_RIGHT.
-        FireAssignment[] bigBackward = {FireAssignment.FOLLOW_LEFT, FireAssignment.FIRE_GROUP_4,
-                FireAssignment.FIRE_GROUP_3, FireAssignment.FIRE_GROUP_2, FireAssignment.FIRE_GROUP_1,
+        // Big cannon backward through [FOLLOW_LEFT, FOLLOW_RIGHT, AUTONOMOUS_1..4]:
+        // FOLLOW_RIGHT -> FOLLOW_LEFT -> AUTONOMOUS_4 -> ... -> AUTONOMOUS_1 -> FOLLOW_RIGHT.
+        FireAssignment[] bigBackward = {FireAssignment.FOLLOW_LEFT, FireAssignment.AUTONOMOUS_4,
+                FireAssignment.AUTONOMOUS_3, FireAssignment.AUTONOMOUS_2, FireAssignment.AUTONOMOUS_1,
                 FireAssignment.FOLLOW_RIGHT};
         for (FireAssignment expected : bigBackward) {
             if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_CYCLE_BACKWARD_BASE + 1)
                     || state.cannonAssignment(bigMount) != expected
                     || menu.cannonAt(1).effectiveAssignment() != expected
-                    || !expected.isAllowedFor(CannonMountInfo.Family.BIG_CANNON) || expected.isAuto()) {
+                    || !expected.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)) {
                 h.fail("big cannon backward cycle mismatch: expected " + expected + " got saved="
                         + state.cannonAssignment(bigMount) + " effective=" + menu.cannonAt(1).effectiveAssignment());
                 return;
             }
         }
 
+        // Aim-source axis: autocannon toggles FOLLOW_MOUSE <-> AUTONOMOUS; big cannon is fixed.
+        long aimRevisionBefore = state.cannonConfigRevision();
+        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE)
+                || state.cannonAimSource(autoMount) != AimSource.AUTONOMOUS
+                || state.cannonConfigRevision() != aimRevisionBefore + 1
+                || menu.cannonAt(0).aimSource() != AimSource.AUTONOMOUS) {
+            h.fail("aim forward must save AUTONOMOUS on the autocannon row: " + state.cannonAimSource(autoMount));
+            return;
+        }
+        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE)
+                || state.cannonAimSource(autoMount) != AimSource.FOLLOW_MOUSE
+                || menu.cannonAt(0).aimSource() != AimSource.FOLLOW_MOUSE) {
+            h.fail("aim backward must cycle AUTONOMOUS back to FOLLOW_MOUSE");
+            return;
+        }
+        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_BACKWARD_BASE)
+                || state.cannonAimSource(autoMount) != AimSource.AUTONOMOUS
+                || menu.cannonAt(0).aimSource() != AimSource.AUTONOMOUS) {
+            h.fail("aim backward from FOLLOW_MOUSE must wrap to AUTONOMOUS");
+            return;
+        }
+        // Autocannon trigger cycling must not disturb the saved aim source.
+        if (state.cannonAimSource(autoMount) != AimSource.AUTONOMOUS) {
+            h.fail("aim source was disturbed by trigger cycling");
+            return;
+        }
+        long bigAimRevision = state.cannonConfigRevision();
+        if (!menu.clickMenuButton(player, CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + 1)
+                || state.cannonAimSource(bigMount) != null
+                || state.cannonConfigRevision() != bigAimRevision
+                || menu.cannonAt(1).aimSource() != AimSource.FOLLOW_MOUSE) {
+            h.fail("big cannon aim-source button must be a side-effect-free no-op (FOLLOW_MOUSE only)");
+            return;
+        }
         // An illegal saved value is never a cycle start or result: cycling starts from the effective legal binding.
         state.setCannonAssignment(autoMount, FireAssignment.FIRE_GROUP_2);
-        state.setCannonAssignment(bigMount, FireAssignment.AUTONOMOUS_3);
+        state.setCannonAssignment(bigMount, FireAssignment.FIRE_GROUP_2);
         CombatWalkerWeaponProxyMenu fallbackMenu = new CombatWalkerWeaponProxyMenu(43, player.getInventory(),
                 proxyPos, null, null, List.of(),
                 List.of(syntheticAutocannon(autoMount, FireAssignment.FOLLOW_LEFT),
@@ -1026,14 +1063,15 @@ public final class WalkerWeaponProxyGameTests {
         fallbackMenu.applyCannonLayout(List.of(syntheticAutocannon(autoMount, FireAssignment.FOLLOW_LEFT),
                 syntheticBigCannon(bigMount, FireAssignment.FOLLOW_RIGHT)));
         if (!fallbackMenu.clickMenuButton(player, 20)
-                || state.cannonAssignment(autoMount) != FireAssignment.AUTONOMOUS_4) {
-            h.fail("backward cycle from an illegal saved binding must wrap to AUTONOMOUS_4, got "
+                || state.cannonAssignment(autoMount) != FireAssignment.FIRE_GROUP_4) {
+            h.fail("backward cycle from FOLLOW_LEFT must wrap to FIRE_GROUP_4, got "
                     + state.cannonAssignment(autoMount));
             return;
         }
         if (!fallbackMenu.clickMenuButton(player, 11)
-                || state.cannonAssignment(bigMount) != FireAssignment.FIRE_GROUP_1) {
-            h.fail("big cannon cycle from an illegal saved binding must start at the effective FOLLOW_RIGHT, got "
+                || state.cannonAssignment(bigMount) != FireAssignment.AUTONOMOUS_1
+                || state.cannonAssignment(bigMount).isFireGroup()) {
+            h.fail("big cannon cycle from an illegal FIRE_GROUP saved binding must start at the effective FOLLOW_RIGHT, got "
                     + state.cannonAssignment(bigMount));
             return;
         }
@@ -1074,8 +1112,10 @@ public final class WalkerWeaponProxyGameTests {
                         : cbcId(i == 0 ? "cast_iron" : i == 2 ? "bronze" : "steel");
                 FireAssignment assignment = i == 0 ? FireAssignment.FOLLOW_LEFT
                         : i == 2 ? FireAssignment.FOLLOW_RIGHT : FireAssignment.byWireId(10 + (i % 4));
+                AimSource aimSource = i == 0 || i == 4 ? AimSource.AUTONOMOUS : AimSource.FOLLOW_MOUSE;
                 rows.add(new CannonMountInfo(pos, CannonMountInfo.Family.AUTOCANNON, material,
-                        1 + i, 0, 0, 1, i, CannonMountInfo.BreechKind.AUTOCANNON, false, assignment, filter));
+                        1 + i, 0, 0, 1, i, CannonMountInfo.BreechKind.AUTOCANNON, false, assignment, filter,
+                        aimSource));
             } else {
                 ItemStack filter = ItemStack.EMPTY;
                 if (i == 3) {
@@ -1090,7 +1130,7 @@ public final class WalkerWeaponProxyGameTests {
                 CannonMountInfo.BreechKind kind = i == 1 ? CannonMountInfo.BreechKind.QUICKFIRING
                         : i == 3 ? CannonMountInfo.BreechKind.SLIDING
                         : i == 5 ? CannonMountInfo.BreechKind.SCREW : CannonMountInfo.BreechKind.UNKNOWN;
-                FireAssignment assignment = i == 1 ? FireAssignment.FOLLOW_RIGHT : FireAssignment.byWireId(20 + (i % 4));
+                FireAssignment assignment = i == 1 ? FireAssignment.FOLLOW_RIGHT : FireAssignment.byWireId(10 + (i % 4));
                 rows.add(new CannonMountInfo(pos, CannonMountInfo.Family.BIG_CANNON, material,
                         2 + i, 1 + i, i % 3, 1, 0, kind, i == 1 || i == 3, assignment, filter));
             }
@@ -1115,6 +1155,7 @@ public final class WalkerWeaponProxyGameTests {
                     || got.breechCount() != want.breechCount() || got.recoilSpringCount() != want.recoilSpringCount()
                     || got.breechKind() != want.breechKind() || got.autoLoadable() != want.autoLoadable()
                     || got.effectiveAssignment() != want.effectiveAssignment()
+                    || got.aimSource() != want.aimSource()
                     || !ItemStack.matches(got.ammoFilter(), want.ammoFilter())
                     || got.ammoFilter().getCount() != want.ammoFilter().getCount()
                     || (want.ammoFilter().isEmpty() != got.ammoFilter().isEmpty())) {
@@ -1298,7 +1339,7 @@ public final class WalkerWeaponProxyGameTests {
 
         // Client apply gating: only the menu showing the payload's proxy accepts the list.
         List<CannonMountInfo> replacement = List.of(syntheticAutocannon(autoMount, FireAssignment.AUTONOMOUS_2),
-                syntheticBigCannon(bigMount, FireAssignment.FIRE_GROUP_3));
+                syntheticBigCannon(bigMount, FireAssignment.AUTONOMOUS_3));
         if (CombatWalkerWeaponProxyMenu.acceptCannonLayout(p3, proxyA, replacement)
                 || !menuB.cannons().equals(initialB)
                 || CombatWalkerWeaponProxyMenu.acceptCannonLayout(null, proxyA, replacement)) {
