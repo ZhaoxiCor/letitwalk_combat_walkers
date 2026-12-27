@@ -39,14 +39,18 @@ import java.util.function.BiConsumer;
  * while a weapon is gripped. Mounted weapon section: one ghost ammo mark slot
  * per discovered torso/limb mounted weapon. Player inventory slots follow.
  *
- * <p>Cannon page (PLAN 7.3 / S3): the legacy slots 0..{@link #CANNON_SLOT_START}-1
- * keep their exact indices and coordinates. Appended after the player
- * inventory are {@link #MAX_CANNONS} ghost cannon ammo filter slots
- * ({@link #CANNON_SLOT_START}..{@link #TOTAL_SLOTS}-1). Those are only active
- * on {@link #PAGE_CANNONS}; the legacy slots are only active on
- * {@link #PAGE_HANDS}. The active page is server authoritative and synced
- * through a menu data slot; page and binding changes travel back through the
- * vanilla menu-button packet ({@link #clickMenuButton}).</p>
+ * <p>Unified page: the client shows hands, mounted weapons and cannon mounts
+ * together in one scrollable list. Slots 0..{@link #CANNON_SLOT_START}-1 keep
+ * their exact indices; appended after the player inventory are
+ * {@link #MAX_CANNONS} ghost cannon projectile filter slots
+ * ({@link #CANNON_SLOT_START}..{@link #CANNON_PROPELLANT_SLOT_START}-1) and
+ * {@link #MAX_CANNONS} ghost big-cannon propellant filter slots
+ * ({@link #CANNON_PROPELLANT_SLOT_START}..{@link #TOTAL_SLOTS}-1). Every slot
+ * whose hand exists, whose weapon is gripped or whose cannon row exists (and
+ * whose family supports that filter) is active at the same time, regardless
+ * of where the client has scrolled its list. Binding
+ * changes travel back through the vanilla menu-button packet
+ * ({@link #clickMenuButton}).</p>
  */
 public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static final int MAX_HANDS = 2;
@@ -62,34 +66,34 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
      * index: 0..3 hands, 4..11 mounted marks, 12..47 player inventory.
      */
     public static final int CANNON_SLOT_START = PLAYER_SLOT_START + 36;
-    /** Total number of menu slots: legacy slots plus {@link #MAX_CANNONS} cannon filter slots. */
-    public static final int TOTAL_SLOTS = CANNON_SLOT_START + MAX_CANNONS;
+    /** First big-cannon propellant filter slot, appended after the projectile filter slots. */
+    public static final int CANNON_PROPELLANT_SLOT_START = CANNON_SLOT_START + MAX_CANNONS;
+    /** Total number of menu slots: legacy + projectile filter slots + propellant filter slots. */
+    public static final int TOTAL_SLOTS = CANNON_PROPELLANT_SLOT_START + MAX_CANNONS;
 
-    public static final int HAND_ROW_START_Y = 40;
-    public static final int HAND_ROW_HEIGHT = 32;
-    public static final int HAND_SLOT_Y_OFFSET = 11;
+    public static final int HAND_ROW_START_Y = 36;
+    public static final int HAND_ROW_HEIGHT = 30;
+    public static final int HAND_SLOT_Y_OFFSET = 10;
     public static final int WEAPON_SLOT_X = 16;
     public static final int HAND_AMMO_SLOT_X = 64;
-    public static final int MOUNTED_ROW_START_Y = 122;
+    /** Nominal first-page row top; the screen repositions visible rows while paging. */
+    public static final int MOUNTED_ROW_START_Y = 120;
     public static final int MOUNTED_ROW_HEIGHT = 20;
     public static final int MOUNTED_SLOT_Y_OFFSET = 1;
     public static final int MOUNTED_AMMO_SLOT_X = 168;
     public static final int PLAYER_SLOT_X = 284;
-    public static final int PLAYER_MAIN_Y = 254;
-    public static final int PLAYER_HOTBAR_Y = 312;
+    public static final int PLAYER_MAIN_Y = 164;
+    public static final int PLAYER_HOTBAR_Y = 222;
     public static final int CANNON_AMMO_SLOT_X = 244;
-    public static final int CANNON_ROW_START_Y = 64;
+    /** Big-cannon propellant filter sits immediately left of the projectile filter. */
+    public static final int CANNON_PROPELLANT_SLOT_X = CANNON_AMMO_SLOT_X - 22;
+    /** Nominal first-page row top; the screen repositions visible rows while paging. */
+    public static final int CANNON_ROW_START_Y = 120;
     public static final int CANNON_ROW_HEIGHT = 30;
     public static final int CANNON_SLOT_Y_OFFSET = 7;
+    /** Client-side parking coordinate for lower-list slots not on the current page. */
+    public static final int HIDDEN_SLOT_COORD = -1000;
 
-    /** Legacy hands + mounted page. */
-    public static final int PAGE_HANDS = 0;
-    /** Cannon mounts page. */
-    public static final int PAGE_CANNONS = 1;
-    public static final int PAGE_COUNT = 2;
-    /** Menu button ids understood by {@link #clickMenuButton(Player, int)}. */
-    public static final int BUTTON_PAGE_HANDS = 0;
-    public static final int BUTTON_PAGE_CANNONS = 1;
     /** Buttons {@code 10..17}: cycle row 0..7 forward through legal bindings. */
     public static final int BUTTON_CYCLE_FORWARD_BASE = 10;
     /** Buttons {@code 20..27}: cycle row 0..7 backward through legal bindings. */
@@ -98,10 +102,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static final int BUTTON_AIM_FORWARD_BASE = 30;
     /** Buttons {@code 40..47}: cycle row 0..7 backward through legal aim sources. */
     public static final int BUTTON_AIM_BACKWARD_BASE = 40;
-    /** Menu data slot indices synced server -&gt; client. */
-    public static final int DATA_ACTIVE_PAGE = 0;
-    public static final int DATA_TOTAL_CANNONS = 1;
-    public static final int DATA_SLOT_COUNT = 2;
+    /** Menu data slot index synced server -&gt; client. */
+    public static final int DATA_TOTAL_CANNONS = 0;
+    public static final int DATA_SLOT_COUNT = 1;
 
     public enum HandField {
         WEAPON,
@@ -123,8 +126,6 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     private WalkerWeaponState serverState;
     private long structureSignature = Long.MIN_VALUE;
     private int layoutScanTicker;
-    /** Server-authoritative page; on the client updated from the menu data slot. */
-    private int activePage = PAGE_HANDS;
     /** Number of assembled mounts discovered by the server (may exceed {@link #MAX_CANNONS}). */
     private int totalCannons;
     /** Cannon config revision the current list was built from (server side). */
@@ -194,17 +195,6 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         addDataSlot(new DataSlot() {
             @Override
             public int get() {
-                return activePage;
-            }
-
-            @Override
-            public void set(int value) {
-                activePage = value == PAGE_CANNONS ? PAGE_CANNONS : PAGE_HANDS;
-            }
-        });
-        addDataSlot(new DataSlot() {
-            @Override
-            public int get() {
                 return totalCannons;
             }
 
@@ -239,6 +229,11 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             int rowY = CANNON_ROW_START_Y + cannonIndex * CANNON_ROW_HEIGHT + CANNON_SLOT_Y_OFFSET;
             addSlot(createCannonSlot(cannonIndex, CANNON_AMMO_SLOT_X, rowY));
         }
+        // Appended ghost big-cannon propellant filter slots.
+        for (int cannonIndex = 0; cannonIndex < MAX_CANNONS; cannonIndex++) {
+            int rowY = CANNON_ROW_START_Y + cannonIndex * CANNON_ROW_HEIGHT + CANNON_SLOT_Y_OFFSET;
+            addSlot(createCannonPropellantSlot(cannonIndex, CANNON_PROPELLANT_SLOT_X, rowY));
+        }
     }
 
     private Slot createHandSlot(int handIndex, HandField field, int x, int y) {
@@ -260,9 +255,16 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
     private Slot createCannonSlot(int cannonIndex, int x, int y) {
         Container container = serverSide
-                ? new CannonFilterSlotContainer(cannonIndex)
+                ? new CannonFilterSlotContainer(cannonIndex, false)
                 : new SimpleContainer(1);
         return new CannonAmmoFilterSlot(container, cannonIndex, x, y);
+    }
+
+    private Slot createCannonPropellantSlot(int cannonIndex, int x, int y) {
+        Container container = serverSide
+                ? new CannonFilterSlotContainer(cannonIndex, true)
+                : new SimpleContainer(1);
+        return new CannonPropellantFilterSlot(container, cannonIndex, x, y);
     }
 
     public static void open(ServerLevel level, ServerPlayer player, BlockPos pos) {
@@ -491,9 +493,101 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         mountedWeapons.addAll(mounted);
     }
 
-    /** Server-authoritative active page ({@link #PAGE_HANDS} or {@link #PAGE_CANNONS}). */
-    public int activePage() {
-        return activePage;
+    /**
+     * Client-only viewport placement for the single scrollable list that holds
+     * hands, mounted weapons and cannon mounts. Vanilla {@code Slot.x}/{@code
+     * Slot.y} are final, so the client menu swaps slot objects for equivalents
+     * carrying the new coordinates. Each replacement reuses the original
+     * slot's container and absolute index, and a slot is only rebuilt when its
+     * position actually changes. Server-side menus keep their construction
+     * geometry and are untouched.
+     *
+     * <p>All visible ammo filter slots (hands, mounted weapons and cannons)
+     * share one right-hand column; hand weapon slots stay in the left column.</p>
+     *
+     * @param handWeaponYs desired y for each hand weapon slot, or
+     *                     {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param handFilterYs desired y for each hand ammo filter slot, or
+     *                     {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param mountedSlotYs desired y for each mounted filter slot, or
+     *                      {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param cannonSlotYs  desired y for each cannon projectile filter slot, or
+     *                      {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param cannonPropellantSlotYs desired y for each big-cannon propellant
+     *                               filter slot, or {@link #HIDDEN_SLOT_COORD}
+     */
+    public void layoutClientSlots(int[] handWeaponYs, int[] handFilterYs,
+                                  int[] mountedSlotYs, int[] cannonSlotYs,
+                                  int[] cannonPropellantSlotYs) {
+        if (serverSide) {
+            return;
+        }
+        Objects.requireNonNull(handWeaponYs, "handWeaponYs");
+        Objects.requireNonNull(handFilterYs, "handFilterYs");
+        Objects.requireNonNull(mountedSlotYs, "mountedSlotYs");
+        Objects.requireNonNull(cannonSlotYs, "cannonSlotYs");
+        Objects.requireNonNull(cannonPropellantSlotYs, "cannonPropellantSlotYs");
+        if (handWeaponYs.length != MAX_HANDS || handFilterYs.length != MAX_HANDS
+                || mountedSlotYs.length != MAX_MOUNTED_WEAPONS || cannonSlotYs.length != MAX_CANNONS
+                || cannonPropellantSlotYs.length != MAX_CANNONS) {
+            throw new IllegalArgumentException("unified-list layout length mismatch");
+        }
+        for (int i = 0; i < MAX_HANDS; i++) {
+            int weaponIndex = i * SLOTS_PER_HAND;
+            relocateHandSlot(weaponIndex, i, HandField.WEAPON, handWeaponYs[i]);
+            relocateHandSlot(weaponIndex + 1, i, HandField.AMMO_MARK, handFilterYs[i]);
+        }
+        for (int i = 0; i < MAX_MOUNTED_WEAPONS; i++) {
+            int slotIndex = MOUNTED_SLOT_START + i;
+            int y = mountedSlotYs[i];
+            int x = y < 0 ? HIDDEN_SLOT_COORD : CANNON_AMMO_SLOT_X;
+            Slot current = this.slots.get(slotIndex);
+            if (current.x == x && current.y == y) {
+                continue;
+            }
+            MountedAmmoMarkSlot replacement = new MountedAmmoMarkSlot(current.container, i, x, y);
+            replacement.index = current.index;
+            this.slots.set(slotIndex, replacement);
+        }
+        for (int i = 0; i < MAX_CANNONS; i++) {
+            int slotIndex = CANNON_SLOT_START + i;
+            int y = cannonSlotYs[i];
+            int x = y < 0 ? HIDDEN_SLOT_COORD : CANNON_AMMO_SLOT_X;
+            Slot current = this.slots.get(slotIndex);
+            if (current.x == x && current.y == y) {
+                continue;
+            }
+            CannonAmmoFilterSlot replacement = new CannonAmmoFilterSlot(current.container, i, x, y);
+            replacement.index = current.index;
+            this.slots.set(slotIndex, replacement);
+        }
+        for (int i = 0; i < MAX_CANNONS; i++) {
+            int slotIndex = CANNON_PROPELLANT_SLOT_START + i;
+            int y = cannonPropellantSlotYs[i];
+            int x = y < 0 ? HIDDEN_SLOT_COORD : CANNON_PROPELLANT_SLOT_X;
+            Slot current = this.slots.get(slotIndex);
+            if (current.x == x && current.y == y) {
+                continue;
+            }
+            CannonPropellantFilterSlot replacement = new CannonPropellantFilterSlot(current.container, i, x, y);
+            replacement.index = current.index;
+            this.slots.set(slotIndex, replacement);
+        }
+    }
+
+    private void relocateHandSlot(int slotIndex, int handIndex, HandField field, int y) {
+        int x = y < 0 ? HIDDEN_SLOT_COORD
+                : field == HandField.WEAPON ? WEAPON_SLOT_X : CANNON_AMMO_SLOT_X;
+        Slot current = this.slots.get(slotIndex);
+        if (current.x == x && current.y == y) {
+            return;
+        }
+        Slot replacement = switch (field) {
+            case WEAPON -> new HandWeaponSlot(current.container, handIndex, x, y);
+            case AMMO_MARK -> new HandAmmoMarkSlot(current.container, handIndex, x, y);
+        };
+        replacement.index = current.index;
+        this.slots.set(slotIndex, replacement);
     }
 
     /** Number of cannon rows currently displayed (at most {@link #MAX_CANNONS}). */
@@ -538,10 +632,33 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     @Override
     public void clicked(int slotId, int button, ClickType clickType, Player player) {
         Slot slot = slotId >= 0 && slotId < this.slots.size() ? this.slots.get(slotId) : null;
-        // Slots hidden by the current page, missing hands/weapons or empty rows
-        // never accept clicks, even if a client skips the screen and targets
-        // their index directly.
+        // Slots for missing hands/weapons or empty rows never accept clicks,
+        // even if a client skips the screen and targets their index directly.
         if (slot != null && !slot.isActive()) {
+            return;
+        }
+        if (slot instanceof CannonPropellantFilterSlot propellantSlot) {
+            if (clickType == ClickType.PICKUP && !player.level().isClientSide && serverState != null
+                    && player.level() instanceof ServerLevel level) {
+                CannonMountInfo info = cannonAt(propellantSlot.cannonIndex);
+                if (info != null && info.family() == CannonMountInfo.Family.BIG_CANNON) {
+                    // Ghost propellant filter: the cursor is only read, never consumed.
+                    ItemStack carried = getCarried();
+                    ItemStack next = button == 1 || carried.isEmpty()
+                            ? ItemStack.EMPTY : carried.copyWithCount(1);
+                    if (next.isEmpty() || ArmamentStations.isValidCannonPropellant(info, next)) {
+                        if (serverState.setCannonPropellantFilter(info.mountPos(), next)) {
+                            if (serverCore != null) {
+                                serverCore.setChanged();
+                            }
+                            broadcastChanges();
+                            List<CannonMountInfo> updated = new ArrayList<>(cannons);
+                            updated.set(propellantSlot.cannonIndex, info.withPropellantFilter(next));
+                            publishCannonLayout(level, serverState, proxyPos, updated, totalCannonCount(), this);
+                        }
+                    }
+                }
+            }
             return;
         }
         if (slot instanceof CannonAmmoFilterSlot filterSlot) {
@@ -612,9 +729,8 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     }
 
     /**
-     * Server-authoritative menu buttons (vanilla {@code ServerboundContainerButtonClickPacket}):
+     * Menu buttons (vanilla {@code ServerboundContainerButtonClickPacket}):
      * <ul>
-     *     <li>{@code 0}/{@code 1}: switch {@link #activePage()};</li>
      *     <li>{@code 10..17}: cycle cannon row {@code id - 10} forward through the
      *     family's legal {@link FireAssignment}s;</li>
      *     <li>{@code 20..27}: cycle cannon row {@code id - 20} backward;</li>
@@ -630,11 +746,6 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
      */
     @Override
     public boolean clickMenuButton(Player player, int id) {
-        if (id == BUTTON_PAGE_HANDS || id == BUTTON_PAGE_CANNONS) {
-            activePage = id == BUTTON_PAGE_CANNONS ? PAGE_CANNONS : PAGE_HANDS;
-            broadcastChanges();
-            return true;
-        }
         boolean forward;
         int index;
         boolean aimSourceAxis = false;
@@ -713,8 +824,8 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             }
         } else {
             boolean moved = false;
-            // Equipping a firearm into a hand is only possible while the hands page is active.
-            if (activePage == PAGE_HANDS && WalkerWeaponRules.isFirearm(stack)) {
+            // The unified page always exposes the hand weapon slots.
+            if (WalkerWeaponRules.isFirearm(stack)) {
                 for (int i = 0; i < MAX_HANDS; i++) {
                     int weaponSlotIndex = i * SLOTS_PER_HAND;
                     Slot weaponSlot = this.slots.get(weaponSlotIndex);
@@ -780,7 +891,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            return activePage == PAGE_HANDS && isActiveHand(handIndex);
+            return isActiveHand(handIndex);
         }
 
         @Override
@@ -809,7 +920,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            return activePage == PAGE_HANDS && isActiveHand(handIndex) && hasHandWeapon(handIndex);
+            return isActiveHand(handIndex) && hasHandWeapon(handIndex);
         }
 
         @Override
@@ -838,7 +949,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            return activePage == PAGE_HANDS && mountedAt(mountedIndex) != null;
+            return mountedAt(mountedIndex) != null;
         }
 
         @Override
@@ -860,9 +971,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     /**
      * Ghost cannon ammo filter slot (appended, indices
      * {@link #CANNON_SLOT_START}..{@link #TOTAL_SLOTS}-1). Only active on the
-     * cannon page while the corresponding row exists. It can never be placed
-     * into or picked from; clicks are handled by the menu's {@code clicked}
-     * override which only reads the carried cursor stack.
+     * corresponding row exists. It can never be placed into or picked from;
+     * clicks are handled by the menu's {@code clicked} override which only
+     * reads the carried cursor stack.
      */
     private class CannonAmmoFilterSlot extends Slot {
         private final int cannonIndex;
@@ -874,7 +985,42 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
         @Override
         public boolean isActive() {
-            return activePage == PAGE_CANNONS && cannonAt(cannonIndex) != null;
+            return cannonAt(cannonIndex) != null;
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return false;
+        }
+
+        @Override
+        public boolean mayPickup(Player player) {
+            return false;
+        }
+
+        @Override
+        public int getMaxStackSize() {
+            return 1;
+        }
+    }
+
+    /**
+     * Ghost big-cannon propellant filter slot (appended after all projectile
+     * filter slots). Active only while its row exists and is a big cannon;
+     * clicks only read the carried stack and are validated by the menu.
+     */
+    private class CannonPropellantFilterSlot extends Slot {
+        private final int cannonIndex;
+
+        private CannonPropellantFilterSlot(Container container, int cannonIndex, int x, int y) {
+            super(container, 0, x, y);
+            this.cannonIndex = cannonIndex;
+        }
+
+        @Override
+        public boolean isActive() {
+            CannonMountInfo info = cannonAt(cannonIndex);
+            return info != null && info.family() == CannonMountInfo.Family.BIG_CANNON;
         }
 
         @Override
@@ -900,9 +1046,11 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
      */
     private class CannonFilterSlotContainer implements Container {
         private final int cannonIndex;
+        private final boolean propellant;
 
-        private CannonFilterSlotContainer(int cannonIndex) {
+        private CannonFilterSlotContainer(int cannonIndex, boolean propellant) {
             this.cannonIndex = cannonIndex;
+            this.propellant = propellant;
         }
 
         @Override
@@ -921,7 +1069,8 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             if (info == null || serverState == null) {
                 return ItemStack.EMPTY;
             }
-            return serverState.cannonAmmoFilter(info.mountPos());
+            return propellant ? serverState.cannonPropellantFilter(info.mountPos())
+                    : serverState.cannonAmmoFilter(info.mountPos());
         }
 
         @Override

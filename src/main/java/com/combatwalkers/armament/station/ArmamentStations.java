@@ -106,4 +106,14 @@ public final class ArmamentStations {
     public static boolean isValidCannonAmmo(CannonMountInfo info, ItemStack stack) {
         return CbcCannonMountCatalog.isValidCannonAmmo(info, stack);
     }
+
+    /**
+     * Vendor-neutral bridge deciding whether a carried stack may be set as a
+     * big cannon's single-item propellant filter. Only positive CBC propellant
+     * items (filled big cartridges or loaded powder charges) are accepted;
+     * autocannons and empty stacks are always rejected.
+     */
+    public static boolean isValidCannonPropellant(CannonMountInfo info, ItemStack stack) {
+        return CbcCannonMountCatalog.isValidCannonPropellant(info, stack);
+    }
 }

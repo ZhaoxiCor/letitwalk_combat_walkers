@@ -33,6 +33,7 @@ public final class WalkerWeaponState {
     private static final String TAG_POS = "Pos";
     private static final String TAG_WEAPON = "Weapon";
     private static final String TAG_AMMO_FILTER = "AmmoFilter";
+    private static final String TAG_PROPELLANT_FILTER = "PropellantFilter";
     private static final String TAG_AMMO = "Ammo";
     private static final String TAG_MAGAZINE = "Magazine";
     private static final String TAG_FIRE_COOLDOWN = "FireCooldown";
@@ -196,7 +197,8 @@ public final class WalkerWeaponState {
      * fire assignment (null means never configured, so the runtime default
      * alternation applies), an optional explicit aim source (null means an old
      * save without the tag, which always resolves to follow-mouse, never to
-     * autonomous) and an optional single-item ammo filter. Entries are
+     * autonomous), an optional single-item projectile ammo filter and an
+     * optional single-item big-cannon propellant filter. Entries are
      * keyed by the mount's plot-local block position, exactly like the CBC
      * mount block entity position and the mounted station id. The class is a
      * read-only view for callers: only {@link WalkerWeaponState} mutates it.
@@ -208,6 +210,7 @@ public final class WalkerWeaponState {
         @Nullable
         private AimSource aimSource;
         private ItemStack ammoFilter = ItemStack.EMPTY;
+        private ItemStack propellantFilter = ItemStack.EMPTY;
 
         private CannonEntry(BlockPos pos) {
             this.pos = pos;
@@ -234,8 +237,13 @@ public final class WalkerWeaponState {
             return ammoFilter.copy();
         }
 
+        /** Single-item copy of the big-cannon propellant filter, or {@link ItemStack#EMPTY}. */
+        public ItemStack propellantFilter() {
+            return propellantFilter.copy();
+        }
+
         private boolean isEmpty() {
-            return assignment == null && aimSource == null && ammoFilter.isEmpty();
+            return assignment == null && aimSource == null && ammoFilter.isEmpty() && propellantFilter.isEmpty();
         }
     }
 
@@ -455,6 +463,47 @@ public final class WalkerWeaponState {
     }
 
     /**
+     * Single-item copy of the big-cannon propellant filter saved for this
+     * mount position, or {@link ItemStack#EMPTY} when none is configured.
+     */
+    public ItemStack cannonPropellantFilter(BlockPos pos) {
+        CannonEntry entry = cannons.get(pos);
+        return entry == null ? ItemStack.EMPTY : entry.propellantFilter.copy();
+    }
+
+    /**
+     * Stores or clears the big-cannon propellant filter. Any non-empty stack is
+     * reduced to a single-item copy; comparison includes item components, so
+     * different big-cartridge power levels are distinct filters.
+     *
+     * @return whether the stored configuration changed
+     */
+    public boolean setCannonPropellantFilter(BlockPos pos, ItemStack stack) {
+        Objects.requireNonNull(pos, "pos");
+        ItemStack next = single(stack);
+        CannonEntry existing = cannons.get(pos);
+        if (existing == null) {
+            if (next.isEmpty()) {
+                return false;
+            }
+            CannonEntry entry = new CannonEntry(pos.immutable());
+            entry.propellantFilter = next;
+            cannons.put(entry.pos, entry);
+            cannonConfigRevision++;
+            return true;
+        }
+        if (ItemStack.matches(existing.propellantFilter, next)) {
+            return false;
+        }
+        existing.propellantFilter = next;
+        cannonConfigRevision++;
+        if (existing.isEmpty()) {
+            cannons.remove(existing.pos);
+        }
+        return true;
+    }
+
+    /**
      * Transient revision advanced whenever a cannon assignment, aim source or filter
      * actually changes. Starts at zero after construction/load and is never
      * persisted; the armament coordinator watches it to rebuild mounted
@@ -519,6 +568,7 @@ public final class WalkerWeaponState {
                 tag.putString(TAG_AIM_SOURCE, entry.aimSource.serializedName());
             }
             putStack(tag, TAG_AMMO_FILTER, entry.ammoFilter, registries);
+            putStack(tag, TAG_PROPELLANT_FILTER, entry.propellantFilter, registries);
             cannonList.add(tag);
         }
         root.put(TAG_CANNONS, cannonList);
@@ -582,13 +632,15 @@ public final class WalkerWeaponState {
             AimSource aimSource = tag.contains(TAG_AIM_SOURCE, Tag.TAG_STRING)
                     ? AimSource.byName(tag.getString(TAG_AIM_SOURCE)) : null;
             ItemStack filter = single(readStack(tag, TAG_AMMO_FILTER, registries));
-            if (assignment == null && aimSource == null && filter.isEmpty()) {
+            ItemStack propellantFilter = single(readStack(tag, TAG_PROPELLANT_FILTER, registries));
+            if (assignment == null && aimSource == null && filter.isEmpty() && propellantFilter.isEmpty()) {
                 continue;
             }
             CannonEntry entry = new CannonEntry(pos);
             entry.assignment = assignment;
             entry.aimSource = aimSource;
             entry.ammoFilter = filter;
+            entry.propellantFilter = propellantFilter;
             state.cannons.put(pos, entry);
         }
         return state;

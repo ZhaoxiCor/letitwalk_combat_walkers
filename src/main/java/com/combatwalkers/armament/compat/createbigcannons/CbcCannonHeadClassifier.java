@@ -117,6 +117,20 @@ public final class CbcCannonHeadClassifier {
         public int barrelCount() {
             return barrelLength;
         }
+
+        /**
+         * Segment count used in localized names. An autocannon name counts its
+         * installed barrel blocks, its breech block and its recoil spring
+         * blocks. A big cannon name counts all installed tail (cannon end),
+         * breech, chamber and barrel blocks. Ballistics and load calculations
+         * continue to use {@link #barrelLength()} so this display-only count
+         * cannot change muzzle lead or CPU/power-grid requirements.
+         */
+        public int displayLength() {
+            return family == Family.AUTOCANNON
+                    ? barrelLength + breechCount + recoilSpringCount
+                    : barrelLength + chamberCount + muzzleCount + breechCount;
+        }
     }
 
     /*

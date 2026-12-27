@@ -207,7 +207,8 @@ public final class CbcCannonMountGameTests {
         }
         var head = CbcCannonHeadClassifier.classify(auto);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
-                || head.barrelLength() != 2 || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
+                || head.barrelLength() != 2 || head.displayLength() != 4
+                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
                 || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D
                 || head.mode() != ActivationMode.HOLD || head.barrelCount() != 2
                 || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron").equals(head.materialId())
@@ -231,7 +232,7 @@ public final class CbcCannonMountGameTests {
             return;
         }
         StationReadout expectedReadout = new StationReadout("cbc_mount:" + mountPos.asLong(),
-                "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron", List.of("2"),
+                "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron", List.of("4"),
                 TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
         if (!expectedReadout.equals(mountedStation.readout())
                 || !expectedReadout.equals(mountedStation.readout())) {
@@ -380,7 +381,7 @@ public final class CbcCannonMountGameTests {
         }
         var head = CbcCannonHeadClassifier.classify(big);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON
-                || head.barrelLength() != 2 || head.barrelCount() != 2
+                || head.barrelLength() != 2 || head.barrelCount() != 2 || head.displayLength() != 4
                 || !cbc(material).equals(head.materialId())
                 || head.chamberCount() != 1 || head.muzzleCount() != 0 || head.breechCount() != 1
                 || head.recoilSpringCount() != 0 || head.breechKind() != expectedBreechKind
@@ -399,7 +400,7 @@ public final class CbcCannonMountGameTests {
                 || station.descriptor().activationMode() != ActivationMode.HOLD
                 || !station.descriptor().supportsAimAssist()
                 || !new StationReadout("cbc_mount:" + mount.getBlockPos().asLong(),
-                        "hud.letitwalk_combat_walkers.cannon.cannon." + material, List.of("2"),
+                        "hud.letitwalk_combat_walkers.cannon.cannon." + material, List.of("4"),
                         TriggerGroup.PRIMARY, ActivationMode.HOLD, true).equals(station.readout())) {
             h.fail("big cannon station/readout mismatch for " + material + "/" + breechPath + ": "
                     + (resolved.isEmpty() ? "no station" : ((CbcCannonMountStation) resolved.get(0)).readout()));
