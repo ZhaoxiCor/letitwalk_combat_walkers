@@ -103,5 +103,6 @@ public final class PilotHudSession {
         CombatWalkerPilotHudPayload.clearPlayer(playerId);
         CombatWalkerArmamentHudPayload.clearPlayer(playerId);
         CombatWalkerAssistAimPayload.clearPlayer(playerId);
+        CombatWalkerFireReceiptPayload.clearPlayer(playerId);
     }
 }

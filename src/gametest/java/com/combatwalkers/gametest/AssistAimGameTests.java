@@ -56,6 +56,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 @GameTestHolder(ModRegistry.MOD_ID)
@@ -526,6 +527,11 @@ public final class AssistAimGameTests {
         }
         List<TargetObservation> observations = AssistTargetSensor.collect(
                 level, core, origin, null, AssistAimTracker.MAX_RANGE);
+        // Entity query order is not guaranteed and UUIDs are random. Inserting
+        // nearest-first makes the first evicted candidate deterministic and
+        // ensures the crosshair ray directly selects it (nothing is nearer).
+        observations.sort(Comparator.comparingDouble(observation ->
+                observation.center().distanceToSqr(origin)));
         SharedTrackTable shared = new SharedTrackTable();
         for (TargetObservation observation : observations) {
             shared.observe(100L, observation);
@@ -561,7 +567,26 @@ public final class AssistAimGameTests {
         entity.setPos(entity.getX() + 0.5D, entity.getY(), entity.getZ());
         List<TargetObservation> next = AssistTargetSensor.collect(
                 level, core, origin, null, AssistAimTracker.MAX_RANGE);
+        next.sort(Comparator.comparingDouble(observation ->
+                observation.center().distanceToSqr(origin)));
+        // The next pass must explicitly reinsert the moved evicted candidate
+        // first, then observe the other crowd members. With 40 candidates the
+        // bounded table has to evict it again regardless of entity query order.
+        TargetObservation evictedNext = null;
+        List<TargetObservation> others = new ArrayList<>(next.size());
         for (TargetObservation observation : next) {
+            if (observation.key().equals(evicted.key())) {
+                evictedNext = observation;
+            } else {
+                others.add(observation);
+            }
+        }
+        if (evictedNext == null) {
+            h.fail("moved evicted candidate absent from second observation pass");
+            return;
+        }
+        shared.observe(101L, evictedNext);
+        for (TargetObservation observation : others) {
             shared.observe(101L, observation);
         }
         int evictedStillOut = shared.track(evicted.key(), 101L) == null ? 1 : 0;

@@ -5,6 +5,7 @@ import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.FireReason;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationTickContext;
@@ -178,7 +179,7 @@ public final class TrainingFirearmStation implements WeaponStation {
                 nominalDirection, dispersionState.recoilDegrees(),
                 dispersionState.effectiveSpreadDegrees(dispersion), server.random);
         Player pilot = access.getAuthenticatedPilot(context.gameTime());
-        fireShot(server, core, handPos, weapon, firearm,
+        boolean discharged = fireShot(server, core, handPos, weapon, firearm,
                 new Shot(shot.muzzle(), launchDirection), pilot);
         dispersionState.recordShot(context.gameTime(), dispersion);
         double heatCost = firearm.heatPerShot(weapon);
@@ -192,7 +193,14 @@ public final class TrainingFirearmStation implements WeaponStation {
         if (remaining <= 0) {
             startReload(server, core, weapon, firearm, entry, heavy);
         }
-        return ExecutionResult.fired(true);
+        if (discharged) {
+            context.receipts().confirmed(1);
+            return ExecutionResult.fired(true);
+        }
+        // Dispatch happened but the adapter's own projectile was not accepted
+        // by the world: never present this as a confirmed shot.
+        context.receipts().notDischarged(FireReason.PROJECTILE_NOT_SPAWNED);
+        return ExecutionResult.blocked(ExecutionReason.DISPATCH_FAILED, true);
     }
 
     private static void startReload(ServerLevel server, WalkerCoreBlockEntity core, ItemStack weapon,
@@ -234,22 +242,24 @@ public final class TrainingFirearmStation implements WeaponStation {
         return rounds > 0;
     }
 
-    private static void fireShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos, ItemStack weapon,
-                                 WalkerFirearm firearm, Shot shot, @Nullable Player pilot) {
+    private static boolean fireShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos, ItemStack weapon,
+                                    WalkerFirearm firearm, Shot shot, @Nullable Player pilot) {
         if (weapon.getItem() instanceof TrainingAutocannonItem) {
             TrainingAutocannonProjectile projectile =
                     ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get().create(server);
-            if (projectile != null) {
-                // The shot origin is already the rendered barrel tip; no extra
-                // forward offset may be added or the projectile spawns off-gun.
-                configureProjectile(projectile, shot.muzzle(), shot.direction(),
-                        (float) AUTOCANNON_SPEED, 100, false);
-                projectile.setTrainingPilot(pilot);
-                server.addFreshEntity(projectile);
+            if (projectile == null) {
+                return false;
             }
+            // The shot origin is already the rendered barrel tip; no extra
+            // forward offset may be added or the projectile spawns off-gun.
+            configureProjectile(projectile, shot.muzzle(), shot.direction(),
+                    (float) AUTOCANNON_SPEED, 100, false);
+            projectile.setTrainingPilot(pilot);
+            boolean accepted = server.addFreshEntity(projectile);
             CBCUtils.playBlastLikeSoundOnServer(server, shot.muzzle().x, shot.muzzle().y, shot.muzzle().z,
                     CBCSoundEvents.FIRE_AUTOCANNON.getMainEvent(), SoundSource.PLAYERS,
                     12.0F, 1.0F, 5.0F);
+            return accepted;
         } else {
             // SMG: instant hitscan damage + CBC-rendered visual-only tracer.
             fireSmgHitscan(server, core, shot, firearm.damage(weapon), pilot);
@@ -258,6 +268,7 @@ public final class TrainingFirearmStation implements WeaponStation {
             WalkerWeaponEffects.playAudibleSound(server, shot.muzzle(),
                     CBCSoundEvents.FIRE_MACHINE_GUN.getMainEvent(), SoundSource.PLAYERS,
                     0.3F, 0.75F, 64.0D);
+            return true;
         }
     }
 

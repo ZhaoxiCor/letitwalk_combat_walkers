@@ -308,6 +308,7 @@
   "hud.letitwalk_combat_walkers.fire_reason.waiting_for_reload": "等待装填",
   "hud.letitwalk_combat_walkers.fire_reason.rate_limited": "射速节流",
   "hud.letitwalk_combat_walkers.fire_reason.admission_denied": "未准入（CPU/电力）",
+  "hud.letitwalk_combat_walkers.fire_reason.dispatch_failed": "弹体发射失败",
   "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron": "%s格铸铁机炮",
   "hud.letitwalk_combat_walkers.cannon.autocannon.bronze": "%s格青铜机炮",
   "hud.letitwalk_combat_walkers.cannon.autocannon.steel": "%s格钢制机炮",

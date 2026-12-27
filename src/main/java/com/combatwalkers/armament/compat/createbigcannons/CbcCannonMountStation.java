@@ -3,6 +3,8 @@ package com.combatwalkers.armament.compat.createbigcannons;
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.FireReason;
+import com.combatwalkers.armament.contract.FireReceiptSink;
 import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
@@ -73,6 +75,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     public static final double NATIVE_ROUNDS_PER_TICK = 0.25D;
     public static final double AUTONOMOUS_CREDIT_CAP = 1.0D;
     public static final int ALIGNMENT_STABLE_TICKS = 3;
+    /** How often the cheap tracking pass refreshes its full ballistic aim point. */
+    public static final int TRACKING_SOLUTION_REFRESH_TICKS = 4;
     public static final double MIN_ENGAGEMENT_RANGE = 2.0D;
     /**
      * Hard upper bound for autonomous CBC autocannon acquisition and fire
@@ -104,12 +108,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     @Nullable
     private AssistTargetKey stabilizedTarget;
     private int stableAlignedTicks;
-    /** Cached live-probed round profile (verified FULL or null = unresolved). */
+    /** Reused for tracking between firing windows; never trusted at commit. */
     @Nullable
-    private BallisticSolver.Profile cachedProfile;
-    /** Full chambered stack (count 1) the cached profile was probed from. */
-    private ItemStack cachedProfileSample = ItemStack.EMPTY;
-    private long cachedProfileTick = Long.MIN_VALUE;
+    private BallisticSolver.Solution trackingSolution;
+    private long trackingSolutionTick = Long.MIN_VALUE;
+    @Nullable
+    private AssistTargetKey trackingSolutionTarget;
     /**
      * Transient big-cannon reload intent set by a real shot. While armed the
      * station finishes loading the next round even after the fire trigger is
@@ -364,7 +368,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
         }
         boolean bigRoundLoadedBeforeShot = bigCannon != null && CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon);
-        boolean invoked;
+        CbcDispatch dispatch;
         if (head.family() == CbcCannonHeadClassifier.Family.AUTOCANNON) {
             // onRedstoneUpdate on an autocannon only assigns breech fire rate;
             // our mount mixin blocks external redstone, not this internal call.
@@ -372,17 +376,13 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             // Shell recovery is armed only around this single station-controlled
             // shot. The finally block always clears it, so released, locked,
             // detached or native firing keeps CBC's unmodified ItemEntity drop.
-            control.cbw$armShellRecovery(CbcShellRecovery.sink(context.level(), context.core(), weaponState));
-            try {
-                invoked = control.cbw$fireAuthorizedShot();
-            } finally {
-                control.cbw$armShellRecovery(null);
-            }
+            dispatch = dispatchAuthorizedShot(control,
+                    CbcShellRecovery.sink(context.level(), context.core(), weaponState));
         } else {
-            control.cbw$armShellRecovery(null);
-            invoked = control.cbw$fireAuthorizedShot();
+            dispatch = dispatchAuthorizedShot(control, null);
         }
-        if (!invoked) {
+        reportDispatch(context.receipts(), dispatch);
+        if (!dispatch.invoked()) {
             return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
         }
         if (bigRoundLoadedBeforeShot && !CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
@@ -475,25 +475,30 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         ResourceLocation roundId = breech == null ? null : breech.roundId();
         // Cartridges and ammo containers share one item id while their
         // projectile component decides the round (AP, flak, blank, addon
-        // types). Cache by the complete single-round sample, never by item
-        // id alone, so a main/tracer mix or magazine change is re-probed
-        // immediately instead of serving another projectile's stale profile.
+        // types). The shared cache is keyed by the exact resolved round and
+        // dimension; datapack reloads invalidate it. No 20-tick rebuild.
         ItemStack roundSample = breech == null ? ItemStack.EMPTY : breech.roundSample();
-        if (!ItemStack.matches(roundSample, cachedProfileSample)
-                || cachedProfileTick == Long.MIN_VALUE
-                || gameTime - cachedProfileTick >= 20L) {
-            cachedProfileSample = roundSample.copyWithCount(1);
-            cachedProfileTick = gameTime;
-            cachedProfile = roundSample.isEmpty()
-                    ? null : CbcRoundBallistics.probe(context.level(), roundSample);
-        }
-        BallisticSolver.Profile profile = cachedProfile;
+        BallisticSolver.Profile profile = CbcBallisticsCache.get(context.level(), roundSample);
         // CBC spawns the projectile at muzzle reference - axis * 1.5; the
         // solver models flight from that spawn point along the barrel axis.
         Vec3 launchOrigin = muzzle.spawnPoint();
-        BallisticSolver.Solution solution = BallisticSolver.solve(
-                new BallisticSolver.Request(launchOrigin, muzzle.axis(), speed, center,
-                        track.velocityPerTick(), track.bounds(), lifetime), roundId, profile);
+        boolean firingWindow = fireCredit >= AUTONOMOUS_CREDIT_CAP - 1.0E-9D;
+        boolean trackingExpired = trackingSolution == null
+                || trackingSolutionTick == Long.MIN_VALUE
+                || gameTime < trackingSolutionTick
+                || gameTime - trackingSolutionTick >= TRACKING_SOLUTION_REFRESH_TICKS
+                || !track.key().equals(trackingSolutionTarget);
+        // Outside the firing window a full solve is needed only to keep the
+        // barrel tracking. Inside it (or when the cached tracking solution
+        // expires) recompute from the live round and geometry.
+        if (firingWindow || trackingExpired) {
+            trackingSolution = BallisticSolver.solve(
+                    new BallisticSolver.Request(launchOrigin, muzzle.axis(), speed, center,
+                            track.velocityPerTick(), track.bounds(), lifetime), roundId, profile);
+            trackingSolutionTick = gameTime;
+            trackingSolutionTarget = track.key();
+        }
+        BallisticSolver.Solution solution = trackingSolution;
         control.cbw$aimControlledCannon(solution.aimPoint(), MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
         if (distance < MIN_ENGAGEMENT_RANGE) {
             stableAlignedTicks = 0;
@@ -523,11 +528,13 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             control.cbw$armShellRecovery(null);
             return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
         }
-        // Muzzle line of sight: from just ahead of the muzzle reference along
-        // the barrel axis to the aim point. Own hull and other structures are
-        // NOT ignored. A hit inside the target's own inflated bounds passes.
-        Vec3 rayStart = reference.add(muzzle.axis().scale(1.0D));
-        if (!muzzleLineClear(context.level(), rayStart, solution.aimPoint(), track.bounds())) {
+        // Muzzle line of sight is a commit check, not a tracking cost. While
+        // the service rate credit is refilling no shot can precede this call,
+        // so do not raycast. Once the window opens it is checked every tick
+        // against the freshly solved point, and again immediately before the
+        // native call below.
+        if (firingWindow && !muzzleLineClear(context.level(),
+                reference.add(muzzle.axis().scale(1.0D)), solution.aimPoint(), track.bounds())) {
             stableAlignedTicks = 0;
             control.cbw$armShellRecovery(null);
             return ExecutionResult.blocked(ExecutionReason.LINE_OF_SIGHT_BLOCKED, changed);
@@ -580,13 +587,10 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return ExecutionResult.blocked(ExecutionReason.WAITING_FOR_RELOAD, changed);
         }
         control.cbw$armShellRecovery(CbcShellRecovery.sink(context.level(), context.core(), weaponState));
-        boolean invoked;
-        try {
-            invoked = control.cbw$fireAuthorizedShot();
-        } finally {
-            control.cbw$armShellRecovery(null);
-        }
-        if (!invoked) {
+        CbcDispatch dispatch = dispatchAuthorizedShot(control,
+                CbcShellRecovery.sink(context.level(), context.core(), weaponState));
+        reportDispatch(context.receipts(), dispatch);
+        if (!dispatch.invoked()) {
             return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
         }
         // A submitted shot consumes one round of credit; CBC's native cadence
@@ -599,6 +603,46 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         fireCredit = 0.0D;
         stableAlignedTicks = 0;
         stabilizedTarget = null;
+        trackingSolution = null;
+        trackingSolutionTick = Long.MIN_VALUE;
+        trackingSolutionTarget = null;
+    }
+
+    /** Result of one synchronous station-owned call into CBC's native fire path. */
+    private record CbcDispatch(boolean invoked, int spawnedProjectiles) {
+    }
+
+    /**
+     * CBC's native fire entry is void. Keep its actual projectile spawn under
+     * a scoped observer so normal return is not mistaken for a discharge.
+     * Both transient scopes are always disarmed in {@code finally}.
+     */
+    private static CbcDispatch dispatchAuthorizedShot(CbcFireControlMount control,
+                                                       @Nullable CbcShellRecovery.CbcShellSink shellSink) {
+        long acceptedBefore = CbcNativeFireAttempt.acceptedProjectileAdds();
+        control.cbw$armShellRecovery(shellSink);
+        try {
+            boolean invoked = control.cbw$fireAuthorizedShot();
+            long acceptedDelta = CbcNativeFireAttempt.acceptedProjectileAdds() - acceptedBefore;
+            if (!invoked || acceptedDelta <= 0L) {
+                return new CbcDispatch(invoked, 0);
+            }
+            return new CbcDispatch(true, (int) Math.min(Integer.MAX_VALUE, acceptedDelta));
+        } finally {
+            control.cbw$armShellRecovery(null);
+        }
+    }
+
+    private static void reportDispatch(FireReceiptSink receipts, CbcDispatch dispatch) {
+        if (!dispatch.invoked()) {
+            receipts.notDischarged(FireReason.NATIVE_REJECTED);
+        } else if (dispatch.spawnedProjectiles() > 0) {
+            receipts.confirmed(dispatch.spawnedProjectiles());
+        } else {
+            // CBC really was called, but returned without an observable
+            // projectile (empty/squib/failure/guard). Do not claim a shot.
+            receipts.submittedUnconfirmed();
+        }
     }
 
     private static boolean muzzleLineClear(ServerLevel level, Vec3 from, Vec3 to, net.minecraft.world.phys.AABB targetBounds) {

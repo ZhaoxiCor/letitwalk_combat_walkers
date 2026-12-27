@@ -5,6 +5,7 @@ import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
 import com.combatwalkers.armament.contract.ExecutionStatus;
+import com.combatwalkers.armament.contract.FireReceipt;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.armament.contract.StationId;
@@ -32,6 +33,7 @@ import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -232,6 +234,7 @@ public final class ArmamentCoordinator {
         /** Shared, in-memory track table of this walker (§14.5). */
         private final SharedTrackTable tracks = new SharedTrackTable();
         private final EngagementAllocator allocator = new EngagementAllocator();
+        private final FireReceiptCollector fireReceipts = new FireReceiptCollector();
         private long lastScanTick = Long.MIN_VALUE;
         private long scanCount;
         private long mountedRevisionSeen = Long.MIN_VALUE;
@@ -259,8 +262,17 @@ public final class ArmamentCoordinator {
                 }
                 HandStationDiscoveryContext discovery = new HandStationDiscoveryContext(
                         server, core, access, state, side, handPos);
-                for (WeaponStation station : ArmamentStations.resolveHand(discovery)) {
-                    discovered.putIfAbsent(station.descriptor().id(), station);
+                for (WeaponStation candidate : ArmamentStations.resolveHand(discovery)) {
+                    StationId id = candidate.descriptor().id();
+                    WeaponStation existing = stations.get(id);
+                    // Hand adapters are stateless views over the live hand
+                    // state. Keep the established instance across ticks while
+                    // its driver/descriptor identity is unchanged. A station
+                    // owned by the mounted cache is never reused as a hand one.
+                    boolean mountedOwner = existing != null && mountedStations.get(id) == existing;
+                    WeaponStation selected = existing != null && !mountedOwner
+                            && existing.hasSameAdapterIdentity(candidate) ? existing : candidate;
+                    discovered.putIfAbsent(id, selected);
                 }
             }
             long mountedRevisionNow = mountedRevision.applyAsLong(server);
@@ -384,10 +396,19 @@ public final class ArmamentCoordinator {
                 lastScanTick = gameTime;
                 scanAutonomousTargets(server, core, pilotId, ownTeam, gameTime, policy);
             }
-            Map<StationId, SharedTrackTable.TrackView> assigned =
-                    allocator.allocate(server, gameTime, engageableTracks(server, core, pilotId, ownTeam, gameTime, policy),
-                            participants);
+            Map<StationId, SharedTrackTable.TrackView> assigned;
+            if (participants.isEmpty()) {
+                // allocate(..., empty participants) already cleared every
+                // reservation. Do not snapshot tracks or run IFF queries when
+                // no autonomous station can consume the result.
+                allocator.clear();
+                assigned = Map.of();
+            } else {
+                assigned = allocator.allocate(server, gameTime,
+                        engageableTracks(server, core, pilotId, ownTeam, gameTime, policy), participants);
+            }
             List<StationFireControlReadout> fireControl = new ArrayList<>();
+            List<StationReadout> displayReadouts = new ArrayList<>();
             for (WeaponStation station : stations.values()) {
                 StationDescriptor descriptor = station.descriptor();
                 TriggerIntent trigger = stationTriggers.get(descriptor.id());
@@ -400,16 +421,24 @@ public final class ArmamentCoordinator {
                     assignedTrack = null;
                 }
                 StationTickContext context = new StationTickContext(
-                        server, core, access, gameTime, stationAim, assignedTrack);
+                        server, core, access, gameTime, stationAim, assignedTrack,
+                        fireReceipts.sinkFor(descriptor.id().value(), gameTime));
                 ExecutionResult result = station.tick(context, trigger);
                 dirty |= result.stateChanged();
                 StationReadout stationReadout = station.readout();
                 if (stationReadout != null) {
+                    displayReadouts.add(stationReadout);
                     fireControl.add(fireControlReadout(stationReadout, descriptor, admitted, result,
                             assignedTrack));
                 }
             }
-            publishReadout(access, fireControl);
+            publishReadout(access, displayReadouts, fireControl);
+            List<FireReceipt> emittedReceipts = fireReceipts.drain();
+            if (pilotId != null) {
+                for (FireReceipt receipt : emittedReceipts) {
+                    CombatWalkerFireReceiptPayload.enqueue(pilotId, receipt);
+                }
+            }
             if (dirty) {
                 core.setChanged();
             }
@@ -422,14 +451,8 @@ public final class ArmamentCoordinator {
          * and cleared when no station contributes one (no stations, all
          * omitted, cleared or destroyed).
          */
-        private void publishReadout(CombatWalkerAccess access, List<StationFireControlReadout> fireControl) {
-            List<StationReadout> collected = new ArrayList<>();
-            for (WeaponStation station : stations.values()) {
-                StationReadout readout = station.readout();
-                if (readout != null) {
-                    collected.add(readout);
-                }
-            }
+        private void publishReadout(CombatWalkerAccess access, List<StationReadout> collected,
+                                    List<StationFireControlReadout> fireControl) {
             ArmamentReadout current = access.getArmamentReadout();
             if (collected.isEmpty()) {
                 if (current != null) {
@@ -594,6 +617,7 @@ public final class ArmamentCoordinator {
             assistAim.reset();
             tracks.clear();
             allocator.clear();
+            fireReceipts.clear();
             lastScanTick = Long.MIN_VALUE;
             mountedRevisionSeen = Long.MIN_VALUE;
             cannonConfigRevisionSeen = Long.MIN_VALUE;

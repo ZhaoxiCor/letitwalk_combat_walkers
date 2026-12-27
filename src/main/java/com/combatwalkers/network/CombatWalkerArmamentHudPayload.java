@@ -110,6 +110,9 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
     private record Sent(long epoch, CombatWalkerArmamentHudPayload payload) {
     }
 
+    /** Low-frequency presentation cadence; fire outcomes travel on their own channel. */
+    static final int SNAPSHOT_INTERVAL_TICKS = 4;
+
     private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
 
     /**
@@ -594,6 +597,13 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             long epoch = PilotHudSession.activeEpoch(player);
             if (epoch == 0L) {
                 LAST_SENT.remove(playerId);
+                continue;
+            }
+            // A new session epoch always bypasses the cadence and gets a full
+            // resend immediately. Within a live session the display payload is
+            // rebuilt at 5 Hz instead of once per server tick.
+            if (cachedEpoch(playerId) == epoch
+                    && (event.getServer().getTickCount() & (SNAPSHOT_INTERVAL_TICKS - 1)) != 0) {
                 continue;
             }
             Entity vehicle = player.getVehicle();

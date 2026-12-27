@@ -1,6 +1,7 @@
 package com.combatwalkers;
 
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
+import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
 import com.combatwalkers.client.ClientSetup;
 import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ChairRedstoneChannels;
@@ -13,6 +14,7 @@ import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
 import com.combatwalkers.network.CombatWalkerAssistAimPayload;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
+import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.CombatWalkerMiningPayload;
@@ -42,6 +44,7 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
+import net.neoforged.neoforge.event.AddReloadListenerEvent;
 
 @Mod(ModRegistry.MOD_ID)
 public final class CombatWalkersMod {
@@ -57,6 +60,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
         modBus.addListener(CombatWalkerPilotHudPayload::register);
         modBus.addListener(CombatWalkerArmamentHudPayload::register);
+        modBus.addListener(CombatWalkerFireReceiptPayload::register);
         modBus.addListener(CombatWalkerTracerPayload::register);
         modBus.addListener(CombatWalkerMiningPayload::register);
         modBus.addListener(FaceActivationPayload::register);
@@ -71,10 +75,12 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onReload);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerWeaponProxyMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerArmamentHudPayload::tick);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerFireReceiptPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerAssistAimPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onBreak);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
@@ -108,6 +114,7 @@ public final class CombatWalkersMod {
         }
         CombatWalkerPilotHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerArmamentHudPayload.clearPlayer(event.getEntity().getUUID());
+        CombatWalkerFireReceiptPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerAssistAimPayload.clearPlayer(event.getEntity().getUUID());
         PilotAuthority.clearPlayer(event.getEntity().getUUID());
         PilotHudSession.clearPlayer(event.getEntity().getUUID());
@@ -117,8 +124,10 @@ public final class CombatWalkersMod {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
         ArmamentCoordinator.clearAll();
+        CbcBallisticsCache.invalidateAll();
         CombatWalkerPilotHudPayload.clearAll();
         CombatWalkerArmamentHudPayload.clearAll();
+        CombatWalkerFireReceiptPayload.clearAll();
         CombatWalkerAssistAimPayload.clearAll();
         PilotAuthority.clearAll();
         PilotHudSession.clearAll();
@@ -132,5 +141,11 @@ public final class CombatWalkersMod {
 
     private static void onServerTick(ServerTickEvent.Post event) {
         ChairRedstoneChannels.tick();
+    }
+
+    private static void onReload(AddReloadListenerEvent event) {
+        // Profile values are read from CBC's datapack-driven munition
+        // properties. Drop them before the new resources become active.
+        CbcBallisticsCache.invalidateAll();
     }
 }

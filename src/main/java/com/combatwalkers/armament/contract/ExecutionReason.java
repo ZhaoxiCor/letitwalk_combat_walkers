@@ -43,5 +43,7 @@ public enum ExecutionReason {
      * Produced by the coordinator when it publishes the read-only fire-control
      * snapshot; the station tick itself still receives an unauthorized trigger.
      */
-    ADMISSION_DENIED
+    ADMISSION_DENIED,
+    /** The adapter fired its own dispatch path but the projectile was not accepted by the world. */
+    DISPATCH_FAILED
 }

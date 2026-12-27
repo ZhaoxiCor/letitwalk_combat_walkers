@@ -2,6 +2,7 @@ package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
+import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
@@ -49,6 +50,25 @@ public final class CbcRoundBallisticsGameTests {
         AutocannonCartridgeItem.writeProjectile(apRound, apCartridge);
         BallisticSolver.Profile directAp = CbcRoundBallistics.probe(level, apCartridge);
         BallisticSolver.Profile directMg = CbcRoundBallistics.probe(level, machineGun);
+        CbcBallisticsCache.invalidateAll();
+        long probesBefore = CbcBallisticsCache.probeCount();
+        BallisticSolver.Profile cachedFirst = CbcBallisticsCache.get(level, apCartridge);
+        BallisticSolver.Profile cachedSecond = CbcBallisticsCache.get(level, apCartridge.copyWithCount(1));
+        if (cachedFirst == null || cachedSecond != cachedFirst
+                || CbcBallisticsCache.probeCount() != probesBefore + 1L) {
+            h.fail("verified round cache must reuse the exact immutable profile without re-probing: first="
+                    + cachedFirst + " second=" + cachedSecond + " probes="
+                    + (CbcBallisticsCache.probeCount() - probesBefore));
+            return;
+        }
+        CbcBallisticsCache.invalidateAll();
+        BallisticSolver.Profile afterReload = CbcBallisticsCache.get(level, apCartridge);
+        if (afterReload == null || afterReload == cachedFirst || !afterReload.equals(cachedFirst)
+                || CbcBallisticsCache.probeCount() != probesBefore + 2L) {
+            h.fail("cache invalidation must force a fresh live probe: before=" + cachedFirst
+                    + " after=" + afterReload + " probes=" + (CbcBallisticsCache.probeCount() - probesBefore));
+            return;
+        }
         if (directAp == null || !directAp.fullModel() || directAp.gravity() != 0.025D
                 || directAp.dragPerTick() != 0.01D
                 || !directAp.roundId().equals(ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge"))

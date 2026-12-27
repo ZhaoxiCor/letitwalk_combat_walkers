@@ -7,6 +7,8 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationF
 import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.FireReason;
+import com.combatwalkers.armament.contract.FireReceiptSink;
 import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.StationDescriptor;
@@ -16,6 +18,11 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.runtime.LoadAdmission;
+import com.combatwalkers.armament.contract.FireOutcome;
+import com.combatwalkers.armament.contract.FireReceipt;
+import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CannonMountInfo;
@@ -251,7 +258,7 @@ public final class CbcCannonMountGameTests {
             return;
         }
         ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
-                ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 5);
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round")), 5);
         ItemStack remainder = auto.insertItemIntoCannon(ammo, false);
         IItemHandler storage = auto.getItemStorage();
         if (storage == null || !remainder.isEmpty() || ammoCount(auto) != 5) {
@@ -281,8 +288,9 @@ public final class CbcCannonMountGameTests {
         // so success requires real powered yaw and pitch rather than firing
         // along the assembly's starting direction.
         Vec3 target = mount.getContraption().position().add(-8.0D, 3.0D, 4.0D);
+        RecordingReceipts receipts = new RecordingReceipts();
         StationTickContext context = new StationTickContext(level, core, access, level.getGameTime(),
-                new AimIntent.Direct(target));
+                new AimIntent.Direct(target), null, receipts);
         TriggerIntent denied = new TriggerIntent(TriggerGroup.PRIMARY, true, true, false, true, false);
         TriggerIntent authorized = new TriggerIntent(TriggerGroup.PRIMARY, true, true, false, true, true);
         h.startSequence().thenExecuteFor(6, () -> station.tick(context, denied)).thenExecute(() -> {
@@ -296,6 +304,29 @@ public final class CbcCannonMountGameTests {
             if (!control.cbw$isFireControlTakeover() || !mount.isRunning() || remaining >= 5 || error > 2.0F) {
                 h.fail("powered autocannon did not aim and consume native ammunition: remaining=" + remaining
                         + " error=" + error + " running=" + mount.isRunning());
+                return;
+            }
+            if (receipts.confirmed != 5 - remaining || receipts.confirmed <= 0
+                    || receipts.rejected != 0) {
+                h.fail("native autocannon receipts must confirm exactly the actually spawned rounds: consumed="
+                        + (5 - remaining) + " confirmed=" + receipts.confirmed
+                        + " unconfirmed=" + receipts.submittedUnconfirmed + " rejected=" + receipts.rejected);
+                return;
+            }
+            List<FireReceipt> wire = List.of(
+                    new FireReceipt("cbc_mount:1", 55L, 1L, 100L,
+                            FireOutcome.CONFIRMED, FireReason.NONE, 2, 2L),
+                    new FireReceipt("cbc_mount:1", 55L, 2L, 104L,
+                            FireOutcome.SUBMITTED_UNCONFIRMED, FireReason.NONE, 0, 2L),
+                    new FireReceipt("hand_left", 56L, 1L, 105L,
+                            FireOutcome.NOT_DISCHARGED, FireReason.PROJECTILE_NOT_SPAWNED, 0, 0L));
+            CombatWalkerFireReceiptPayload original = new CombatWalkerFireReceiptPayload(77L, wire);
+            FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+            CombatWalkerFireReceiptPayload.STREAM_CODEC.encode(buffer, original);
+            CombatWalkerFireReceiptPayload decoded = CombatWalkerFireReceiptPayload.STREAM_CODEC.decode(buffer);
+            if (!original.equals(decoded) || buffer.readableBytes() != 0) {
+                h.fail("fire-receipt wire codec did not preserve outcomes: original=" + original
+                        + " decoded=" + decoded);
                 return;
             }
             // Controlled redstone cannot disassemble the live gun or drive firing.
@@ -333,6 +364,27 @@ public final class CbcCannonMountGameTests {
 
     private static ResourceLocation cbc(String path) {
         return ResourceLocation.fromNamespaceAndPath("createbigcannons", path);
+    }
+
+    private static final class RecordingReceipts implements FireReceiptSink {
+        int confirmed;
+        int submittedUnconfirmed;
+        int rejected;
+
+        @Override
+        public void confirmed(int shots) {
+            confirmed += shots;
+        }
+
+        @Override
+        public void submittedUnconfirmed() {
+            submittedUnconfirmed++;
+        }
+
+        @Override
+        public void notDischarged(FireReason reason) {
+            rejected++;
+        }
     }
 
     /**

@@ -14,11 +14,19 @@ import java.util.Objects;
  */
 public record StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                                  long gameTime, AimIntent aimIntent,
-                                 @Nullable SharedTrackTable.TrackView assignedTrack) {
+                                 @Nullable SharedTrackTable.TrackView assignedTrack,
+                                 @Nullable FireReceiptSink fireReceipts) {
     /** Compatibility constructor for stations without an autonomous assignment. */
     public StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                               long gameTime, AimIntent aimIntent) {
-        this(level, core, access, gameTime, aimIntent, null);
+        this(level, core, access, gameTime, aimIntent, null, null);
+    }
+
+    /** Compatibility constructor for adapters driven without receipt capture. */
+    public StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
+                              long gameTime, AimIntent aimIntent,
+                              @Nullable SharedTrackTable.TrackView assignedTrack) {
+        this(level, core, access, gameTime, aimIntent, assignedTrack, null);
     }
 
     public StationTickContext {
@@ -26,5 +34,10 @@ public record StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, 
         Objects.requireNonNull(core, "core");
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(aimIntent, "aimIntent");
+    }
+
+    /** Non-null callback for adapters; legacy contexts receive the shared no-op sink. */
+    public FireReceiptSink receipts() {
+        return fireReceipts == null ? FireReceiptSink.NOOP : fireReceipts;
     }
 }

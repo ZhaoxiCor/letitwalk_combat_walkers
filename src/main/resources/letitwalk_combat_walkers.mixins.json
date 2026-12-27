@@ -11,6 +11,8 @@
     "LevelDestroyBlockMixin",
     "LimbInertiaMixin",
     "MountedAutocannonContraptionMixin",
+    "MountedAutocannonReceiptMixin",
+    "MountedBigCannonContraptionMixin",
     "PitchOrientedContraptionEntityMixin",
     "WalkerBrainMixin",
     "WalkerFlightMixin",

@@ -103,7 +103,19 @@ public final class CbcRoundBallistics {
             return null;
         }
         ItemStack round = currentRound(stack);
-        if (round.isEmpty() || !(round.getItem() instanceof AutocannonAmmoItem ammo)) {
+        return probeRound(level, round);
+    }
+
+    /**
+     * Probes an already-resolved single round (not a raw ammo container).
+     * Package-private so repeated callers must go through {@link CbcBallisticsCache}.
+     */
+    @Nullable
+    static BallisticSolver.Profile probeRound(@Nullable ServerLevel level, @Nullable ItemStack round) {
+        if (level == null || round == null || round.isEmpty()) {
+            return null;
+        }
+        if (!(round.getItem() instanceof AutocannonAmmoItem ammo)) {
             return null;
         }
         AbstractAutocannonProjectile projectile;

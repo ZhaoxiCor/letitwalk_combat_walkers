@@ -308,6 +308,7 @@
   "hud.letitwalk_combat_walkers.fire_reason.waiting_for_reload": "Waiting for reload",
   "hud.letitwalk_combat_walkers.fire_reason.rate_limited": "Rate limited",
   "hud.letitwalk_combat_walkers.fire_reason.admission_denied": "Not admitted (CPU / PG)",
+  "hud.letitwalk_combat_walkers.fire_reason.dispatch_failed": "Projectile dispatch failed",
   "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron": "%s-barrel cast iron autocannon",
   "hud.letitwalk_combat_walkers.cannon.autocannon.bronze": "%s-barrel bronze autocannon",
   "hud.letitwalk_combat_walkers.cannon.autocannon.steel": "%s-barrel steel autocannon",
