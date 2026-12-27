@@ -95,6 +95,7 @@ public final class CombatWalkerPilotHud {
 
     private static final int HAND_PANEL_W = 108;
     private static final int HAND_PANEL_H = 26;
+    private static final int HAND_PANEL_BOTTOM_MARGIN = 4;
     private static final int HAND_ICON_X = 3;
     private static final int HAND_ICON_Y = 5;
     private static final int HAND_TEXT_X = 22;
@@ -379,8 +380,8 @@ public final class CombatWalkerPilotHud {
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
-        // Both hand panels sit flush against the bottom edge of the screen.
-        int y = height - HAND_PANEL_H;
+        // Both hand panels hug the bottom edge with a small breathing gap.
+        int y = height - HAND_PANEL_H - HAND_PANEL_BOTTOM_MARGIN;
         int leftX = 6;
         int rightX = width - 6 - HAND_PANEL_W;
         // Follower lists are rendered before (and above) the hand panels so the
