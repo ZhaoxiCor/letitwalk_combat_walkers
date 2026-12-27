@@ -107,6 +107,7 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
         buf.writeVarInt(info.effectiveAssignment().wireId());
         buf.writeVarInt(info.aimSource().wireId());
         ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, info.ammoFilter());
+        ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, info.propellantFilter());
     }
 
     private static CannonMountInfo readCannon(RegistryFriendlyByteBuf buf) {
@@ -153,9 +154,11 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
                     + " is not legal for cannon family " + family);
         }
         ItemStack ammoFilter = ItemStack.OPTIONAL_STREAM_CODEC.decode(buf);
+        ItemStack propellantFilter = ItemStack.OPTIONAL_STREAM_CODEC.decode(buf);
         try {
             return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                    breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter, aimSource);
+                    breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter,
+                    propellantFilter, aimSource);
         } catch (IllegalArgumentException ex) {
             throw new DecoderException("Invalid cannon mount entry: " + ex.getMessage(), ex);
         }

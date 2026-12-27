@@ -28,6 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
 
 import java.util.List;
 
@@ -89,7 +90,8 @@ public final class CbcBindingAimGameTests {
         }
         WalkerWeaponState.CannonEntry entryA = state.cannonEntry(cannonA);
         if (entryA == null || !entryA.pos().equals(cannonA)
-                || entryA.assignment() != FireAssignment.AUTONOMOUS_2 || !entryA.ammoFilter().isEmpty()) {
+                || entryA.assignment() != FireAssignment.AUTONOMOUS_2 || !entryA.ammoFilter().isEmpty()
+                || !entryA.propellantFilter().isEmpty()) {
             h.fail("cannon entry must expose its position and saved assignment: " + entryA);
             return;
         }
@@ -114,14 +116,32 @@ public final class CbcBindingAimGameTests {
             h.fail("re-saving an equal filter (any count) must be a no-op");
             return;
         }
-        if (!state.setCannonAmmoFilter(cannonB, new ItemStack(Items.ARROW, 3))
+        ItemStack propellant = BigCartridgeBlockItem.getWithPower(2);
+        if (!state.setCannonPropellantFilter(cannonA, propellant.copyWithCount(3))
+                || state.cannonConfigRevision() != 3L || propellant.getCount() != 1) {
+            h.fail("saving a positive propellant filter must bump the revision once without mutating the supplied stack");
+            return;
+        }
+        ItemStack savedPropellant = state.cannonPropellantFilter(cannonA);
+        if (!ItemStack.isSameItemSameComponents(savedPropellant, propellant) || savedPropellant.getCount() != 1) {
+            h.fail("propellant filter must preserve item/components as a single-item copy: " + savedPropellant);
+            return;
+        }
+        savedPropellant.setCount(9);
+        if (state.cannonPropellantFilter(cannonA).getCount() != 1
+                || state.setCannonPropellantFilter(cannonA, propellant.copyWithCount(19))
                 || state.cannonConfigRevision() != 3L) {
+            h.fail("returned propellant filter copies must be independent and equal filters (any count) are a no-op");
+            return;
+        }
+        if (!state.setCannonAmmoFilter(cannonB, new ItemStack(Items.ARROW, 3))
+                || state.cannonConfigRevision() != 4L) {
             h.fail("a filter-only cannon entry must be stored and bump the revision");
             return;
         }
         WalkerWeaponState.CannonEntry entryB = state.cannonEntry(cannonB);
         if (entryB == null || entryB.assignment() != null || !entryB.ammoFilter().is(Items.ARROW)
-                || entryB.ammoFilter().getCount() != 1) {
+                || entryB.ammoFilter().getCount() != 1 || !entryB.propellantFilter().isEmpty()) {
             h.fail("filter-only cannon entry must keep a null assignment and a single-item filter: " + entryB);
             return;
         }
@@ -141,8 +161,9 @@ public final class CbcBindingAimGameTests {
         CompoundTag savedA = saved.getList("Cannons", Tag.TAG_COMPOUND).getCompound(0);
         if (!savedA.contains("Pos", Tag.TAG_LONG) || !savedA.contains("Assignment", Tag.TAG_STRING)
                 || !"autonomous_2".equals(savedA.getString("Assignment"))
-                || !savedA.contains("AmmoFilter", Tag.TAG_COMPOUND)) {
-            h.fail("saved cannon entry must use Pos/Assignment/AmmoFilter with the serialized name: " + savedA);
+                || !savedA.contains("AmmoFilter", Tag.TAG_COMPOUND)
+                || !savedA.contains("PropellantFilter", Tag.TAG_COMPOUND)) {
+            h.fail("saved cannon entry must use Pos/Assignment/AmmoFilter/PropellantFilter: " + savedA);
             return;
         }
         WalkerWeaponState loaded = WalkerWeaponState.load(saved, registries);
@@ -153,8 +174,11 @@ public final class CbcBindingAimGameTests {
         if (loaded.cannonAssignment(cannonA) != FireAssignment.AUTONOMOUS_2
                 || !loaded.cannonAmmoFilter(cannonA).is(Items.ARROW)
                 || loaded.cannonAmmoFilter(cannonA).getCount() != 1
+                || !ItemStack.isSameItemSameComponents(loaded.cannonPropellantFilter(cannonA), propellant)
+                || loaded.cannonPropellantFilter(cannonA).getCount() != 1
                 || loaded.cannonAssignment(cannonB) != null
                 || !loaded.cannonAmmoFilter(cannonB).is(Items.ARROW)
+                || !loaded.cannonPropellantFilter(cannonB).isEmpty()
                 || loaded.cannonEntry(cannonB) == null) {
             h.fail("cannon entries did not round-trip through NBT");
             return;
@@ -561,6 +585,8 @@ public final class CbcBindingAimGameTests {
         ItemStack bigCartridge = cbcItem("big_cartridge", 1);
         ItemStack powder = cbcItem("powder_charge", 1);
         ItemStack stick = new ItemStack(Items.STICK);
+        ItemStack positiveCartridge = BigCartridgeBlockItem.getWithPower(2);
+        ItemStack spentCartridge = BigCartridgeBlockItem.getWithPower(0);
         if (!ArmamentStations.isValidCannonAmmo(autoInfo, cartridge)
                 || !ArmamentStations.isValidCannonAmmo(autoInfo, machineGun)
                 || ArmamentStations.isValidCannonAmmo(autoInfo, apShell)
@@ -577,10 +603,34 @@ public final class CbcBindingAimGameTests {
             h.fail("cannon filter validation does not match the family ammo rules");
             return;
         }
+        if (!ArmamentStations.isValidCannonPropellant(bigInfo, powder)
+                || !ArmamentStations.isValidCannonPropellant(bigInfo, positiveCartridge)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, bigCartridge)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, spentCartridge)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, apShell)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, cartridge)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, stick)
+                || ArmamentStations.isValidCannonPropellant(bigInfo, ItemStack.EMPTY)
+                || ArmamentStations.isValidCannonPropellant(autoInfo, powder)
+                || ArmamentStations.isValidCannonPropellant(autoInfo, positiveCartridge)
+                || ArmamentStations.isValidCannonPropellant(null, powder)) {
+            h.fail("propellant filter validation must accept only positive propellants for big cannons");
+            return;
+        }
         // CannonMountInfo normalises filters to single-item copies.
         CannonMountInfo filtered = bigInfo.withFilter(new ItemStack(Items.ARROW, 9));
         if (filtered.ammoFilter().getCount() != 1 || !filtered.withFilter(ItemStack.EMPTY).ammoFilter().isEmpty()) {
             h.fail("CannonMountInfo must normalise filters to one item");
+            return;
+        }
+        CannonMountInfo propellantFiltered = filtered.withPropellantFilter(positiveCartridge.copyWithCount(7));
+        if (!ItemStack.isSameItemSameComponents(propellantFiltered.propellantFilter(), positiveCartridge)
+                || propellantFiltered.propellantFilter().getCount() != 1
+                || !propellantFiltered.ammoFilter().is(Items.ARROW)
+                || !propellantFiltered.withPropellantFilter(ItemStack.EMPTY).propellantFilter().isEmpty()
+                || !propellantFiltered.withPropellantFilter(ItemStack.EMPTY).ammoFilter().is(Items.ARROW)
+                || !propellantFiltered.withFilter(ItemStack.EMPTY).propellantFilter().is(positiveCartridge.getItem())) {
+            h.fail("CannonMountInfo must normalise and independently preserve projectile and propellant filters");
             return;
         }
         h.succeed();

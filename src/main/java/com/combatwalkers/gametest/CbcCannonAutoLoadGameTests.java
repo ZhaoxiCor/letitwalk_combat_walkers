@@ -58,6 +58,7 @@ import rbasamoyai.createbigcannons.munitions.big_cannon.AbstractBigCannonProject
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
+import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.PowderChargeBlock;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -70,25 +71,26 @@ import java.util.Locale;
  * barrels, chamber and breech (quick-firing or sliding) and drive the
  * production {@link CbcOrdnanceSupply} transactions against a real chest
  * placed next to an explicit supply endpoint. They cover the projectile
- * filter (empty / exact components, count ignored), positive-propellant
- * cartridge selection independent of the projectile filter, empty cartridges
- * and unmatched projectiles, CBC's loading cooldown, two-stage proxy loading
- * for sliding and screw breeches, the rollback/drop path through a controlled source handler,
- * CBC's native {@code bigCannonInsert} return semantics, and the full
- * by-product cycle: after a real shot the next projectile pushes the spent
- * cartridge out of the chamber, CBC returns that old casing, our transaction
- * recovers it into the adjacent chest (or drops it at a visible position when
- * no container can take it), and a second projectile + positive cartridge
- * auto-load and fire again.</p>
+ * filter (empty / exact components, count ignored), the explicit propellant
+ * filter (empty disables propellant; exact charged big-cartridge power level
+ * or powder charge; components and count rules), empty cartridges and
+ * unmatched projectiles, CBC's loading cooldown, two-stage proxy loading for
+ * sliding and screw breeches, the rollback/drop path through a controlled
+ * source handler, CBC's native {@code bigCannonInsert} return semantics, and
+ * real firing on both native and direct-loaded breeches: the engine extracts
+ * CBC's spent zero-power cartridge immediately into the adjacent chest (or a
+ * visible drop when no container accepts it) and loads/fires the next round.
+ * The same test assembly covers powder propellant on a quick-firing breech.</p>
  *
  * <p>The last test uses the same real assembled Sable walker hull as
  * {@code CbcCannonOrdnanceGameTests}, a real weapon proxy with an adjacent
  * chest and drives the production {@code ArmamentCoordinator} plus the CBC
  * mount/contraption ticks: nothing is supplied while the trigger is released
  * or the fire control is locked, and holding the trigger auto-loads one
- * projectile, then one positive cartridge, fires natively, recycles the spent
- * cartridge when the next projectile displaces it, and auto-loads a second
- * projectile and cartridge that fire again.</p>
+ * projectile, then the filtered positive cartridge, fires natively, recovers
+ * each spent cartridge immediately, and auto-loads a second projectile and
+ * cartridge that fire again. After release it must still finish chambering the
+ * next complete round without firing or consuming further items.</p>
  *
  * <p>Note on CBC's cartridge block state: {@code BigCartridgeBlock#getHandloadingInfo}
  * (used by {@code bigCannonInsert}) creates the default state with only FACING
@@ -171,9 +173,11 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setItem(5, new ItemStack(Items.STICK, 8));     // non-ammunition
         chest.setChanged();
         ItemStack filter = new ItemStack(solidShot, 1);
+        ItemStack propellantFilter = positive.copyWithCount(1);
 
         // ---- Transaction 1: only the filtered projectile is deducted and loaded.
-        int first = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter);
+        int first = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter,
+                propellantFilter);
         boolean firstOk = first == 1
                 && countItem(chest, apShot) == 5
                 && countMatching(chest, plainSolid) == 2
@@ -195,7 +199,8 @@ public final class CbcCannonAutoLoadGameTests {
         }
 
         // ---- CBC's own loading cooldown: an immediate second call is refused without deducting anything.
-        int cooling = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter);
+        int cooling = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter,
+                propellantFilter);
         if (cooling != 0 || countMatching(chest, plainSolid) != 2 || countMatching(chest, positive) != 4
                 || countMatching(chest, emptyPower0) != 2 || countMatching(chest, plainCartridge) != 2
                 || countItem(chest, apShot) != 5 || countItem(chest, Items.STICK) != 8
@@ -212,7 +217,8 @@ public final class CbcCannonAutoLoadGameTests {
         }
 
         // ---- Transaction 2: a positive cartridge is taken although the projectile filter names another item.
-        int second = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter);
+        int second = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter,
+                propellantFilter);
         StructureTemplate.StructureBlockInfo loadedCartridge = chamberInfo(rig.big());
         boolean secondOk = second == 1
                 && countMatching(chest, plainSolid) == 2
@@ -242,7 +248,8 @@ public final class CbcCannonAutoLoadGameTests {
             h.fail("quick-firing breech did not leave its second loading cooldown");
             return;
         }
-        int full = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter);
+        int full = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), filter,
+                propellantFilter);
         if (full != 0 || countMatching(chest, plainSolid) != 2 || countMatching(chest, positive) != 3
                 || countMatching(chest, emptyPower0) != 2 || countMatching(chest, plainCartridge) != 2
                 || countItem(chest, apShot) != 5 || countItem(chest, Items.STICK) != 8
@@ -251,6 +258,161 @@ public final class CbcCannonAutoLoadGameTests {
             h.fail("a fully loaded big cannon must refuse further auto-loading without deduction: result=" + full
                     + " solid=" + countMatching(chest, plainSolid) + " positive=" + countMatching(chest, positive)
                     + " chamber=" + blockName(chamberInfo(rig.big())) + " forward=" + blockName(forwardInfo(rig.big())));
+            return;
+        }
+        h.succeed();
+    }
+
+    // ------------------------------------------------------------------
+    // Test 1b: explicit propellant filter, exact power level, powder charge
+    // ------------------------------------------------------------------
+
+    @GameTest(template = "chair_test", batch = "cbc_big_cannon_load")
+    public static void bigCannonPropellantFilterIsExplicitExactAndSupportsPowderCharge(GameTestHelper h) {
+        Rig rig = assembleRig(h, "cast_iron", "cast_iron_quickfiring_breech");
+        if (rig == null) {
+            return;
+        }
+        ServerLevel level = h.getLevel();
+        MountedBigCannonContraption big = rig.big();
+        PitchOrientedContraptionEntity entity = rig.entity();
+        Item solidShot = cbcItem("solid_shot");
+        Item cartridge = cbcItem("big_cartridge");
+        Item powderCharge = cbcItem("powder_charge");
+        ItemStack positiveTwo = BigCartridgeBlockItem.getWithPower(2);
+        ItemStack positiveOne = BigCartridgeBlockItem.getWithPower(1);
+        ItemStack powder = new ItemStack(powderCharge, 2);
+        if (!(Block.byItem(powderCharge) instanceof PowderChargeBlock)) {
+            h.fail("CBC powder_charge is not a PowderChargeBlock in the pinned fixture");
+            return;
+        }
+        boolean rules = CbcOrdnanceSupply.isPositiveBigCannonPropellant(positiveTwo)
+                && CbcOrdnanceSupply.isPositiveBigCannonPropellant(positiveOne)
+                && CbcOrdnanceSupply.isPositiveBigCannonPropellant(powder)
+                && !CbcOrdnanceSupply.isPositiveBigCannonPropellant(BigCartridgeBlockItem.getWithPower(0))
+                && !CbcOrdnanceSupply.isPositiveBigCannonPropellant(new ItemStack(cartridge))
+                && !CbcOrdnanceSupply.isPositiveBigCannonPropellant(new ItemStack(solidShot))
+                && !CbcOrdnanceSupply.isPositiveBigCannonPropellant(new ItemStack(Items.STICK))
+                && !CbcOrdnanceSupply.isPositiveBigCannonPropellant(ItemStack.EMPTY)
+                && CbcOrdnanceSupply.matchesBigCannonPropellantFilter(positiveTwo.copyWithCount(7),
+                positiveTwo.copyWithCount(1))
+                && !CbcOrdnanceSupply.matchesBigCannonPropellantFilter(positiveOne.copyWithCount(2),
+                positiveTwo.copyWithCount(1))
+                && !CbcOrdnanceSupply.matchesBigCannonPropellantFilter(powder.copyWithCount(1),
+                positiveTwo.copyWithCount(1))
+                && CbcOrdnanceSupply.matchesBigCannonPropellantFilter(powder.copyWithCount(5), powder.copyWithCount(1))
+                && !CbcOrdnanceSupply.matchesBigCannonPropellantFilter(positiveTwo, new ItemStack(cartridge))
+                && !CbcOrdnanceSupply.matchesBigCannonPropellantFilter(positiveTwo, ItemStack.EMPTY)
+                && !CbcOrdnanceSupply.matchesBigCannonPropellantFilter(new ItemStack(solidShot), ItemStack.EMPTY)
+                && CbcOrdnanceSupply.isPositiveBigCartridge(positiveTwo);
+        if (!rules) {
+            h.fail("propellant candidate/filter rules must require an explicit exact positive propellant match");
+            return;
+        }
+        BlockPos proxyPos = rig.mountPos().offset(3, 0, 7);
+        ChestBlockEntity chest = placeChest(level, proxyPos.east());
+        if (chest == null) {
+            h.fail("could not place propellant-filter supply chest at " + proxyPos.east());
+            return;
+        }
+        chest.setItem(0, new ItemStack(solidShot, 5));
+        chest.setItem(1, positiveTwo.copyWithCount(3));
+        chest.setItem(2, positiveOne.copyWithCount(3));
+        chest.setItem(3, powder.copyWithCount(3));
+        chest.setItem(4, BigCartridgeBlockItem.getWithPower(0).copyWithCount(2));
+        chest.setChanged();
+        ItemStack projectileFilter = new ItemStack(solidShot, 1);
+        ItemStack filterTwo = positiveTwo.copyWithCount(1);
+        ItemStack filterOne = positiveOne.copyWithCount(1);
+        ItemStack filterPowder = powder.copyWithCount(1);
+
+        // Empty propellant filter: projectile loads normally, but no propellant is selected.
+        int onlyProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, projectileFilter,
+                ItemStack.EMPTY);
+        if (onlyProjectile != 1 || blockOf(chamberInfo(big)) != Block.byItem(solidShot)
+                || countMatching(chest, new ItemStack(solidShot, 1)) != 4
+                || countMatching(chest, positiveTwo.copyWithCount(1)) != 3
+                || countMatching(chest, positiveOne.copyWithCount(1)) != 3
+                || countItem(chest, powderCharge) != 3 || countPowerZeroCartridges(chest) != 2) {
+            h.fail("empty propellant filter must load only the projectile and leave every propellant untouched: result="
+                    + onlyProjectile + " chamber=" + blockName(chamberInfo(big))
+                    + " powder=" + countItem(chest, powderCharge));
+            return;
+        }
+        if (!finishCbcLoadingCooldown(rig.breech())) {
+            h.fail("quick-firing breech did not leave its projectile loading cooldown");
+            return;
+        }
+
+        // Exact big-cartridge choice: power 1 matches only power 1; power 2 and powder stay in the chest.
+        int loadedOne = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, projectileFilter, filterOne);
+        if (loadedOne != 1 || !isLoadedCartridge(big, cartridge, 1.0F)
+                || countMatching(chest, positiveTwo.copyWithCount(1)) != 3
+                || countMatching(chest, positiveOne.copyWithCount(1)) != 2
+                || countItem(chest, powderCharge) != 3 || blockOf(forwardInfo(big)) != Block.byItem(solidShot)
+                || !CbcOrdnanceSupply.bigCannonRoundLoaded(big)) {
+            h.fail("explicit big-cartridge power filter must load only the exact matching power level: result="
+                    + loadedOne + " chamber=" + blockName(chamberInfo(big))
+                    + " power1=" + countMatching(chest, positiveOne.copyWithCount(1))
+                    + " power2=" + countMatching(chest, positiveTwo.copyWithCount(1))
+                    + " powder=" + countItem(chest, powderCharge));
+            return;
+        }
+
+        // Fire: CBC leaves a zero-power big-cartridge casing seated. Recover it immediately.
+        big.fireShot(level, entity);
+        if (!isSpentCartridgeChamber(big, cartridge) || CbcOrdnanceSupply.bigCannonRoundLoaded(big)
+                || !CbcOrdnanceSupply.recoverSpentBigCartridge(level, proxyPos, big, entity)) {
+            h.fail("fired powder-1 big cartridge must leave and then release a recoverable spent casing: chamber="
+                    + blockName(chamberInfo(big)) + " loaded=" + CbcOrdnanceSupply.bigCannonRoundLoaded(big));
+            return;
+        }
+        if (!isAir(chamberInfo(big)) || countPowerZeroCartridges(chest) != 3 || countMatching(chest, filterOne) != 2) {
+            h.fail("recovered big-cartridge casing must be deposited in the adjacent chest while the chamber clears: "
+                    + "chamber=" + blockName(chamberInfo(big)) + " casings=" + countPowerZeroCartridges(chest));
+            return;
+        }
+
+        // Powder-charge choice on the same quick-firing breech: projectile via native path, propellant via
+        // CBC's public two-stage loadCartridge path because bigCannonInsert has no powder branch.
+        if (!finishCbcLoadingCooldown(rig.breech())) {
+            h.fail("quick-firing breech did not leave its post-shot cooldown");
+            return;
+        }
+        int nextProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, projectileFilter,
+                filterPowder);
+        if (nextProjectile != 1 || blockOf(chamberInfo(big)) != Block.byItem(solidShot)
+                || countItem(chest, powderCharge) != 3 || !finishCbcLoadingCooldown(rig.breech())) {
+            h.fail("quick-firing projectile stage before a powder charge failed: result=" + nextProjectile
+                    + " chamber=" + blockName(chamberInfo(big)) + " powder=" + countItem(chest, powderCharge));
+            return;
+        }
+        int loadedPowder = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, projectileFilter,
+                filterPowder);
+        if (loadedPowder != 1 || blockOf(chamberInfo(big)) != Block.byItem(powderCharge)
+                || blockOf(forwardInfo(big)) != Block.byItem(solidShot) || countItem(chest, powderCharge) != 2
+                || countMatching(chest, positiveTwo.copyWithCount(1)) != 3
+                || countMatching(chest, positiveOne.copyWithCount(1)) != 2
+                || !CbcOrdnanceSupply.bigCannonRoundLoaded(big)) {
+            h.fail("explicit powder-charge filter must load only powder behind the projectile: result=" + loadedPowder
+                    + " chamber=" + blockName(chamberInfo(big)) + " forward=" + blockName(forwardInfo(big))
+                    + " powder=" + countItem(chest, powderCharge) + " power2="
+                    + countMatching(chest, positiveTwo.copyWithCount(1)));
+            return;
+        }
+        int spawnedBeforePowderShot = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
+        big.fireShot(level, entity);
+        int spawnedAfterPowderShot = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
+        if (spawnedAfterPowderShot <= spawnedBeforePowderShot || !isAir(chamberInfo(big))
+                || CbcOrdnanceSupply.bigCannonRoundLoaded(big)
+                || CbcOrdnanceSupply.recoverSpentBigCartridge(level, proxyPos, big, entity)
+                || countPowerZeroCartridges(chest) != 3 || countItem(chest, powderCharge) != 2) {
+            h.fail("powder-charge shot must fire, consume the powder and leave no big-cartridge casing: spawned="
+                    + spawnedBeforePowderShot + "->" + spawnedAfterPowderShot + " chamber="
+                    + blockName(chamberInfo(big)) + " casings=" + countPowerZeroCartridges(chest)
+                    + " powder=" + countItem(chest, powderCharge));
             return;
         }
         h.succeed();
@@ -303,7 +465,8 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setChanged();
         ItemStack plainSolid = new ItemStack(solidShot, 1);
         // The incoming filter carries count 7; only item + components may decide the match.
-        int loaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), named.copyWithCount(7));
+        int loaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(),
+                named.copyWithCount(7), positive.copyWithCount(1));
         if (loaded != 1 || countMatching(chest, named.copyWithCount(1)) != 1 || countMatching(chest, plainSolid) != 2
                 || countItem(chest, apShot) != 2 || countMatching(chest, positive) != 1 || countItem(chest, Items.STICK) != 4
                 || blockOf(chamberInfo(rig.big())) != Block.byItem(solidShot) || !isAir(forwardInfo(rig.big()))) {
@@ -346,9 +509,11 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setItem(3, new ItemStack(Items.STICK, 5));
         chest.setChanged();
         ItemStack matchFilter = new ItemStack(solidShot, 1);
+        ItemStack propellantFilter = positive.copyWithCount(1);
 
         // Phase 1: a valid projectile refused by the filter; empty/plain cartridges are not propellant.
-        int p1 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), matchFilter);
+        int p1 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), matchFilter,
+                propellantFilter);
         if (p1 != 0 || countItem(chest, apShot) != 4 || countMatching(chest, emptyPower0) != 3
                 || countMatching(chest, plain) != 2 || countItem(chest, Items.STICK) != 5
                 || !isAir(chamberInfo(rig.big())) || !rig.breech().canBeAutomaticallyLoaded()) {
@@ -362,7 +527,8 @@ public final class CbcCannonAutoLoadGameTests {
         // Phase 2: positive cartridges alone (no projectile in the chamber and none matching the filter).
         chest.setItem(4, positive.copyWithCount(2));
         chest.setChanged();
-        int p2 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), matchFilter);
+        int p2 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), matchFilter,
+                propellantFilter);
         if (p2 != 0 || countMatching(chest, positive) != 2 || countItem(chest, apShot) != 4
                 || countMatching(chest, emptyPower0) != 3 || countMatching(chest, plain) != 2
                 || countItem(chest, Items.STICK) != 5 || !isAir(chamberInfo(rig.big()))
@@ -377,7 +543,8 @@ public final class CbcCannonAutoLoadGameTests {
         // Phase 3: empty filter accepts only projectiles; cartridges alone yield nothing.
         chest.setItem(0, ItemStack.EMPTY);
         chest.setChanged();
-        int p3 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), ItemStack.EMPTY);
+        int p3 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), ItemStack.EMPTY,
+                propellantFilter);
         if (p3 != 0 || countMatching(chest, positive) != 2 || countMatching(chest, emptyPower0) != 3
                 || countMatching(chest, plain) != 2 || countItem(chest, Items.STICK) != 5
                 || !isAir(chamberInfo(rig.big())) || !rig.breech().canBeAutomaticallyLoaded()) {
@@ -390,7 +557,8 @@ public final class CbcCannonAutoLoadGameTests {
         // Phase 4: empty filter takes the first legal projectile; cartridges stay untouched in this transaction.
         chest.setItem(5, new ItemStack(solidShot, 2));
         chest.setChanged();
-        int p4 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), ItemStack.EMPTY);
+        int p4 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), ItemStack.EMPTY,
+                propellantFilter);
         if (p4 != 1 || countMatching(chest, plainSolid) != 1 || countMatching(chest, positive) != 2
                 || countMatching(chest, emptyPower0) != 3 || countMatching(chest, plain) != 2
                 || countItem(chest, Items.STICK) != 5 || blockOf(chamberInfo(rig.big())) != Block.byItem(solidShot)
@@ -407,7 +575,7 @@ public final class CbcCannonAutoLoadGameTests {
             return;
         }
         int p5 = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(),
-                new ItemStack(Items.STICK, 1));
+                new ItemStack(Items.STICK, 1), propellantFilter);
         StructureTemplate.StructureBlockInfo cartridgeInfo = chamberInfo(rig.big());
         if (p5 != 1 || countMatching(chest, positive) != 1 || countMatching(chest, plainSolid) != 1
                 || countMatching(chest, emptyPower0) != 3 || countMatching(chest, plain) != 2
@@ -465,7 +633,9 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setItem(2, new ItemStack(apShot, 2));
         chest.setChanged();
         ItemStack apFilter = new ItemStack(apShot, 1);
-        int projectileLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter);
+        ItemStack propellantFilter = positive.copyWithCount(1);
+        int projectileLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter,
+                propellantFilter);
         if (projectileLoaded != 1
                 || blockOf(chamberInfo(rig.big())) != Block.byItem(apShot)
                 || !isAir(forwardInfo(rig.big()))
@@ -477,7 +647,8 @@ public final class CbcCannonAutoLoadGameTests {
                     + " chamber=" + blockName(chamberInfo(rig.big())) + " forward=" + blockName(forwardInfo(rig.big())));
             return;
         }
-        int cartridgeLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter);
+        int cartridgeLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter,
+                propellantFilter);
         if (cartridgeLoaded != 1
                 || blockOf(chamberInfo(rig.big())) != Block.byItem(positive.getItem())
                 || blockOf(forwardInfo(rig.big())) != Block.byItem(apShot)
@@ -490,12 +661,70 @@ public final class CbcCannonAutoLoadGameTests {
             return;
         }
         int extra = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(),
-                new ItemStack(solidShot, 1));
+                new ItemStack(solidShot, 1), propellantFilter);
         if (extra != 0 || countMatching(chest, new ItemStack(solidShot, 1)) != 3 || countItem(chest, apShot) != 1
                 || countMatching(chest, positive) != 2) {
             h.fail("a fully loaded non-quick-firing cannon must not consume extra rounds: loaded=" + extra
                     + " solid=" + countMatching(chest, new ItemStack(solidShot, 1))
                     + " ap=" + countItem(chest, apShot) + " positive=" + countMatching(chest, positive));
+            return;
+        }
+
+        // The direct two-stage loader must also survive real firing: CBC consumes the
+        // cartridge into a seated zero-power casing. The engine extracts that casing
+        // into the adjacent chest (no deletion/loss) and can then load and fire the
+        // next projectile + explicitly filtered cartridge on the same breech.
+        Item cartridge = cbcItem("big_cartridge");
+        MountedBigCannonContraption big = rig.big();
+        PitchOrientedContraptionEntity entity = rig.entity();
+        if (!CbcOrdnanceSupply.bigCannonRoundLoaded(big)) {
+            h.fail("non-quick-firing cannon must report its freshly loaded round as ready");
+            return;
+        }
+        big.fireShot(level, entity);
+        if (!isSpentCartridgeChamber(big, cartridge) || CbcOrdnanceSupply.bigCannonRoundLoaded(big)) {
+            h.fail("fired non-quick-firing big cannon must consume the cartridge and leave CBC's spent casing: chamber="
+                    + blockName(chamberInfo(big)) + " forward=" + blockName(forwardInfo(big)));
+            return;
+        }
+        if (!CbcOrdnanceSupply.recoverSpentBigCartridge(level, proxyPos, big, entity)
+                || !isAir(chamberInfo(big)) || countPowerZeroCartridges(chest) != 1
+                || countMatching(chest, new ItemStack(solidShot, 1)) != 3 || countItem(chest, apShot) != 1
+                || countMatching(chest, positive) != 2) {
+            h.fail("non-quick-firing spent casing must be recovered into the adjacent chest without disturbing supply: "
+                    + "chamber=" + blockName(chamberInfo(big)) + " casings=" + countPowerZeroCartridges(chest));
+            return;
+        }
+        int nextProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, apFilter,
+                propellantFilter);
+        if (nextProjectile != 1 || blockOf(chamberInfo(big)) != Block.byItem(apShot)
+                || countItem(chest, apShot) != 0 || countPowerZeroCartridges(chest) != 1) {
+            h.fail("non-quick-firing cannon must accept the next projectile after casing recovery: result="
+                    + nextProjectile + " chamber=" + blockName(chamberInfo(big)) + " ap=" + countItem(chest, apShot));
+            return;
+        }
+        int nextCartridge = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, apFilter,
+                propellantFilter);
+        if (nextCartridge != 1 || !isLoadedCartridge(big, cartridge, 2.0F)
+                || blockOf(forwardInfo(big)) != Block.byItem(apShot) || countMatching(chest, positive) != 1
+                || countPowerZeroCartridges(chest) != 1) {
+            h.fail("non-quick-firing cannon must seat the next filtered cartridge behind its projectile: result="
+                    + nextCartridge + " chamber=" + blockName(chamberInfo(big)) + " forward="
+                    + blockName(forwardInfo(big)) + " positive=" + countMatching(chest, positive));
+            return;
+        }
+        int spawnedBeforeSecond = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
+        big.fireShot(level, entity);
+        boolean secondFired = CbcOrdnanceSupply.recoverSpentBigCartridge(level, proxyPos, big, entity);
+        int spawnedAfterSecond = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
+        if (!secondFired || spawnedAfterSecond <= spawnedBeforeSecond || !isAir(chamberInfo(big))
+                || countPowerZeroCartridges(chest) != 2 || countMatching(chest, positive) != 1) {
+            h.fail("non-quick-firing cannon did not fire and recover the second automatically loaded round: spawned="
+                    + spawnedBeforeSecond + "->" + spawnedAfterSecond + " chamber=" + blockName(chamberInfo(big))
+                    + " casings=" + countPowerZeroCartridges(chest) + " positive="
+                    + countMatching(chest, positive));
             return;
         }
         h.succeed();
@@ -757,9 +986,11 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setItem(2, new ItemStack(Items.COBBLESTONE, 8));
         chest.setChanged();
         ItemStack filter = new ItemStack(solidShot, 1);
+        ItemStack propellantFilter = positiveOne;
 
         // ---- Cycle 1: the engine loads one projectile and one positive cartridge, then CBC fires natively.
-        int firstProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter);
+        int firstProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter,
+                propellantFilter);
         if (firstProjectile != 1 || countMatching(chest, plainSolid) != 3 || countMatching(chest, positiveOne) != 4
                 || countPowerZeroCartridges(chest) != 0 || blockOf(chamberInfo(big)) != Block.byItem(solidShot)
                 || !isAir(forwardInfo(big))) {
@@ -772,7 +1003,8 @@ public final class CbcCannonAutoLoadGameTests {
             h.fail("quick-firing breech did not leave its first projectile cooldown");
             return;
         }
-        int firstCartridge = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter);
+        int firstCartridge = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter,
+                propellantFilter);
         if (firstCartridge != 1 || countMatching(chest, plainSolid) != 3 || countMatching(chest, positiveOne) != 3
                 || !isLoadedCartridge(big, cartridge, 2.0F) || blockOf(forwardInfo(big)) != Block.byItem(solidShot)) {
             h.fail("first cartridge transaction failed before the by-product cycle: result=" + firstCartridge
@@ -795,7 +1027,8 @@ public final class CbcCannonAutoLoadGameTests {
         // ---- The old spent cartridge (POWER=0) differs from the new projectile. CBC accepts the projectile and
         //      hands the old casing back; the engine must store it in the adjacent chest, never return it as if it
         //      were the projectile remainder and never drop it while a container accepts it.
-        int secondProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter);
+        int secondProjectile = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter,
+                propellantFilter);
         int recovered0 = countPowerZeroCartridges(chest);
         int projectilesAfterRecovery = countMatching(chest, plainSolid);
         if (secondProjectile != 1 || projectilesAfterRecovery != 2 || countMatching(chest, positiveOne) != 3
@@ -814,7 +1047,8 @@ public final class CbcCannonAutoLoadGameTests {
             h.fail("quick-firing breech did not leave its second projectile cooldown");
             return;
         }
-        int secondCartridge = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter);
+        int secondCartridge = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, big, entity, filter,
+                propellantFilter);
         if (secondCartridge != 1 || countMatching(chest, plainSolid) != 2 || countMatching(chest, positiveOne) != 2
                 || countPowerZeroCartridges(chest) != 1 || !isLoadedCartridge(big, cartridge, 2.0F)
                 || blockOf(forwardInfo(big)) != Block.byItem(solidShot)) {
@@ -977,6 +1211,7 @@ public final class CbcCannonAutoLoadGameTests {
         chest.setChanged();
         WalkerWeaponState weapon = rig.weapon();
         weapon.setProxyPos(rig.proxyPos());
+        weapon.setCannonPropellantFilter(rig.mountPos(), positiveOne);
         CbcOrdnanceSupply.invalidate(weapon);
         if (!rig.proxyPos().equals(CbcOrdnanceSupply.supplyProxy(level, rig.core(), weapon))) {
             h.fail("hull weapon proxy did not resolve as the big cannon supply endpoint: pointer=" + weapon.proxyPos()
@@ -1011,31 +1246,31 @@ public final class CbcCannonAutoLoadGameTests {
             return;
         }
 
-        // ---- Held request, repeated for two real shots. Each shot is observed as the chamber entering CBC's spent
-        //      cartridge state (big_cartridge[filled=false,power=0]); consecutive spent ticks do not count again.
-        //      Between shot 1 and shot 2 the engine must load a second projectile over the spent cartridge, recycle
-        //      the displaced old casing into the adjacent chest, then load a second positive cartridge and fire.
+        // ---- Held request, repeated for two real shots. Each shot is observed as CBC spawning one new projectile.
+        //      The station immediately recovers each fired big cartridge's empty casing into the adjacent chest,
+        //      then automatically loads another projectile and positive cartridge and fires again.
         int shotsObserved = 0;
         int firstShotTick = -1;
         int secondShotTick = -1;
         int spawnedAtSecondShot = 0;
         int recoveredAtSecondShot = 0;
-        boolean previousSpent = false;
+        int previousSpawned = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
         for (int i = 1; i <= 500 && shotsObserved < 2; i++) {
             tickHullOnce(level, rig.core(), rig.access(), rig.mount(), rig.target(), heldMask);
-            boolean nowSpent = isSpentCartridgeChamber(rig.big(), cbcItem("big_cartridge"));
-            if (nowSpent && !previousSpent) {
+            int nowSpawned = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                    new AABB(rig.mountPos()).inflate(64.0D)).size();
+            if (nowSpawned > previousSpawned) {
                 shotsObserved++;
                 if (shotsObserved == 1) {
                     firstShotTick = i;
                 } else {
                     secondShotTick = i;
-                    spawnedAtSecondShot = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
-                            new AABB(rig.mountPos()).inflate(64.0D)).size();
+                    spawnedAtSecondShot = nowSpawned;
                     recoveredAtSecondShot = countPowerZeroCartridges(chest);
                 }
             }
-            previousSpent = nowSpent;
+            previousSpawned = nowSpawned;
         }
         if (shotsObserved < 2) {
             h.fail("hull-mounted quick-firing big cannon did not auto-load and fire a second shot within 500 held"
@@ -1050,17 +1285,16 @@ public final class CbcCannonAutoLoadGameTests {
         }
 
         // ---- Accounting right after the second shot: 5 - 2 = 3 projectiles and 3 positive cartridges left in the
-        //      chest; the first shot's spent casing was displaced by the second projectile and recovered into the
-        //      chest (1); the second shot's spent casing is still in CBC's chamber (1 + 1 = 2 casings for 2 shots);
-        //      two projectile entities were spawned by CBC's real fireShot.
+        //      chest; both shots' empty casings were immediately recovered into the chest (2 casings for 2 shots)
+        //      and the chamber is clear for the following round. Two projectile entities were spawned by CBC.
         int projectilesLeft = countMatching(chest, plainSolid);
         int cartridgesLeft = countMatching(chest, positiveOne);
         int recoveredCasings = countPowerZeroCartridges(chest);
         StructureTemplate.StructureBlockInfo spent = chamberInfo(rig.big());
-        boolean spentLooksNative = isSpentCartridgeChamber(rig.big(), cbcItem("big_cartridge"));
-        if (spawnedAtSecondShot < 2 || recoveredAtSecondShot != 1 || projectilesLeft != 3 || cartridgesLeft != 3
-                || recoveredCasings != 1
-                || countItem(chest, Items.COBBLESTONE) != 8 || !isAir(forwardInfo(rig.big())) || !spentLooksNative
+        boolean chamberRecovered = isAir(spent) && isAir(forwardInfo(rig.big()));
+        if (spawnedAtSecondShot < 2 || recoveredAtSecondShot < 1 || projectilesLeft != 3 || cartridgesLeft != 3
+                || recoveredCasings != 2
+                || countItem(chest, Items.COBBLESTONE) != 8 || !chamberRecovered
                 || !rig.control().cbw$isFireControlTakeover()) {
             h.fail("hull big cannon second-shot accounting mismatch: firstShotTick=" + firstShotTick
                     + " secondShotTick=" + secondShotTick + " spawned=" + spawnedAtSecondShot
@@ -1070,6 +1304,40 @@ public final class CbcCannonAutoLoadGameTests {
                     + " spentPower=" + (spent == null ? -1.0F : BigCartridgeBlock.getPowerFromData(spent))
                     + " forward=" + blockName(forwardInfo(rig.big())) + " takeover="
                     + rig.control().cbw$isFireControlTakeover());
+            return;
+        }
+
+        // ---- Release the trigger immediately after the second shot. The fired casing is already recovered and
+        //      the station must finish loading the next complete round automatically without any held trigger,
+        //      without firing it while released. Once loaded it stays chambered and no further items are taken.
+        int roundsBeforeReload = countPowerZeroCartridges(chest);
+        boolean reloaded = false;
+        for (int i = 0; i < 400; i++) {
+            tickHullOnce(level, rig.core(), rig.access(), rig.mount(), rig.target(), 0);
+            if (isLoadedCartridge(rig.big(), cbcItem("big_cartridge"), 2.0F)
+                    && blockOf(forwardInfo(rig.big())) == Block.byItem(solidShot)) {
+                reloaded = true;
+                break;
+            }
+        }
+        int projectilesReloaded = countMatching(chest, plainSolid);
+        int cartridgesReloaded = countMatching(chest, positiveOne);
+        int spawnedWhileReleased = level.getEntitiesOfClass(AbstractBigCannonProjectile.class,
+                new AABB(rig.mountPos()).inflate(64.0D)).size();
+        for (int i = 0; i < 40; i++) {
+            tickHullOnce(level, rig.core(), rig.access(), rig.mount(), rig.target(), 0);
+        }
+        if (!reloaded || projectilesReloaded != 2 || cartridgesReloaded != 2
+                || countPowerZeroCartridges(chest) != roundsBeforeReload
+                || spawnedWhileReleased != spawnedAtSecondShot
+                || countMatching(chest, plainSolid) != 2 || countMatching(chest, positiveOne) != 2
+                || !isLoadedCartridge(rig.big(), cbcItem("big_cartridge"), 2.0F)
+                || blockOf(forwardInfo(rig.big())) != Block.byItem(solidShot)) {
+            h.fail("big cannon did not automatically chamber the next complete round after release: loaded="
+                    + blockName(chamberInfo(rig.big())) + " forward=" + blockName(forwardInfo(rig.big()))
+                    + " projectiles=" + countMatching(chest, plainSolid) + " cartridges="
+                    + countMatching(chest, positiveOne) + " casings=" + countPowerZeroCartridges(chest)
+                    + " spawned=" + spawnedWhileReleased + " reloaded=" + reloaded);
             return;
         }
         h.succeed();

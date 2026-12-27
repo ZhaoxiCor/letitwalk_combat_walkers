@@ -95,9 +95,10 @@ public final class CbcCannonMountCatalog {
             FireAssignment assignment = CbcCannonMountStationFactory.effectiveAssignment(state, pos, family, order);
             AimSource aimSource = CbcCannonMountStationFactory.effectiveAimSource(state, pos, family);
             ItemStack filter = state == null ? ItemStack.EMPTY : state.cannonAmmoFilter(pos);
+            ItemStack propellantFilter = state == null ? ItemStack.EMPTY : state.cannonPropellantFilter(pos);
             result.add(new CannonMountInfo(pos, family, head.materialId(), head.barrelLength(),
                     head.chamberCount(), head.muzzleCount(), head.breechCount(), head.recoilSpringCount(),
-                    head.breechKind(), head.autoLoadable(), assignment, filter, aimSource));
+                    head.breechKind(), head.autoLoadable(), assignment, filter, propellantFilter, aimSource));
         }
         return List.copyOf(result);
     }
@@ -153,5 +154,18 @@ public final class CbcCannonMountCatalog {
             case AUTOCANNON -> stack.getItem() instanceof AutocannonAmmoItem;
             case BIG_CANNON -> Block.byItem(stack.getItem()) instanceof ProjectileBlock;
         };
+    }
+
+    /**
+     * Whether {@code stack} is a usable big-cannon propellant filter item:
+     * only filled/positive big cartridges and loaded powder charges (or other
+     * CBC propellant blocks reporting positive charge power) are accepted, and
+     * only for the big-cannon family. Component differences such as a big
+     * cartridge's charge level remain part of the filter and are matched later
+     * against actual supply candidates.
+     */
+    public static boolean isValidCannonPropellant(@Nullable CannonMountInfo info, @Nullable ItemStack stack) {
+        return info != null && info.family() == CannonMountInfo.Family.BIG_CANNON
+                && CbcOrdnanceSupply.isPositiveBigCannonPropellant(stack);
     }
 }

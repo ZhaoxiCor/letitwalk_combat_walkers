@@ -43,6 +43,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -603,14 +604,15 @@ public final class WalkerWeaponProxyGameTests {
         CombatWalkerWeaponProxyMenu menu = new CombatWalkerWeaponProxyMenu(41, player.getInventory(),
                 proxyPos, handLeft, handRight, List.of(mountedPos), List.of(autoRow, bigRow), core, state);
 
-        // Legacy slots 0..47 keep their indices and coordinates; 8 cannon ghost slots are appended.
+        // Legacy slots 0..47 keep their indices; 8 projectile + 8 propellant ghosts are appended.
         if (CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START != 4 || CombatWalkerWeaponProxyMenu.PLAYER_SLOT_START != 12
                 || CombatWalkerWeaponProxyMenu.MAX_CANNONS != 8
                 || CombatWalkerWeaponProxyMenu.CANNON_SLOT_START != 48
                 || CombatWalkerWeaponProxyMenu.CANNON_SLOT_START != CombatWalkerWeaponProxyMenu.PLAYER_SLOT_START + 36
-                || CombatWalkerWeaponProxyMenu.TOTAL_SLOTS != 56
+                || CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START != 56
+                || CombatWalkerWeaponProxyMenu.TOTAL_SLOTS != 64
                 || menu.slots.size() != CombatWalkerWeaponProxyMenu.TOTAL_SLOTS) {
-            h.fail("weapon proxy slot total mismatch: expected 48 legacy slots + 8 cannon ghosts = 56, got "
+            h.fail("weapon proxy slot total mismatch: expected 48 legacy + 8 projectile ghosts + 8 propellant ghosts = 64, got "
                     + menu.slots.size());
             return;
         }
@@ -662,6 +664,16 @@ public final class WalkerWeaponProxyGameTests {
                 h.fail("cannon ghost slot " + i + " geometry or ghost rule mismatch");
                 return;
             }
+            Slot propellantSlot = menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + i);
+            if (propellantSlot.x != CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X
+                    || propellantSlot.y != CombatWalkerWeaponProxyMenu.CANNON_ROW_START_Y
+                    + i * CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT
+                    + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET
+                    || propellantSlot.mayPlace(cbcItem("powder_charge", 1)) || propellantSlot.mayPickup(player)
+                    || propellantSlot.getMaxStackSize() != 1) {
+                h.fail("big-cannon propellant ghost slot " + i + " geometry or ghost rule mismatch");
+                return;
+            }
         }
 
         // Unified page: every existing slot is active at once; only slots for
@@ -684,9 +696,18 @@ public final class WalkerWeaponProxyGameTests {
             h.fail("cannon filter slots for existing rows must be active on the unified page");
             return;
         }
+        if (menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START).isActive()
+                || !menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 1).isActive()) {
+            h.fail("propellant filter must be active only on the big-cannon row");
+            return;
+        }
         for (int i = 2; i < CombatWalkerWeaponProxyMenu.MAX_CANNONS; i++) {
             if (menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i).isActive()) {
                 h.fail("cannon ghost slot " + i + " without a cannon row must stay inactive");
+                return;
+            }
+            if (menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + i).isActive()) {
+                h.fail("propellant ghost slot " + i + " without a big-cannon row must stay inactive");
                 return;
             }
         }
@@ -695,6 +716,8 @@ public final class WalkerWeaponProxyGameTests {
         menu.clicked(3, 0, ClickType.PICKUP, player);
         menu.clicked(5, 0, ClickType.PICKUP, player);
         menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 2, 0, ClickType.PICKUP, player);
+        menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START, 0, ClickType.PICKUP, player);
+        menu.clicked(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 2, 0, ClickType.PICKUP, player);
         if (!state.ammoFilter(handRight).isEmpty() || !menu.getCarried().is(Items.ARROW)
                 || menu.getCarried().getCount() != 3) {
             h.fail("inactive hand mark, mounted mark or empty cannon row accepted a click");
@@ -790,14 +813,65 @@ public final class WalkerWeaponProxyGameTests {
                 return;
             }
         }
+        // Big-cannon propellant filter: only positive propellant items are accepted,
+        // never autocannon rounds, projectiles, empty/spent cartridges or sticks.
+        int propellantSlot = CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 1;
+        ItemStack powderCarry = cbcItem("powder_charge", 3);
+        menu.setCarried(powderCarry);
+        revision = state.cannonConfigRevision();
+        menu.clicked(propellantSlot, 0, ClickType.PICKUP, player);
+        if (!state.cannonPropellantFilter(bigMount).is(powderCarry.getItem())
+                || state.cannonPropellantFilter(bigMount).getCount() != 1
+                || !menu.cannonAt(1).propellantFilter().is(powderCarry.getItem())
+                || state.cannonConfigRevision() != revision + 1
+                || !menu.getCarried().is(powderCarry.getItem()) || menu.getCarried().getCount() != 3
+                || !menu.slots.get(propellantSlot).getItem().is(powderCarry.getItem())
+                || menu.slots.get(propellantSlot).getItem().getCount() != 1) {
+            h.fail("propellant filter did not accept a loaded powder charge as a single-count ghost: state="
+                    + state.cannonPropellantFilter(bigMount) + " carried=" + menu.getCarried());
+            return;
+        }
+        ItemStack positiveCartridge = BigCartridgeBlockItem.getWithPower(2);
+        ItemStack positiveCartridgeCarry = positiveCartridge.copyWithCount(4);
+        List<ItemStack> propellantRejected = List.of(new ItemStack(Items.ARROW, 1),
+                cbcItem("autocannon_cartridge", 2), cbcItem("ap_shell", 1), cbcItem("solid_shot", 1),
+                cbcItem("big_cartridge", 1), BigCartridgeBlockItem.getWithPower(0), new ItemStack(Items.STICK));
+        for (ItemStack rejected : propellantRejected) {
+            menu.setCarried(rejected.copy());
+            long before = state.cannonConfigRevision();
+            menu.clicked(propellantSlot, 0, ClickType.PICKUP, player);
+            if (!state.cannonPropellantFilter(bigMount).is(powderCarry.getItem())
+                    || state.cannonConfigRevision() != before
+                    || !ItemStack.isSameItemSameComponents(menu.getCarried(), rejected)) {
+                h.fail("propellant filter accepted or consumed invalid carried item " + rejected + " -> "
+                        + state.cannonPropellantFilter(bigMount) + " carried=" + menu.getCarried());
+                return;
+            }
+        }
+        menu.setCarried(positiveCartridgeCarry);
+        revision = state.cannonConfigRevision();
+        menu.clicked(propellantSlot, 0, ClickType.PICKUP, player);
+        if (!ItemStack.isSameItemSameComponents(state.cannonPropellantFilter(bigMount), positiveCartridge)
+                || state.cannonPropellantFilter(bigMount).getCount() != 1
+                || !ItemStack.isSameItemSameComponents(menu.cannonAt(1).propellantFilter(), positiveCartridge)
+                || state.cannonConfigRevision() != revision + 1
+                || !menu.getCarried().is(positiveCartridge.getItem()) || menu.getCarried().getCount() != 4) {
+            h.fail("propellant filter did not switch to the positive big-cartridge power level: "
+                    + state.cannonPropellantFilter(bigMount) + " carried=" + menu.getCarried());
+            return;
+        }
+
         // Ghost invariants: shift-click, other click types and direct slot removal never yield the filter item.
         ItemStack probeCarry = cbcItem("solid_shot", 1);
         menu.setCarried(probeCarry);
         for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_CANNONS; i++) {
             int slotIndex = CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + i;
+            int propellantIndex = CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + i;
             if (!menu.quickMoveStack(player, slotIndex).isEmpty()
+                    || !menu.quickMoveStack(player, propellantIndex).isEmpty()
                     || !ItemStack.matches(menu.getCarried(), probeCarry)
-                    || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())) {
+                    || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())
+                    || !ItemStack.isSameItemSameComponents(state.cannonPropellantFilter(bigMount), positiveCartridge)) {
                 h.fail("quickMoveStack on cannon ghost slot " + slotIndex + " was not a no-op");
                 return;
             }
@@ -806,13 +880,16 @@ public final class WalkerWeaponProxyGameTests {
                 ClickType.PICKUP_ALL, ClickType.QUICK_CRAFT)) {
             menu.clicked(49, 0, type, player);
             if (!ItemStack.matches(menu.getCarried(), probeCarry)
-                    || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())) {
+                    || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())
+                    || !ItemStack.isSameItemSameComponents(state.cannonPropellantFilter(bigMount), positiveCartridge)) {
                 h.fail("click type " + type + " changed the ghost cannon filter slot or the cursor");
                 return;
             }
         }
         if (!menu.slots.get(49).remove(1).isEmpty()
-                || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())) {
+                || !menu.slots.get(propellantSlot).remove(1).isEmpty()
+                || !state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())
+                || !ItemStack.isSameItemSameComponents(state.cannonPropellantFilter(bigMount), positiveCartridge)) {
             h.fail("cannon ghost slot handed out the stored filter item");
             return;
         }
@@ -832,8 +909,10 @@ public final class WalkerWeaponProxyGameTests {
             return;
         }
         if (!state.cannonAmmoFilter(bigMount).is(shellCarry.getItem())
-                || !menu.slots.get(49).getItem().is(shellCarry.getItem())) {
-            h.fail("editing legacy marks disturbed the active cannon filter slot");
+                || !menu.slots.get(49).getItem().is(shellCarry.getItem())
+                || !ItemStack.isSameItemSameComponents(state.cannonPropellantFilter(bigMount), positiveCartridge)
+                || !ItemStack.isSameItemSameComponents(menu.slots.get(propellantSlot).getItem(), positiveCartridge)) {
+            h.fail("editing legacy marks disturbed an active cannon filter slot");
             return;
         }
         // Shift-clicking inside the player inventory still only targets player slots, never the appended ghosts.
@@ -848,6 +927,8 @@ public final class WalkerWeaponProxyGameTests {
         // Ghost slots still mirror only the saved filters; no dirt leaked into them.
         if (!menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START).getItem().isEmpty()
                 || !menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1).getItem().is(shellCarry.getItem())
+                || !menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START).getItem().isEmpty()
+                || !ItemStack.isSameItemSameComponents(menu.slots.get(propellantSlot).getItem(), positiveCartridge)
                 || menu.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1).getItem().is(Items.DIRT)) {
             h.fail("shift-click leaked an item into a cannon ghost slot");
             return;
@@ -862,9 +943,17 @@ public final class WalkerWeaponProxyGameTests {
         ItemStack heldShell = cbcItem("ap_shell", 1);
         menu.setCarried(heldShell);
         menu.clicked(49, 1, ClickType.PICKUP, player);
-        if (!state.cannonAmmoFilter(bigMount).isEmpty() || !menu.cannonAt(1).ammoFilter().isEmpty()
-                || !menu.getCarried().is(heldShell.getItem()) || menu.getCarried().getCount() != 1) {
-            h.fail("right-click did not clear the big cannon filter or changed the cursor");
+        boolean projectileCleared = state.cannonAmmoFilter(bigMount).isEmpty()
+                && menu.cannonAt(1).ammoFilter().isEmpty()
+                && menu.getCarried().is(heldShell.getItem()) && menu.getCarried().getCount() == 1;
+        ItemStack heldPropellant = positiveCartridgeCarry.copy();
+        menu.setCarried(heldPropellant);
+        menu.clicked(propellantSlot, 1, ClickType.PICKUP, player);
+        if (!projectileCleared || !state.cannonPropellantFilter(bigMount).isEmpty()
+                || !menu.cannonAt(1).propellantFilter().isEmpty()
+                || !menu.slots.get(propellantSlot).getItem().isEmpty()
+                || !ItemStack.matches(menu.getCarried(), heldPropellant)) {
+            h.fail("right-click did not clear the big cannon projectile/propellant filters without consuming the cursor");
             return;
         }
         h.succeed();
@@ -1110,16 +1199,21 @@ public final class WalkerWeaponProxyGameTests {
                 AimSource aimSource = i == 0 || i == 4 ? AimSource.AUTONOMOUS : AimSource.FOLLOW_MOUSE;
                 rows.add(new CannonMountInfo(pos, CannonMountInfo.Family.AUTOCANNON, material,
                         1 + i, 0, 0, 1, i, CannonMountInfo.BreechKind.AUTOCANNON, false, assignment, filter,
-                        aimSource));
+                        ItemStack.EMPTY, aimSource));
             } else {
                 ItemStack filter = ItemStack.EMPTY;
+                ItemStack propellantFilter = ItemStack.EMPTY;
                 if (i == 3) {
                     filter = cbcItem("ap_shell", 4);
+                    propellantFilter = cbcItem("powder_charge", 3);
                 } else if (i == 5) {
                     filter = cbcItem("solid_shot", 2);
                     filter.set(DataComponents.CUSTOM_NAME, Component.literal("AP named"));
+                    propellantFilter = BigCartridgeBlockItem.getWithPower(2).copyWithCount(4);
+                    propellantFilter.set(DataComponents.CUSTOM_NAME, Component.literal("charged cartridge"));
                 } else if (i == 7) {
                     filter = cbcItem("solid_shot", 8);
+                    propellantFilter = BigCartridgeBlockItem.getWithPower(1).copyWithCount(3);
                 }
                 ResourceLocation material = cbcId(i == 7 ? "unobtainium" : i == 1 ? "log" : "steel");
                 CannonMountInfo.BreechKind kind = i == 1 ? CannonMountInfo.BreechKind.QUICKFIRING
@@ -1127,7 +1221,8 @@ public final class WalkerWeaponProxyGameTests {
                         : i == 5 ? CannonMountInfo.BreechKind.SCREW : CannonMountInfo.BreechKind.UNKNOWN;
                 FireAssignment assignment = i == 1 ? FireAssignment.FOLLOW_RIGHT : FireAssignment.byWireId(10 + (i % 4));
                 rows.add(new CannonMountInfo(pos, CannonMountInfo.Family.BIG_CANNON, material,
-                        2 + i, 1 + i, i % 3, 1, 0, kind, i == 1 || i == 3, assignment, filter));
+                        2 + i, 1 + i, i % 3, 1, 0, kind, i == 1 || i == 3, assignment, filter,
+                        propellantFilter, AimSource.FOLLOW_MOUSE));
             }
         }
 
@@ -1153,7 +1248,10 @@ public final class WalkerWeaponProxyGameTests {
                     || got.aimSource() != want.aimSource()
                     || !ItemStack.matches(got.ammoFilter(), want.ammoFilter())
                     || got.ammoFilter().getCount() != want.ammoFilter().getCount()
-                    || (want.ammoFilter().isEmpty() != got.ammoFilter().isEmpty())) {
+                    || (want.ammoFilter().isEmpty() != got.ammoFilter().isEmpty())
+                    || !ItemStack.matches(got.propellantFilter(), want.propellantFilter())
+                    || got.propellantFilter().getCount() != want.propellantFilter().getCount()
+                    || (want.propellantFilter().isEmpty() != got.propellantFilter().isEmpty())) {
                 h.fail("cannon layout payload field mismatch at row " + i + ": want=" + want + " got=" + got);
                 return;
             }
@@ -1163,11 +1261,34 @@ public final class WalkerWeaponProxyGameTests {
                 h.fail("cannon layout payload dropped item components at row " + i);
                 return;
             }
+            if (want.propellantFilter().has(DataComponents.CUSTOM_NAME)
+                    && !want.propellantFilter().get(DataComponents.CUSTOM_NAME)
+                    .equals(got.propellantFilter().get(DataComponents.CUSTOM_NAME))) {
+                h.fail("cannon layout payload dropped propellant-filter components at row " + i);
+                return;
+            }
         }
         if (rows.get(4).ammoFilter().getCount() != 1 || !rows.get(4).ammoFilter().has(DataComponents.CUSTOM_NAME)
                 || rows.get(5).ammoFilter().getCount() != 1 || !rows.get(5).ammoFilter().has(DataComponents.CUSTOM_NAME)
                 || !rows.get(0).ammoFilter().isEmpty() || !rows.get(1).ammoFilter().isEmpty()) {
             h.fail("cannon mount fixtures must normalise filters to single-count copies with components intact");
+            return;
+        }
+        if (!rows.get(0).propellantFilter().isEmpty() || !rows.get(1).propellantFilter().isEmpty()
+                || !rows.get(2).propellantFilter().isEmpty()
+                || !rows.get(3).propellantFilter().is(cbcItem("powder_charge", 1).getItem())
+                || rows.get(3).propellantFilter().getCount() != 1
+                || !rows.get(4).propellantFilter().isEmpty()
+                || rows.get(5).propellantFilter().getCount() != 1
+                || !rows.get(5).propellantFilter().has(DataComponents.CUSTOM_NAME)
+                || !rows.get(6).propellantFilter().isEmpty()
+                || rows.get(7).propellantFilter().getCount() != 1) {
+            h.fail("big-cannon propellant filters must be normalised to single-count copies with components intact: "
+                    + rows.stream().map(info -> info.propellantFilter().toString()).toList()
+                    + " counts=" + rows.stream().map(info -> info.propellantFilter().getCount()).toList()
+                    + " powderMatch=" + rows.get(3).propellantFilter().is(cbcItem("powder_charge", 1).getItem())
+                    + " named=" + rows.get(5).propellantFilter().has(DataComponents.CUSTOM_NAME)
+                    + " name=" + rows.get(5).propellantFilter().get(DataComponents.CUSTOM_NAME));
             return;
         }
 
@@ -1233,6 +1354,10 @@ public final class WalkerWeaponProxyGameTests {
                 h.fail("decoded cannon ghost slot " + i + " must be active immediately on the unified page");
                 return;
             }
+            if (opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + i).isActive() != (i % 2 == 1)) {
+                h.fail("decoded propellant ghost slot " + i + " must be active only for big cannons");
+                return;
+            }
         }
         // Unified column viewport: hands, mounted filters and cannon filters are
         // all client-relocatable. Visible filters share one right-hand column,
@@ -1243,17 +1368,21 @@ public final class WalkerWeaponProxyGameTests {
         int[] handFilterYs = {55, hidden};
         int[] mountedYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
         int[] cannonYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        int[] cannonPropellantYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
         java.util.Arrays.fill(mountedYs, hidden);
         java.util.Arrays.fill(cannonYs, hidden);
+        java.util.Arrays.fill(cannonPropellantYs, hidden);
         mountedYs[0] = 88;
         cannonYs[0] = 120;
         cannonYs[1] = 150;
+        cannonPropellantYs[1] = 150;
         Slot handWeaponBefore = opened.slots.get(0);
         Slot handFilterBefore = opened.slots.get(1);
         Slot missingHandBefore = opened.slots.get(2);
         Slot mountedBefore = opened.slots.get(CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START);
         Slot cannonBefore = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START);
-        opened.layoutClientSlots(handWeaponYs, handFilterYs, mountedYs, cannonYs);
+        Slot propellantBefore = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 1);
+        opened.layoutClientSlots(handWeaponYs, handFilterYs, mountedYs, cannonYs, cannonPropellantYs);
         Slot handWeapon = opened.slots.get(0);
         Slot handFilter = opened.slots.get(1);
         Slot missingHand = opened.slots.get(2);
@@ -1261,15 +1390,21 @@ public final class WalkerWeaponProxyGameTests {
         Slot cannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START);
         Slot secondCannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1);
         Slot hiddenCannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 2);
+        Slot autoPropellant = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START);
+        Slot propellant = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 1);
+        Slot hiddenPropellant = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 2);
         if (handWeapon == handWeaponBefore || handFilter == handFilterBefore || missingHand == missingHandBefore
                 || mounted == mountedBefore || cannon == cannonBefore
+                || propellant == propellantBefore
                 || handWeapon.index != 0 || handWeapon.container != handWeaponBefore.container
                 || handFilter.index != 1 || handFilter.container != handFilterBefore.container
                 || missingHand.index != 2 || missingHand.container != missingHandBefore.container
                 || mounted.index != CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START
                 || mounted.container != mountedBefore.container
                 || cannon.index != CombatWalkerWeaponProxyMenu.CANNON_SLOT_START
-                || cannon.container != cannonBefore.container) {
+                || cannon.container != cannonBefore.container
+                || propellant.index != CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START + 1
+                || propellant.container != propellantBefore.container) {
             h.fail("unified column layout replaced a slot with a different index or container");
             return;
         }
@@ -1280,8 +1415,12 @@ public final class WalkerWeaponProxyGameTests {
                 || cannon.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || cannon.y != 120
                 || secondCannon.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || secondCannon.y != 150
                 || hiddenCannon.x != hidden || hiddenCannon.y != hidden
+                || propellant.x != CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X || propellant.y != 150
+                || autoPropellant.x != hidden || autoPropellant.y != hidden
+                || hiddenPropellant.x != hidden || hiddenPropellant.y != hidden
                 || !handWeapon.isActive() || !mounted.isActive() || !cannon.isActive() || !secondCannon.isActive()
-                || !hiddenCannon.isActive()) {
+                || !hiddenCannon.isActive() || !propellant.isActive() || autoPropellant.isActive()
+                || hiddenPropellant.isActive()) {
             h.fail("unified column viewport geometry or activity mismatch");
             return;
         }

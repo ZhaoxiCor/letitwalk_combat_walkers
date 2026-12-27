@@ -84,6 +84,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     private static final float DETAIL_MIN_SCALE = 0.42F;
     private static final float BUTTON_TEXT_SCALE = 0.55F;
     private static final float FILTER_LABEL_SCALE = 0.5F;
+    private static final float SLOT_CAPTION_SCALE = 0.42F;
 
     /** Binding button rectangle relative to the top of a cannon row. */
     public static final int BIND_BUTTON_X = CONTENT_X;
@@ -322,12 +323,17 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                         0xFF1B222C);
                 drawSlotBox(graphics, x + FILTER_SLOT_X, top + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET, true);
             } else if (item.kind == LowerKind.CANNON_ROW) {
+                CannonMountInfo info = this.menu.cannonAt(item.index);
                 graphics.fill(x + LEFT_PANEL_X + 4, top,
                         x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT,
                         0xFF1B222C);
                 border(graphics, x + LEFT_PANEL_X + 4, top,
                         LEFT_PANEL_W - 8, CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT, 0xFF2A3442);
                 drawSlotBox(graphics, x + FILTER_SLOT_X, top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET, true);
+                if (info != null && info.family() == CannonMountInfo.Family.BIG_CANNON) {
+                    drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X,
+                            top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET, true);
+                }
             }
         }
     }
@@ -454,10 +460,24 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
                 AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
                 !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
-        // Filter column: small right-aligned caption followed by the ghost slot.
-        Component filterLabel = Component.translatable(KEY_PREFIX + "cannon.ammo_filter");
-        drawRightAlignedClipped(graphics, this.font, filterLabel, FILTER_LABEL_RIGHT, rowY + 12,
-                FILTER_LABEL_SCALE, FILTER_LABEL_MAX_W, COLOR_DIM);
+        // Filter column: big cannons get a second ghost slot for propellant.
+        // Tiny captions directly above the slots distinguish projectile from
+        // propellant without consuming row text width; autocannons keep the
+        // existing single-filter caption to the left of their only slot.
+        if (info.family() == CannonMountInfo.Family.BIG_CANNON) {
+            int ammoX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
+            int propellantX = CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X;
+            drawRightAlignedClipped(graphics, this.font,
+                    Component.translatable(KEY_PREFIX + "cannon.filter.projectile"),
+                    ammoX + 16, rowY + 1, SLOT_CAPTION_SCALE, 16, COLOR_DIM);
+            drawRightAlignedClipped(graphics, this.font,
+                    Component.translatable(KEY_PREFIX + "cannon.filter.propellant"),
+                    propellantX + 16, rowY + 1, SLOT_CAPTION_SCALE, 16, COLOR_DIM);
+        } else {
+            Component filterLabel = Component.translatable(KEY_PREFIX + "cannon.ammo_filter");
+            drawRightAlignedClipped(graphics, this.font, filterLabel, FILTER_LABEL_RIGHT, rowY + 12,
+                    FILTER_LABEL_SCALE, FILTER_LABEL_MAX_W, COLOR_DIM);
+        }
     }
 
     private void renderHelp(GuiGraphics graphics) {
@@ -475,6 +495,8 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_help"),
                 HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
         y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_click_help"),
+                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_propellant_help"),
                 HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
         drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_help"),
                 HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
@@ -539,6 +561,14 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             }
             int slotX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
             int slotY = visible.top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
+            CannonMountInfo info = this.menu.cannonAt(row);
+            if (info != null && info.family() == CannonMountInfo.Family.BIG_CANNON) {
+                int propellantX = CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X;
+                if (uiMouseX >= propellantX - 1 && uiMouseX < propellantX + 17
+                        && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
+                    return Component.translatable(KEY_PREFIX + "cannon_propellant_filter_click_help");
+                }
+            }
             if (uiMouseX >= slotX - 1 && uiMouseX < slotX + 17
                     && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
                 return Component.translatable(KEY_PREFIX + "cannon_filter_click_help");
@@ -620,12 +650,15 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         int[] handFilterYs = new int[CombatWalkerWeaponProxyMenu.MAX_HANDS];
         int[] mountedSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
         int[] cannonSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        int[] cannonPropellantSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
         Arrays.fill(handWeaponYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(handFilterYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(mountedSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(cannonSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
+        Arrays.fill(cannonPropellantSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         if (lowerItems.isEmpty()) {
-            this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs);
+            this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs,
+                    cannonPropellantSlotYs);
             return;
         }
         int used = 0;
@@ -644,10 +677,15 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 mountedSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET;
             } else if (item.kind() == LowerKind.CANNON_ROW) {
                 cannonSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
+                CannonMountInfo info = this.menu.cannonAt(item.index());
+                if (info != null && info.family() == CannonMountInfo.Family.BIG_CANNON) {
+                    cannonPropellantSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
+                }
             }
             used += item.height();
         }
-        this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs);
+        this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs,
+                cannonPropellantSlotYs);
     }
 
     private static boolean isSectionHeader(LowerKind kind) {

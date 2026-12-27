@@ -35,6 +35,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
 import rbasamoyai.createbigcannons.cannons.autocannon.material.AutocannonMaterial;
 import rbasamoyai.createbigcannons.cannons.autocannon.material.AutocannonMaterialProperties;
@@ -104,6 +105,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     /** Full chambered stack (count 1) the cached profile was probed from. */
     private ItemStack cachedProfileSample = ItemStack.EMPTY;
     private long cachedProfileTick = Long.MIN_VALUE;
+    /**
+     * Transient big-cannon reload intent set by a real shot. While armed the
+     * station finishes loading the next round even after the fire trigger is
+     * released; safety lock, admission loss or detach pauses/cancels feeding.
+     */
+    private boolean autoReloadPending;
 
     /**
      * Canonical constructor. The binding must be legal for the head's family;
@@ -236,6 +243,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     public ExecutionResult tick(StationTickContext context, TriggerIntent trigger) {
         CannonMountBlockEntity mount = liveMount(context.level());
         if (mount == null) {
+            autoReloadPending = false;
             return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
         if (!(mount instanceof CbcFireControlMount control)) {
@@ -244,6 +252,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         boolean changed = false;
         AbstractMountedCannonContraption cannon = liveCannon(mount);
         if (cannon == null) {
+            autoReloadPending = false;
             control.cbw$armShellRecovery(null);
             if (control.cbw$isFireControlTakeover()) {
                 control.cbw$setFireControlTakeover(false);
@@ -258,6 +267,27 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // Native autocannons require a positive breech firing-rate even though
         // our station, not CBC's redstone/tick path, decides the trigger.
         silenceAutocannon(mount, cannon);
+        if (head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON) {
+            autoReloadPending = false;
+        }
+        WalkerWeaponState weaponState = context.access().getWeaponState();
+        MountedBigCannonContraption bigCannon = cannon instanceof MountedBigCannonContraption big ? big : null;
+        boolean reloadServiced = false;
+        if (bigCannon != null && autoReloadPending) {
+            if (CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
+                autoReloadPending = false;
+            } else if (trigger.authorized() && weaponState != null) {
+                // The shot already happened, so completing the next round is
+                // logistics rather than trigger/fire authorization. It stays
+                // behind safety/admission (trigger.authorized) and at most one
+                // loading stage is attempted per tick.
+                CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
+                reloadServiced = true;
+                if (CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
+                    autoReloadPending = false;
+                }
+            }
+        }
 
         if (aimSource.isAutonomous()) {
             return tickAutonomous(context, trigger, control, mount, cannon, changed);
@@ -294,14 +324,14 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // Ordnance logistics run only after the safety, request and alignment
         // gates. Autocannons top up CBC's native queue from containers adjacent
         // to the walker's current supply proxy; big cannons run at most one
-        // CBC-native bigCannonInsert transaction (projectile first, then a
-        // positive-propellant cartridge) and are then fired through CBC's own
+        // transaction (projectile first, then a positive propellant matching
+        // its own filter) and are then fired through CBC's own
         // fireShot, whose loading/firing cooldowns gate the next requested tick.
         // The station never stores ammunition itself.
-        WalkerWeaponState weaponState = context.access().getWeaponState();
-        if (weaponState != null) {
+        if (!reloadServiced && weaponState != null) {
             CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
         }
+        boolean bigRoundLoadedBeforeShot = bigCannon != null && CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon);
         boolean invoked;
         if (head.family() == CbcCannonHeadClassifier.Family.AUTOCANNON) {
             // onRedstoneUpdate on an autocannon only assigns breech fire rate;
@@ -322,6 +352,15 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
         if (!invoked) {
             return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
+        }
+        if (bigRoundLoadedBeforeShot && !CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
+            // CBC really consumed the loaded propellant. Recover a spent big
+            // cartridge immediately and finish the following round
+            // automatically on subsequent ticks, even if the trigger is released.
+            BlockPos proxyPos = weaponState == null ? null
+                    : CbcOrdnanceSupply.supplyProxy(context.level(), context.core(), weaponState);
+            CbcOrdnanceSupply.recoverSpentBigCartridge(context.level(), proxyPos, bigCannon, mount.getContraption());
+            autoReloadPending = true;
         }
         // HOLD requests (follow left/right, fire groups) and latched TOGGLE
         // requests (autonomous groups) both report an active request; CBC's
