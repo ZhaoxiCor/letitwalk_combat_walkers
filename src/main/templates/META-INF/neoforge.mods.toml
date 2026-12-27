@@ -26,7 +26,7 @@ Sit on it to pilot a walker directly; press ESC to leave the seat without openin
 [[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.268,21.2)"
+versionRange="[21.1.248,21.2)"
 ordering="NONE"
 side="BOTH"
 
