@@ -549,11 +549,11 @@ public final class MountedStationRuntimeGameTests {
         Vec3 target = pivot.add(-8.0D, 3.0D, 4.0D);
         String stationKey = "cbc_mount:" + mountPos.asLong();
         String nameKey = "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron";
-        StationReadout followReadout = new StationReadout(stationKey, nameKey, List.of("2"),
+        StationReadout followReadout = new StationReadout(stationKey, nameKey, List.of("3"),
                 TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
-        StationReadout autoReadout = new StationReadout(stationKey, nameKey, List.of("2"),
+        StationReadout autoReadout = new StationReadout(stationKey, nameKey, List.of("3"),
                 TriggerGroup.AUTONOMOUS_3, ActivationMode.TOGGLE, false);
-        StationReadout auto2Readout = new StationReadout(stationKey, nameKey, List.of("2"),
+        StationReadout auto2Readout = new StationReadout(stationKey, nameKey, List.of("3"),
                 TriggerGroup.AUTONOMOUS_2, ActivationMode.TOGGLE, false);
         int autoBit = TriggerGroup.AUTONOMOUS_3.bit();
         var sequence = h.startSequence();

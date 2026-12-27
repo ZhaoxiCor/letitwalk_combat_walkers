@@ -207,7 +207,8 @@ public final class CbcCannonMountGameTests {
         }
         var head = CbcCannonHeadClassifier.classify(auto);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
-                || head.barrelLength() != 2 || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
+                || head.barrelLength() != 2 || head.displayLength() != 3
+                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
                 || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D
                 || head.mode() != ActivationMode.HOLD || head.barrelCount() != 2
                 || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron").equals(head.materialId())
@@ -231,7 +232,7 @@ public final class CbcCannonMountGameTests {
             return;
         }
         StationReadout expectedReadout = new StationReadout("cbc_mount:" + mountPos.asLong(),
-                "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron", List.of("2"),
+                "hud.letitwalk_combat_walkers.cannon.autocannon.cast_iron", List.of("3"),
                 TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
         if (!expectedReadout.equals(mountedStation.readout())
                 || !expectedReadout.equals(mountedStation.readout())) {

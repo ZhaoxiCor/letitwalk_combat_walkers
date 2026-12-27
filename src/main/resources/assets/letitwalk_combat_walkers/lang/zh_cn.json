@@ -201,7 +201,7 @@
   "gui.letitwalk_combat_walkers.weapon_proxy.ammo_help": "换弹时才从代理器相邻容器检索抽取弹药",
   "gui.letitwalk_combat_walkers.weapon_proxy.scroll_help": "在左侧列表滚动滚轮翻页：浏览左右手、挂载式武器与炮座",
   "gui.letitwalk_combat_walkers.weapon_proxy.page": "第 %s / %s 页",
-  "gui.letitwalk_combat_walkers.weapon_proxy.cannon.header": "已装配炮座：%s",
+  "gui.letitwalk_combat_walkers.weapon_proxy.cannon.header": "已装配CBC炮座：%s",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannons_empty": "未检测到已装配的 CBC 炮座",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannon.limit": "仅显示前 %s 个，另有 %s 个未显示",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannon.ammo_filter": "弹药过滤",

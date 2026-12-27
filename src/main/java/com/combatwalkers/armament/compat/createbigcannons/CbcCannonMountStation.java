@@ -213,7 +213,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
                 && (autocannon ? KNOWN_AUTOCANNON_MATERIALS : KNOWN_BIG_CANNON_MATERIALS).contains(materialId.getPath());
         String nameKey = (autocannon ? AUTOCANNON_NAME_PREFIX : BIG_CANNON_NAME_PREFIX)
                 + (known ? materialId.getPath() : OTHER_MATERIAL_SUFFIX);
-        String barrels = Integer.toString(head.barrelLength());
+        String barrels = Integer.toString(head.displayLength());
         List<String> nameArgs = known
                 ? List.of(barrels)
                 : List.of(barrels, truncateArg(materialId.toString()));

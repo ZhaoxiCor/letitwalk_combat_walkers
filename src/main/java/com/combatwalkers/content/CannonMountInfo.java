@@ -94,6 +94,29 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
     }
 
     /**
+     * Segment count used by the localized HUD and weapon-proxy display name.
+     * Big cannon names keep their functional barrel count. Autocannon names
+     * count the barrel blocks plus the autocannon breech block; recoil springs
+     * remain a separately listed fitting and do not add to the name length.
+     * This is a display value only: {@link #barrelCount()} stays the number of
+     * functional barrel blocks used for ballistics and resource calculations.
+     */
+    public int displayLength() {
+        return family == Family.AUTOCANNON ? barrelCount + breechCount : barrelCount;
+    }
+
+    /**
+     * Whether this mount's breech mechanism lies on the weapon proxy's
+     * automatic supply path. Autocannons are topped up in CBC's native input
+     * queue; big cannons are automatically loaded only through a quick-firing
+     * breech. The transient {@link #autoLoadable()} snapshot reports current
+     * CBC readiness and is deliberately not used as the mechanism check here.
+     */
+    public boolean supportsProxyAutoLoad() {
+        return breechKind == BreechKind.AUTOCANNON || breechKind == BreechKind.QUICKFIRING;
+    }
+
+    /**
      * Returns a copy of this projection with another effective binding. The
      * binding must be legal for this mount's family.
      */

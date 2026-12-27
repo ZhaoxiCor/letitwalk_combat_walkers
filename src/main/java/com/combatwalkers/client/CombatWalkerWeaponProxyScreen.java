@@ -6,7 +6,6 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -18,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -49,9 +49,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     public static final int GUI_H = 248;
     private static final int SCREEN_MARGIN = 4;
     private static final int BOTTOM_MARGIN = 8;
-    /** FTB Library's docked sidebar button group, hidden while this screen is open. */
-    private static final String FTB_SIDEBAR_CLASS =
-            "dev.ftb.mods.ftblibrary.sidebar.SidebarGroupGuiButton";
     private static final int LEFT_PANEL_X = 8;
     private static final int LEFT_PANEL_Y = 22;
     private static final int LEFT_PANEL_W = 268;
@@ -178,36 +175,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     }
 
     /**
-     * True for FTB Library's docked sidebar button group. The class is matched
-     * by name because FTB Library is an optional runtime mod, not a build
-     * dependency. Its widget is anchored to the real screen edges.
-     */
-    private static boolean isFtbSidebar(Object candidate) {
-        if (candidate == null) {
-            return false;
-        }
-        for (Class<?> type = candidate.getClass(); type != null; type = type.getSuperclass()) {
-            if (FTB_SIDEBAR_CLASS.equals(type.getName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Removes FTB Library's docked sidebar widgets from this screen's render
-     * and input lists. The controller screen never renders external screen
-     * widgets either; this screen needs the explicit removal because it still
-     * delegates drawing and input to {@code AbstractContainerScreen}. The
-     * sidebar belongs to the global FTB overlay, so only this screen's lists
-     * are touched and the widget reappears on other screens.
-     */
-    private void suppressFtbSidebarWidgets() {
-        this.renderables.removeIf(CombatWalkerWeaponProxyScreen::isFtbSidebar);
-        mutableChildren().removeIf(CombatWalkerWeaponProxyScreen::isFtbSidebar);
-    }
-
-    /**
      * Computes the logical-canvas fit for the current window: uniformly
      * scaled and centred on the whole screen.
      */
@@ -244,35 +211,66 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         int uiMouseX = (int) Math.floor(logicalX(mouseX, frame));
         int uiMouseY = (int) Math.floor(logicalY(mouseY, frame));
 
         // Dim layer covers the real screen; the rest of the container screen is
-        // rendered in the uniformly scaled logical canvas.
+        // rendered in the uniformly scaled logical canvas. Like the controller
+        // screen, render only our own canvas and slots instead of calling
+        // Screen.render(), so external widgets such as FTB's docked sidebar
+        // are never drawn on top of (or inside) this GUI.
         this.renderTransparentBackground(graphics);
         graphics.pose().pushPose();
         graphics.pose().translate(frame.originX(), frame.originY(), 0.0F);
         graphics.pose().scale(frame.scale(), frame.scale(), 1.0F);
-        this.updateLowerListLayout();
-        // Any remaining external screen widget is positioned in raw screen
-        // coordinates. Keep such widgets out of the scaled canvas pass and
-        // render them unscaled at their real positions instead. FTB's docked
-        // sidebar has already been removed from this screen entirely.
-        List<Renderable> externalWidgets = new ArrayList<>(this.renderables);
-        this.renderables.removeAll(externalWidgets);
         try {
-            super.render(graphics, uiMouseX, uiMouseY, partialTick);
+            this.updateLowerListLayout();
+            this.renderBg(graphics, partialTick, uiMouseX, uiMouseY);
+            this.renderVisibleSlots(graphics, uiMouseX, uiMouseY);
+            this.renderLabels(graphics, uiMouseX, uiMouseY);
+            this.renderCarriedItem(graphics, uiMouseX, uiMouseY);
         } finally {
-            this.renderables.addAll(0, externalWidgets);
             graphics.pose().popPose();
-        }
-        for (Renderable renderable : externalWidgets) {
-            renderable.render(graphics, mouseX, mouseY, partialTick);
         }
 
         this.renderHoverTooltips(graphics, uiMouseX, uiMouseY, mouseX, mouseY);
+    }
+
+    /**
+     * Draws the items of the active, visible slots on our own canvas and
+     * records which one is under the logical mouse cursor for tooltips and
+     * the vanilla-style hover highlight. Off-page slots keep their sentinel
+     * negative coordinates and are skipped here.
+     */
+    private void renderVisibleSlots(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        this.hoveredSlot = null;
+        for (int i = 0; i < this.menu.slots.size(); i++) {
+            Slot slot = this.menu.slots.get(i);
+            if (!slot.isActive() || slot.x < 0 || slot.y < 0) {
+                continue;
+            }
+            if (uiMouseX >= slot.x && uiMouseX < slot.x + 16
+                    && uiMouseY >= slot.y && uiMouseY < slot.y + 16) {
+                this.hoveredSlot = slot;
+            }
+            this.renderSlot(graphics, slot);
+        }
+        if (this.hoveredSlot != null && this.menu.getCarried().isEmpty()) {
+            renderSlotHighlight(graphics, this.hoveredSlot.x, this.hoveredSlot.y, 0);
+        }
+    }
+
+    private void renderCarriedItem(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
+        ItemStack carried = this.menu.getCarried();
+        if (carried.isEmpty()) {
+            return;
+        }
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 232.0F);
+        graphics.renderItem(carried, uiMouseX - 8, uiMouseY - 8);
+        graphics.renderItemDecorations(this.font, carried, uiMouseX - 8, uiMouseY - 8);
+        graphics.pose().popPose();
     }
 
     @Override
@@ -461,8 +459,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
                 !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
         // Auto-load / manual-only indicator next to the button, never overlapping it.
-        boolean autoLoad = info.breechKind() == CannonMountInfo.BreechKind.QUICKFIRING
-                && info.autoLoadable();
+        boolean autoLoad = info.supportsProxyAutoLoad();
         int statusY = buttonY + 2;
         graphics.fill(STATUS_X, statusY + 2, STATUS_X + 4, statusY + 6,
                 autoLoad ? 0xFF52D273 : 0xFFE0A84A);
@@ -690,7 +687,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         double uiX = logicalX(mouseX, frame);
         double uiY = logicalY(mouseY, frame);
@@ -717,17 +713,11 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 }
             }
         }
-        // Any remaining external widget lives in raw screen coordinates. Let
-        // it consume the click first, then run the container slot path in the
-        // scaled logical canvas with external listeners temporarily detached
-        // so they are not fed logical coordinates a second time.
+        // External screen widgets (FTB's sidebar among them) are never drawn
+        // on this custom canvas and must not receive input either. Detach all
+        // foreign children while the vanilla slot path runs in logical space.
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
-        for (GuiEventListener listener : external) {
-            if (listener.mouseClicked(mouseX, mouseY, button)) {
-                return true;
-            }
-        }
         // Ghost filter slots, hand slots and the player inventory use the vanilla slot click path.
         children.clear();
         try {
@@ -739,18 +729,12 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
-        boolean widgetHandled = false;
-        for (GuiEventListener listener : external) {
-            widgetHandled |= listener.mouseReleased(mouseX, mouseY, button);
-        }
         children.clear();
         try {
-            boolean screenHandled = super.mouseReleased(logicalX(mouseX, frame), logicalY(mouseY, frame), button);
-            return widgetHandled || screenHandled;
+            return super.mouseReleased(logicalX(mouseX, frame), logicalY(mouseY, frame), button);
         } finally {
             children.addAll(external);
         }
@@ -758,19 +742,13 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
-        boolean widgetHandled = false;
-        for (GuiEventListener listener : external) {
-            widgetHandled |= listener.mouseDragged(mouseX, mouseY, button, dragX, dragY);
-        }
         children.clear();
         try {
-            boolean screenHandled = super.mouseDragged(
+            return super.mouseDragged(
                     logicalX(mouseX, frame), logicalY(mouseY, frame), button, dragX, dragY);
-            return widgetHandled || screenHandled;
         } finally {
             children.addAll(external);
         }
@@ -778,15 +756,9 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         double uiX = logicalX(mouseX, frame);
         double uiY = logicalY(mouseY, frame);
-        for (GuiEventListener listener : new ArrayList<>(this.children())) {
-            if (listener.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
-                return true;
-            }
-        }
         boolean overLeftPanel = uiX >= LEFT_PANEL_X && uiX < LEFT_PANEL_X + LEFT_PANEL_W
                 && uiY >= LEFT_PANEL_Y && uiY < LEFT_PANEL_Y + LEFT_PANEL_H;
         if (scrollY != 0.0D && overLeftPanel) {
@@ -854,7 +826,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 && (autocannon ? KNOWN_AUTOCANNON_MATERIALS : KNOWN_BIG_CANNON_MATERIALS)
                 .contains(materialId.getPath());
         String prefix = autocannon ? AUTOCANNON_NAME_PREFIX : BIG_CANNON_NAME_PREFIX;
-        String barrels = Integer.toString(info.barrelCount());
+        String barrels = Integer.toString(info.displayLength());
         if (known) {
             return Component.translatable(prefix + materialId.getPath(), barrels);
         }

@@ -201,7 +201,7 @@
   "gui.letitwalk_combat_walkers.weapon_proxy.ammo_help": "Containers adjacent to the proxy are searched only when reloading",
   "gui.letitwalk_combat_walkers.weapon_proxy.scroll_help": "Mouse wheel over the left list pages through hands, mounted weapons and cannon mounts",
   "gui.letitwalk_combat_walkers.weapon_proxy.page": "Page %s / %s",
-  "gui.letitwalk_combat_walkers.weapon_proxy.cannon.header": "Assembled cannon mounts: %s",
+  "gui.letitwalk_combat_walkers.weapon_proxy.cannon.header": "Assembled CBC cannon mounts: %s",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannons_empty": "No assembled CBC cannon mounts detected",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannon.limit": "Showing the first %s only; %s more not shown",
   "gui.letitwalk_combat_walkers.weapon_proxy.cannon.ammo_filter": "Ammo filter",
