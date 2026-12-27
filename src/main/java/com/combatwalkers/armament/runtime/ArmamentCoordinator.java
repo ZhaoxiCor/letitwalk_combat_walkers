@@ -4,7 +4,9 @@ import com.combatwalkers.armament.contract.AimIntent;
 import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.ExecutionStatus;
 import com.combatwalkers.armament.contract.StationDescriptor;
+import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.StationTickContext;
@@ -20,21 +22,35 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.AssistTargetKey;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
+import com.combatwalkers.firecontrol.policy.AutonomousStation;
+import com.combatwalkers.firecontrol.policy.EngagementAllocator;
+import com.combatwalkers.firecontrol.policy.EngagementPolicy;
+import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
+import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
+import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
@@ -143,6 +159,8 @@ public final class ArmamentCoordinator {
     }
 
     static final class Runtime {
+        /** Maximum search radius of the autonomous look-around scan, blocks. */
+        static final double SCAN_RANGE = 128.0D;
         private final ToLongFunction<ServerLevel> mountedRevision;
         private final Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery;
         private final TriggerTracker triggers = new TriggerTracker();
@@ -151,6 +169,12 @@ public final class ArmamentCoordinator {
         // says the active mount set changed.
         private final Map<StationId, WeaponStation> mountedStations = new LinkedHashMap<>();
         private final AssistAimTracker assistAim = new AssistAimTracker();
+        /** Shared, in-memory track table of this walker (§14.5). */
+        private final SharedTrackTable tracks = new SharedTrackTable();
+        private final EngagementAllocator allocator = new EngagementAllocator();
+        private final EngagementPolicy policy = EngagementPolicy.DEFAULT;
+        private long lastScanTick = Long.MIN_VALUE;
+        private long scanCount;
         private long mountedRevisionSeen = Long.MIN_VALUE;
         private long cannonConfigRevisionSeen = Long.MIN_VALUE;
         private long triggerResetRevisionSeen = Long.MIN_VALUE;
@@ -232,7 +256,17 @@ public final class ArmamentCoordinator {
             if (authorized && access.isAssistAimEnabled()) {
                 PilotAimInput input = access.getPilotAimInput(gameTime);
                 if (input != null && input.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS)) {
-                    assistState = assistAim.update(server, core, input);
+                    // Crosshair observation source: every tick's sensor pass is
+                    // recorded into the walker's shared track table; the
+                    // tracker selects from the complete current observation
+                    // list (never capped by the bounded shared table) and uses
+                    // the shared table for its smoothed target velocity.
+                    List<TargetObservation> crosshairObservations = AssistTargetSensor.collect(
+                            server, core, input.origin(), input.pilotId(), AssistAimTracker.MAX_RANGE);
+                    for (TargetObservation observation : crosshairObservations) {
+                        tracks.observe(gameTime, observation);
+                    }
+                    assistState = assistAim.update(server, core, input, tracks, crosshairObservations, gameTime);
                 } else {
                     assistAim.reset();
                 }
@@ -258,20 +292,64 @@ public final class ArmamentCoordinator {
                 }
                 intents.put(group, intent);
             }
+            Map<StationId, TriggerIntent> stationTriggers = new LinkedHashMap<>();
             for (WeaponStation station : stations.values()) {
                 TriggerIntent trigger = intents.get(station.descriptor().triggerGroup());
                 if (!reservation.isAdmitted(station.descriptor().id())) {
                     trigger = new TriggerIntent(trigger.group(), trigger.held(), trigger.pressed(), trigger.released(),
                             trigger.toggledOn(), false);
                 }
+                stationTriggers.put(station.descriptor().id(), trigger);
+            }
+            // ---- Autonomous engagement (§14.3–14.6) --------------------------
+            tracks.advance(gameTime);
+            PilotAimInput pilotInput = access.getPilotAimInput(gameTime);
+            UUID pilotId = pilotInput == null ? null : pilotInput.pilotId();
+            String ownTeam = teamOf(server, pilotId);
+            List<AutonomousStation> participants = new ArrayList<>();
+            for (WeaponStation station : stations.values()) {
+                StationDescriptor descriptor = station.descriptor();
+                if (!descriptor.aimSource().isAutonomous() || !(station instanceof AutonomousStation autonomous)) {
+                    continue;
+                }
+                TriggerIntent trigger = stationTriggers.get(descriptor.id());
+                boolean stationAuthorized = trigger.authorized() && reservation.isAdmitted(descriptor.id());
+                if (stationAuthorized && trigger.activeFor(descriptor.activationMode())) {
+                    participants.add(autonomous);
+                }
+            }
+            if (!participants.isEmpty()
+                    && (lastScanTick == Long.MIN_VALUE
+                    || gameTime - lastScanTick >= SharedTrackTable.SCAN_INTERVAL_TICKS)) {
+                lastScanTick = gameTime;
+                scanAutonomousTargets(server, core, pilotId, ownTeam, gameTime);
+            }
+            Map<StationId, SharedTrackTable.TrackView> assigned =
+                    allocator.allocate(server, gameTime, engageableTracks(server, core, pilotId, ownTeam, gameTime),
+                            participants);
+            List<StationFireControlReadout> fireControl = new ArrayList<>();
+            for (WeaponStation station : stations.values()) {
+                StationDescriptor descriptor = station.descriptor();
+                TriggerIntent trigger = stationTriggers.get(descriptor.id());
+                boolean admitted = reservation.isAdmitted(descriptor.id());
                 AimIntent stationAim = assistedAim != null && station.descriptor().supportsAimAssist()
                         ? assistedAim : directAim;
+                SharedTrackTable.TrackView assignedTrack = assigned.get(descriptor.id());
+                if (assignedTrack != null
+                        && !policy.isEngageable(server, core, pilotId, ownTeam, assignedTrack.key())) {
+                    assignedTrack = null;
+                }
                 StationTickContext context = new StationTickContext(
-                        server, core, access, gameTime, stationAim);
+                        server, core, access, gameTime, stationAim, assignedTrack);
                 ExecutionResult result = station.tick(context, trigger);
                 dirty |= result.stateChanged();
+                StationReadout stationReadout = station.readout();
+                if (stationReadout != null) {
+                    fireControl.add(fireControlReadout(stationReadout, descriptor, admitted, result,
+                            assignedTrack));
+                }
             }
-            publishReadout(access);
+            publishReadout(access, fireControl);
             if (dirty) {
                 core.setChanged();
             }
@@ -284,7 +362,7 @@ public final class ArmamentCoordinator {
          * and cleared when no station contributes one (no stations, all
          * omitted, cleared or destroyed).
          */
-        private void publishReadout(CombatWalkerAccess access) {
+        private void publishReadout(CombatWalkerAccess access, List<StationFireControlReadout> fireControl) {
             List<StationReadout> collected = new ArrayList<>();
             for (WeaponStation station : stations.values()) {
                 StationReadout readout = station.readout();
@@ -300,10 +378,54 @@ public final class ArmamentCoordinator {
                 return;
             }
             collected.sort(Comparator.comparing(StationReadout::stationKey));
-            ArmamentReadout desired = new ArmamentReadout(collected);
+            List<StationFireControlReadout> fireControlSorted = new ArrayList<>(fireControl);
+            fireControlSorted.sort(Comparator.comparing(StationFireControlReadout::stationKey));
+            ArmamentReadout desired = new ArmamentReadout(collected, fireControlSorted);
             if (!desired.equals(current)) {
                 access.setArmamentReadout(desired);
             }
+        }
+
+        /**
+         * Tracks eligible for allocation this tick. Dead, removed, spectator
+         * or otherwise non-engageable targets are removed before the allocator
+         * ranks candidates, so a vanished target cannot keep its station
+         * sticky for the rest of the sensor cycle: the station switches to the
+         * next qualifying target on the very next tick.
+         */
+        private List<SharedTrackTable.TrackView> engageableTracks(ServerLevel server, WalkerCoreBlockEntity core,
+                                                                    @Nullable UUID pilotId,
+                                                                    @Nullable String ownTeam, long gameTime) {
+            List<SharedTrackTable.TrackView> eligible = new ArrayList<>();
+            for (SharedTrackTable.TrackView view : tracks.snapshot(gameTime)) {
+                if (policy.isEngageable(server, core, pilotId, ownTeam, view.key())) {
+                    eligible.add(view);
+                }
+            }
+            return eligible;
+        }
+
+        private static StationFireControlReadout fireControlReadout(StationReadout readout,
+                                                                     StationDescriptor descriptor, boolean admitted,
+                                                                     ExecutionResult result,
+                                                                     @Nullable SharedTrackTable.TrackView track) {
+            ExecutionStatus status = result.status();
+            ExecutionReason reason = result.reason();
+            if (!admitted) {
+                status = ExecutionStatus.BLOCKED;
+                reason = ExecutionReason.ADMISSION_DENIED;
+            }
+            AssistTargetKind targetKind = track == null ? null : track.kind();
+            String targetNameKey = track == null ? "" : track.nameKey();
+            SharedTrackTable.State trackState = track == null ? null : track.state();
+            return new StationFireControlReadout(readout.stationKey(), readout.nameKey(), readout.nameArgs(),
+                    descriptor.aimSource(), descriptor.triggerGroup(), descriptor.activationMode(), admitted,
+                    status, reason, targetKind, targetNameKey, trackState);
+        }
+
+        /** Diagnostic scan counter (incremented once per look-around scan). */
+        long scanCount() {
+            return scanCount;
         }
 
         /**
@@ -332,6 +454,7 @@ public final class ArmamentCoordinator {
             for (Map.Entry<StationId, WeaponStation> old : mountedStations.entrySet()) {
                 if (refreshed.get(old.getKey()) != old.getValue()) {
                     old.getValue().onDetached(core);
+                    allocator.clearStation(old.getKey().value());
                     if (stations.get(old.getKey()) == old.getValue()) {
                         stations.remove(old.getKey());
                     }
@@ -340,6 +463,51 @@ public final class ArmamentCoordinator {
             mountedStations.clear();
             mountedStations.putAll(refreshed);
             return !before.equals(descriptorsOf(mountedStations));
+        }
+
+        /**
+         * One look-around scan of the shared track table (§14.5): runs at most
+         * once per {@link SharedTrackTable#SCAN_INTERVAL_TICKS} ticks and only
+         * while at least one autonomous station is admitted, authorized by the
+         * safety gate and has its trigger active. Cost is independent of the
+         * number of stations; everything happens on the server.
+         */
+        private void scanAutonomousTargets(ServerLevel server, WalkerCoreBlockEntity core,
+                                           @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime) {
+            Vec3 origin = walkerOrigin(server, core);
+            tracks.beginScan();
+            for (TargetObservation observation : AssistTargetSensor.collect(
+                    server, core, origin, pilotId, SCAN_RANGE)) {
+                if (policy.isEngageable(server, core, pilotId, ownTeam, observation.key())) {
+                    tracks.observe(gameTime, observation);
+                }
+            }
+            tracks.endScan(gameTime);
+            scanCount++;
+        }
+
+        private static Vec3 walkerOrigin(ServerLevel level, WalkerCoreBlockEntity core) {
+            Vec3 local = Vec3.atCenterOf(core.getBlockPos());
+            Set<SubLevel> subLevels = WalkerWeaponSystem.walkerSubLevels(core, level);
+            if (subLevels.isEmpty()) {
+                return local;
+            }
+            SubLevel ship = subLevels.iterator().next();
+            return ship == null || ship.isRemoved() ? local : ship.logicalPose().transformPosition(local);
+        }
+
+        @Nullable
+        private static String teamOf(ServerLevel level, @Nullable UUID playerId) {
+            if (playerId == null || level.getScoreboard() == null) {
+                return null;
+            }
+            ServerPlayer player = level.getServer() == null ? null
+                    : level.getServer().getPlayerList().getPlayer(playerId);
+            if (player == null) {
+                return null;
+            }
+            var team = level.getScoreboard().getPlayersTeam(player.getScoreboardName());
+            return team == null ? null : team.getName();
         }
 
         private static Map<StationId, StationDescriptor> descriptorsOf(Map<StationId, WeaponStation> source) {
@@ -358,6 +526,9 @@ public final class ArmamentCoordinator {
             mountedStations.clear();
             triggers.reset();
             assistAim.reset();
+            tracks.clear();
+            allocator.clear();
+            lastScanTick = Long.MIN_VALUE;
             mountedRevisionSeen = Long.MIN_VALUE;
             cannonConfigRevisionSeen = Long.MIN_VALUE;
             triggerResetRevisionSeen = Long.MIN_VALUE;

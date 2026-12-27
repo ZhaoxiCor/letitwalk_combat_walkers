@@ -2,6 +2,7 @@ package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
 import io.netty.handler.codec.DecoderException;
@@ -104,6 +105,7 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
         buf.writeVarInt(info.breechKind().ordinal());
         buf.writeBoolean(info.autoLoadable());
         buf.writeVarInt(info.effectiveAssignment().wireId());
+        buf.writeVarInt(info.aimSource().wireId());
         ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, info.ammoFilter());
     }
 
@@ -141,10 +143,19 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
             throw new DecoderException("Fire assignment " + assignment.serializedName()
                     + " is not legal for cannon family " + family);
         }
+        int aimWireId = buf.readVarInt();
+        AimSource aimSource = AimSource.byWireId(aimWireId);
+        if (aimSource == null) {
+            throw new DecoderException("Unknown aim source wire id: " + aimWireId);
+        }
+        if (!aimSource.isAllowedFor(family)) {
+            throw new DecoderException("Aim source " + aimSource.serializedName()
+                    + " is not legal for cannon family " + family);
+        }
         ItemStack ammoFilter = ItemStack.OPTIONAL_STREAM_CODEC.decode(buf);
         try {
             return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                    breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter);
+                    breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter, aimSource);
         } catch (IllegalArgumentException ex) {
             throw new DecoderException("Invalid cannon mount entry: " + ex.getMessage(), ex);
         }

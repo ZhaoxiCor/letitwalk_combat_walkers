@@ -1,14 +1,21 @@
 package com.combatwalkers.mixin;
 
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
+import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
+import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -22,7 +29,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountInterfaceBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+
+import java.util.Deque;
 
 /**
  * Version-pinned CBC 5.11.7 bridge. The walker takes exclusive control by
@@ -155,6 +166,116 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         // checks ammunition, breech state, cooldown and applies recoil/failure.
         cannon.fireShot(server, mountedContraption);
         return true;
+    }
+
+    @Override
+    public void cbw$returnToDefaultPose(float maxYawStepDegrees, float maxPitchStepDegrees) {
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        // Same values CBC's own resetContraptionToOffset() writes: pitch 0 and
+        // yaw equal to the contraption's assembly direction. Plot-local angles.
+        combatwalkers$targetYaw = self.getContraptionDirection().toYRot();
+        combatwalkers$targetPitchEntity = 0.0F;
+        combatwalkers$maxYawStep = Math.max(0.01F, maxYawStepDegrees);
+        combatwalkers$maxPitchStep = Math.max(0.01F, maxPitchStepDegrees);
+    }
+
+    @Override
+    public boolean cbw$isAtDefaultPose() {
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        float defaultYaw = self.getContraptionDirection().toYRot();
+        return Math.abs(Mth.wrapDegrees(cannonYaw - defaultYaw)) < 1.0E-3F
+                && Math.abs(cannonPitch) < 1.0E-3F;
+    }
+
+    @Override
+    @Nullable
+    public CbcMuzzlePose cbw$muzzleWorldPose() {
+        if (!running || mountedContraption == null || !mountedContraption.isAlive()) {
+            return null;
+        }
+        if (!(mountedContraption.getContraption() instanceof MountedAutocannonContraption cannon)) {
+            return null;
+        }
+        BlockPos startPos = cannon.getStartPos();
+        if (startPos == null) {
+            return null;
+        }
+        // Identical transforms to CBC 5.11.7 MountedAutocannonContraption.fireShot:
+        // the projectile direction is normalize(toGlobalVector(muzzleEndCenter, 0)
+        // - toGlobalVector(atCenterOf(BlockPos.ZERO), 0)). The muzzle end is the
+        // farthest cannon block along initialOrientation from startPos (the
+        // static startPos.relative(orientation) point can coincide with the
+        // contraption pivot for compact rigs and then yields a zero vector).
+        PitchOrientedContraptionEntity entity = mountedContraption;
+        var orientation = cannon.initialOrientation();
+        BlockPos cursor = startPos.relative(orientation);
+        BlockPos end = cursor;
+        for (int guard = 0; guard < 64; guard++) {
+            if (!cannon.getBlocks().containsKey(cursor) && !cannon.presentBlockEntities.containsKey(cursor)) {
+                break;
+            }
+            end = cursor;
+            cursor = cursor.relative(orientation);
+        }
+        Vec3 reference = entity.toGlobalVector(Vec3.atCenterOf(end), 0.0F);
+        Vec3 origin = entity.toGlobalVector(Vec3.atCenterOf(BlockPos.ZERO), 0.0F);
+        // toGlobalVector works in the contraption's Sable plot frame; the
+        // station, tracks and projectiles all live in the logical world.
+        SubLevel sub = Sable.HELPER.getContaining(mountedContraption);
+        if (sub != null && !sub.isRemoved()) {
+            reference = sub.logicalPose().transformPosition(reference);
+            origin = sub.logicalPose().transformPosition(origin);
+        }
+        Vec3 delta = reference.subtract(origin);
+        if (!(delta.lengthSqr() > 1.0E-8D)) {
+            return null;
+        }
+        return new CbcMuzzlePose(reference, delta.normalize());
+    }
+
+    @Override
+    @Nullable
+    public CbcBreechState cbw$breechState() {
+        if (!running || mountedContraption == null || !mountedContraption.isAlive()) {
+            return null;
+        }
+        if (!(mountedContraption.getContraption() instanceof MountedAutocannonContraption cannon)) {
+            return null;
+        }
+        BlockPos startPos = cannon.getStartPos();
+        if (startPos == null) {
+            return null;
+        }
+        if (!(cannon.presentBlockEntities.get(startPos) instanceof AbstractAutocannonBreechBlockEntity breech)) {
+            return null;
+        }
+        // Read-only public getters only; extractNextInput() is never called here.
+        Deque<ItemStack> input = breech.getInputBuffer();
+        int queued = 0;
+        ItemStack firstInput = ItemStack.EMPTY;
+        if (input != null) {
+            for (ItemStack stack : input) {
+                if (stack != null && !stack.isEmpty()) {
+                    queued++;
+                    if (firstInput.isEmpty()) {
+                        firstInput = stack;
+                    }
+                }
+            }
+        }
+        ItemStack magazine = breech.getMagazine();
+        // CBC's extractNextInput() consumes the input queue first and only
+        // then polls the magazine container. Mirror that order read-only:
+        // an ammo-container magazine is unwrapped on a throwaway copy.
+        ItemStack magazineRound = magazine == null || magazine.isEmpty()
+                ? ItemStack.EMPTY : CbcRoundBallistics.currentRound(magazine);
+        boolean hasMagazineRound = !magazineRound.isEmpty();
+        ItemStack chambered = !firstInput.isEmpty() ? firstInput.copyWithCount(1) : magazineRound;
+        ResourceLocation roundId = chambered == null || chambered.isEmpty()
+                ? null : BuiltInRegistries.ITEM.getKey(chambered.getItem());
+        return new CbcBreechState(breech.canFire(), breech.getFireRate(), breech.getActualFireRate(),
+                queued, hasMagazineRound, roundId,
+                chambered == null || chambered.isEmpty() ? ItemStack.EMPTY : chambered.copyWithCount(1));
     }
 
     @Inject(method = "onRedstoneUpdate", at = @At("HEAD"), cancellable = true)

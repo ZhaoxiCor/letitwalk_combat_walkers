@@ -1,6 +1,7 @@
 package com.combatwalkers.armament.compat.createbigcannons;
 
 import com.combatwalkers.content.CannonMountInfo;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
@@ -92,10 +93,11 @@ public final class CbcCannonMountCatalog {
             CbcCannonHeadClassifier.Head head = heads.get(pos);
             CannonMountInfo.Family family = CbcCannonMountStationFactory.infoFamily(head.family());
             FireAssignment assignment = CbcCannonMountStationFactory.effectiveAssignment(state, pos, family, order);
+            AimSource aimSource = CbcCannonMountStationFactory.effectiveAimSource(state, pos, family);
             ItemStack filter = state == null ? ItemStack.EMPTY : state.cannonAmmoFilter(pos);
             result.add(new CannonMountInfo(pos, family, head.materialId(), head.barrelLength(),
                     head.chamberCount(), head.muzzleCount(), head.breechCount(), head.recoilSpringCount(),
-                    head.breechKind(), head.autoLoadable(), assignment, filter));
+                    head.breechKind(), head.autoLoadable(), assignment, filter, aimSource));
         }
         return List.copyOf(result);
     }
@@ -111,6 +113,22 @@ public final class CbcCannonMountCatalog {
         Objects.requireNonNull(info, "info");
         List<FireAssignment> allowed = FireAssignment.allowedFor(info.family());
         int index = allowed.indexOf(info.effectiveAssignment());
+        if (index < 0) {
+            index = 0;
+        }
+        int step = forward ? 1 : -1;
+        return allowed.get(Math.floorMod(index + step, allowed.size()));
+    }
+
+    /**
+     * Returns the next legal aim source for the mount in the direction
+     * requested, cycling through {@link AimSource#allowedFor} order. Big
+     * cannons only have follow-mouse, so the cycle is a no-op for them.
+     */
+    public static AimSource cycleCannonAimSource(CannonMountInfo info, boolean forward) {
+        Objects.requireNonNull(info, "info");
+        List<AimSource> allowed = AimSource.allowedFor(info.family());
+        int index = allowed.indexOf(info.aimSource());
         if (index < 0) {
             index = 0;
         }

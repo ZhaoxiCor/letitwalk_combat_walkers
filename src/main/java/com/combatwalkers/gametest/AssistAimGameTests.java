@@ -20,7 +20,9 @@ import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
 import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
+import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
+import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import com.combatwalkers.network.CombatWalkerAssistAimPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
@@ -39,7 +41,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -52,6 +56,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -477,6 +483,101 @@ public final class AssistAimGameTests {
             }
             h.succeed();
         });
+    }
+
+    /**
+     * Regression: a raid-sized crowd must not make crosshair assist lose
+     * candidates just because the bounded shared track table only keeps
+     * {@link SharedTrackTable#MAX_TRACKS} long-lived tracks, and a pilot aim
+     * packet whose timestamp lags the server observation tick must not empty
+     * the candidate list. The locked target keeps lead through the local
+     * fallback when it was evicted from the shared table.
+     */
+    @GameTest(template = "chair_test", batch = "assist_aim")
+    public static void assistLockIgnoresSharedTableCapacityAndStalePacketTimestamp(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        for (int x = -2; x <= 20; x++) {
+            for (int y = 0; y <= 8; y++) {
+                for (int z = -10; z <= 12; z++) {
+                    level.setBlockAndUpdate(h.absolutePos(new BlockPos(x, y, z)), Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(4, 1, 4)));
+        core.setLevel(level);
+        Vec3 origin = clearOrigin(h);
+        List<Pillager> pillagers = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            Pillager pillager = EntityType.PILLAGER.create(level);
+            if (pillager == null) {
+                h.fail("could not create pillager for crowd assist test");
+                return;
+            }
+            pillager.setNoAi(true);
+            pillager.setNoGravity(true);
+            pillager.setSilent(true);
+            Vec3 center = origin.add(5.0D + (i % 5) * 0.8D,
+                    ((i % 3) - 1) * 0.6D, ((i / 5) - 1.5D) * 1.2D);
+            pillager.setPos(center.x, center.y - pillager.getBbHeight() / 2.0D, center.z);
+            if (!level.addFreshEntity(pillager)) {
+                h.fail("could not spawn pillager " + i + " for crowd assist test");
+                return;
+            }
+            pillagers.add(pillager);
+        }
+        List<TargetObservation> observations = AssistTargetSensor.collect(
+                level, core, origin, null, AssistAimTracker.MAX_RANGE);
+        SharedTrackTable shared = new SharedTrackTable();
+        for (TargetObservation observation : observations) {
+            shared.observe(100L, observation);
+        }
+        TargetObservation evicted = null;
+        for (TargetObservation observation : observations) {
+            if (shared.track(observation.key(), 100L) == null) {
+                evicted = observation;
+                break;
+            }
+        }
+        if (observations.size() <= SharedTrackTable.MAX_TRACKS || evicted == null) {
+            h.fail("crowd setup invalid: observations=" + observations.size()
+                    + " sharedSize=" + shared.size() + " evicted=" + evicted);
+            return;
+        }
+        Vec3 look = evicted.center().subtract(origin).normalize();
+        // input.gameTime (97) deliberately differs from the server observation tick (100).
+        AssistAimTracker tracker = new AssistAimTracker();
+        AssistAimState state = tracker.update(level, core,
+                new PilotAimInput(origin, look, null, 97L), shared, observations, 100L);
+        if (state == null || tracker.lockedKey() == null || !tracker.lockedKey().equals(evicted.key())) {
+            h.fail("assist failed to lock an evicted crowd candidate: locked=" + tracker.lockedKey()
+                    + " expected=" + evicted.key() + " observations=" + observations.size()
+                    + " sharedSize=" + shared.size());
+            return;
+        }
+        Entity entity = level.getEntity(evicted.key().id());
+        if (entity == null) {
+            h.fail("evicted candidate entity disappeared");
+            return;
+        }
+        entity.setPos(entity.getX() + 0.5D, entity.getY(), entity.getZ());
+        List<TargetObservation> next = AssistTargetSensor.collect(
+                level, core, origin, null, AssistAimTracker.MAX_RANGE);
+        for (TargetObservation observation : next) {
+            shared.observe(101L, observation);
+        }
+        int evictedStillOut = shared.track(evicted.key(), 101L) == null ? 1 : 0;
+        AssistAimState moved = tracker.update(level, core,
+                new PilotAimInput(origin, look, null, 98L), shared, next, 101L);
+        if (moved == null || tracker.lockedKey() == null || !tracker.lockedKey().equals(evicted.key())
+                || evictedStillOut != 1 || moved.velocityPerTick().x <= 0.1D) {
+            h.fail("evicted lock lost fallback velocity/continuity: state=" + moved
+                    + " evictedStillOut=" + evictedStillOut);
+            return;
+        }
+        for (Pillager pillager : pillagers) {
+            pillager.discard();
+        }
+        h.succeed();
     }
 
     private static BlockPos giantPad(ServerLevel level, int slot) {

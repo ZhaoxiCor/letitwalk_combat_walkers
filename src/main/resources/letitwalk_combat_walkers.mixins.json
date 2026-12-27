@@ -4,6 +4,7 @@
   "package": "com.combatwalkers.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "AbstractCannonProjectileMixin",
     "BlockStateBaseMixin",
     "CannonMountBlockEntityMixin",
     "JetMountBlockEntityMixin",

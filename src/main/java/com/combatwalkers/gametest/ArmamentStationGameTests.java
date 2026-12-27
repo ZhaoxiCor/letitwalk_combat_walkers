@@ -304,14 +304,14 @@ public final class ArmamentStationGameTests {
             FireAssignment auto = FireAssignment.byWireId(10 + i);
             if (auto == null || auto.triggerGroup() != autos[i] || auto.activationMode() != ActivationMode.TOGGLE
                     || !auto.isAuto() || auto.isFireGroup() || !auto.isAllowedFor(CannonMountInfo.Family.AUTOCANNON)
-                    || auto.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)) {
+                    || !auto.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)) {
                 h.fail("autonomous assignment mapping mismatch at index " + i + ": " + auto);
                 return;
             }
             FireAssignment fire = FireAssignment.byWireId(20 + i);
             if (fire == null || fire.triggerGroup() != fires[i] || fire.activationMode() != ActivationMode.HOLD
-                    || !fire.isFireGroup() || fire.isAuto() || !fire.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)
-                    || fire.isAllowedFor(CannonMountInfo.Family.AUTOCANNON)) {
+                    || !fire.isFireGroup() || fire.isAuto() || fire.isAllowedFor(CannonMountInfo.Family.BIG_CANNON)
+                    || !fire.isAllowedFor(CannonMountInfo.Family.AUTOCANNON)) {
                 h.fail("fire group assignment mapping mismatch at index " + i + ": " + fire);
                 return;
             }

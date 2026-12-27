@@ -1,0 +1,1072 @@
+package com.combatwalkers.gametest;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
+import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
+import com.combatwalkers.armament.contract.ExecutionReason;
+import com.combatwalkers.armament.contract.ExecutionStatus;
+import com.combatwalkers.armament.contract.StationFireControlReadout;
+import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.armament.runtime.ArmamentCoordinator;
+import com.combatwalkers.content.AimSource;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
+import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
+import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.demo.DemoWalkers;
+import dev.letitwalk.walker.WalkerAssembler;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlock;
+import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
+import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBarrelBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.AutocannonBlock;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+import rbasamoyai.createbigcannons.cannons.autocannon.breech.AutocannonBreechBlock;
+import rbasamoyai.createbigcannons.index.CBCDataComponents;
+import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonCartridgeItem;
+import rbasamoyai.createbigcannons.munitions.autocannon.ammo_container.AutocannonAmmoContainerItem;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Real-assembly acceptance tests for autonomous engagement (§14.10): a real
+ * cast-iron CBC autocannon mounted on a real assembled Sable walker hull, with
+ * the production armament coordinator and a live target entity. Covers pose
+ * parking on safety lock, autonomous live-fire ammunition consumption, safety
+ * lock/re-arm latch clearing and resumption after re-activation. Excludes the
+ * two-cannon/two-target allocation scenario.
+ */
+@GameTestHolder(ModRegistry.MOD_ID)
+@PrefixGameTestTemplate(false)
+public final class AutonomousRealMountGameTests {
+    private static final int TRIGGER_AUTONOMOUS_1 = TriggerGroup.AUTONOMOUS_1.bit();
+
+    private AutonomousRealMountGameTests() {
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonAutonomousFireParkAndSafetyRelock(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 130);
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
+        var assembled = WalkerAssembler.assemble(level, placedCore);
+        if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembled.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly for autonomous real-mount test failed: " + assembled);
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel hull = findWalker(h, pad);
+            WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+            if (hull == null || core == null || !(core instanceof CombatWalkerAccess access)) {
+                h.fail("assembled Sable walker/core missing for autonomous real-mount test");
+                return;
+            }
+            BlockPos mountPos = findRigOrigin(level, hull, core.getBlockPos());
+            if (mountPos == null || !placeNativeAutocannon(level, mountPos)
+                    || !(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)
+                    || !(mount instanceof CbcFireControlMount control)) {
+                h.fail("could not place native CBC rig in Sable hull at " + mountPos);
+                return;
+            }
+            mount.onRedstoneUpdate(true, false, false, false, 0);
+            if (!mount.isRunning() || mount.getContraption() == null
+                    || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+                h.fail("native CBC assembly failed inside Sable hull: "
+                        + (mount.getLastAssemblyException() == null ? "no exception"
+                        : mount.getLastAssemblyException().component.getString()));
+                return;
+            }
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker to combat walker");
+                return;
+            }
+            WalkerWeaponState weapon = access.getOrCreateWeaponState();
+            if (weapon == null) {
+                h.fail("weapon state missing for autonomous real-mount test");
+                return;
+            }
+            // A plain casing without a projectile component is a blank round
+            // and must stay UNRESOLVED; load real machine-gun rounds instead.
+            ItemStack round = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round")), 1);
+            ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round")), 5);
+            if (CbcRoundBallistics.probe(level, new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 1)) != null) {
+                h.fail("blank cartridge without projectile component must stay unresolved");
+                return;
+            }
+            ItemStack remainder = auto.insertItemIntoCannon(ammo, false);
+            if (!remainder.isEmpty() || ammoCount(auto) != 5) {
+                h.fail("could not load real autocannon breech: remainder=" + remainder + " count=" + ammoCount(auto));
+                return;
+            }
+            // Live ballistic probe must accept the calibrated built-in round.
+            ItemStack sample = breechOf(auto).getInputBuffer().peekFirst();
+            BallisticSolver.Profile profile = CbcRoundBallistics.probe(level, sample);
+            if (profile == null || !profile.fullModel() || profile.fingerprint().isEmpty()
+                    || profile.gravity() != 0.025D || profile.dragPerTick() != 0.01D) {
+                h.fail("calibrated CBC autocannon round was not accepted by the live ballistic probe: "
+                        + profile + " sample=" + sample + " diag=" + CbcRoundBallistics.diagnose(level, sample));
+                return;
+            }
+            ItemStack flakRound = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "flak_autocannon_round")), 1);
+            ItemStack flakCartridge = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")), 1);
+            AutocannonCartridgeItem.writeProjectile(flakRound, flakCartridge);
+            BallisticSolver.Profile flakProfile = CbcRoundBallistics.probe(level, flakCartridge);
+            if (flakProfile == null || !flakProfile.fullModel() || flakProfile.gravity() != 0.025D
+                    || flakProfile.dragPerTick() != 0.01D) {
+                h.fail("vanilla flak round follows CBC's standard linear-drag flight and must resolve FULL: "
+                        + flakProfile + " diag=" + CbcRoundBallistics.diagnose(level, flakCartridge));
+                return;
+            }
+            weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_1);
+            weapon.setCannonAimSource(mountPos, AimSource.AUTONOMOUS);
+            Vec3 pivot = mountWorldPivot(mount);
+            Vec3 targetCenter = pivot.add(-14.0D, 4.0D, 3.0D);
+            Cow cow = EntityType.COW.create(level);
+            if (cow == null) {
+                h.fail("could not create autonomous target");
+                return;
+            }
+            cow.setNoAi(true);
+            cow.setNoGravity(true);
+            cow.setSilent(true);
+            cow.setPos(targetCenter.x, targetCenter.y - cow.getBbHeight() / 2.0D, targetCenter.z);
+            if (!level.addFreshEntity(cow)) {
+                h.fail("could not spawn autonomous target");
+                return;
+            }
+            int[] ammoSeen = {5};
+
+            // Phase 1: safety closed -> park at the assembly default pose, no ammo consumed.
+            access.setFireControlArmed(false);
+            for (int i = 0; i < 30; i++) {
+                long now = level.getGameTime();
+                access.setPilotTriggerMask(0, now);
+                ArmamentCoordinator.tick(core);
+                mount.tick();
+                ammoSeen[0] = ammoCount(auto);
+            }
+            if (!control.cbw$isAtDefaultPose() || !control.cbw$isFireControlTakeover() || ammoSeen[0] != 5) {
+                h.fail("safety-closed autonomous station must park at default pose without firing: atDefault="
+                        + control.cbw$isAtDefaultPose() + " takeover=" + control.cbw$isFireControlTakeover()
+                        + " ammo=" + ammoSeen[0]);
+                return;
+            }
+
+            // Phase 2: safety on, trigger latched -> autonomous live fire consumes ammunition.
+            access.setFireControlArmed(true);
+            int ticksToFirstShot = -1;
+            int safetyLockTick = -1;
+            int ammoAtLock = -1;
+            for (int i = 0; i < 160 && ticksToFirstShot < 0; i++) {
+                long now = level.getGameTime();
+                access.setPilotTriggerMask(TRIGGER_AUTONOMOUS_1, now);
+                access.setAimTarget(pivot.add(20.0D, 10.0D, -20.0D), now); // ignored by autonomous aim
+                ArmamentCoordinator.tick(core);
+                mount.tick();
+                if (ammoCount(auto) < 5) {
+                    ticksToFirstShot = i + 1;
+                    break;
+                }
+            }
+            if (ticksToFirstShot < 0 || ammoCount(auto) >= 5) {
+                h.fail("autonomous station never consumed a round: ammo=" + ammoCount(auto)
+                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(cow.getBoundingBox().getCenter())
+                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + cow.getBoundingBox().getCenter()
+                        + " running=" + mount.isRunning() + " contraptionAlive="
+                        + (mount.getContraption() != null && mount.getContraption().isAlive())
+                        + " startPos=" + auto.getStartPos() + " initialOrientation=" + auto.initialOrientation()
+                        + " localDelta=" + (mount.getContraption() == null ? "no-entity"
+                        : mount.getContraption().toGlobalVector(Vec3.atCenterOf(auto.getStartPos().relative(auto.initialOrientation())), 0.0F)
+                        .subtract(mount.getContraption().toGlobalVector(Vec3.atCenterOf(BlockPos.ZERO), 0.0F)))
+                        + " breech=" + control.cbw$breechState());
+                return;
+            }
+            ammoAtLock = ammoCount(auto);
+
+            // Phase 3: safety locked mid-engagement -> immediate stop, latch cleared, barrel parked.
+            access.setFireControlArmed(false);
+            for (int i = 0; i < 40; i++) {
+                long now = level.getGameTime();
+                access.setPilotTriggerMask(TRIGGER_AUTONOMOUS_1, now); // still held physically
+                ArmamentCoordinator.tick(core);
+                mount.tick();
+                if (i == 0) {
+                    safetyLockTick = level.getGameTime() > 0 ? 1 : 1;
+                }
+            }
+            if (!control.cbw$isAtDefaultPose() || ammoCount(auto) != ammoAtLock) {
+                h.fail("safety lock must stop firing and park at default pose: atDefault="
+                        + control.cbw$isAtDefaultPose() + " ammo=" + ammoCount(auto) + " expected=" + ammoAtLock);
+                return;
+            }
+
+            // Phase 4: re-arm with the trigger still held -> latch was cleared, no shot until released and pressed again.
+            access.setFireControlArmed(true);
+            for (int i = 0; i < 40; i++) {
+                long now = level.getGameTime();
+                access.setPilotTriggerMask(TRIGGER_AUTONOMOUS_1, now);
+                ArmamentCoordinator.tick(core);
+                mount.tick();
+            }
+            if (ammoCount(auto) != ammoAtLock) {
+                h.fail("re-arming with a held toggle key must not resume firing without a fresh activation: ammo="
+                        + ammoCount(auto) + " expected=" + ammoAtLock);
+                return;
+            }
+            // Release, then a fresh press toggles ON again and firing resumes.
+            int[] resumed = {0};
+            for (int i = 0; i < 200 && resumed[0] == 0; i++) {
+                long now = level.getGameTime();
+                access.setPilotTriggerMask(i < 3 ? 0 : TRIGGER_AUTONOMOUS_1, now);
+                ArmamentCoordinator.tick(core);
+                mount.tick();
+                // The synchronous loop does not advance server ticks, so tick
+                // the contraption entity explicitly to let CBC's native firing
+                // cooldown elapse between iterations.
+                if (mount.getContraption() != null && mount.getContraption().isAlive()) {
+                    mount.getContraption().tick();
+                }
+                if (ammoCount(auto) < ammoAtLock) {
+                    resumed[0] = i + 1;
+                }
+            }
+            if (resumed[0] == 0) {
+                h.fail("fresh toggle activation after re-arm did not resume autonomous fire: ammo="
+                        + ammoCount(auto) + " expected<" + ammoAtLock + " lockTick=" + safetyLockTick
+                        + " cowAlive=" + cow.isAlive() + " cowHealth=" + cow.getHealth() + " cowRemoved=" + cow.isRemoved()
+                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(cow.getBoundingBox().getCenter())
+                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + cow.getBoundingBox().getCenter()
+                        + " breech=" + control.cbw$breechState() + " atDefault=" + control.cbw$isAtDefaultPose());
+                return;
+            }
+            cow.discard();
+            h.succeed();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Remaining §14.10 real-assembly acceptance scenarios (excluding two cannons / two targets)
+    // ------------------------------------------------------------------
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonWorldBlockOccludesAndRecovers(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 132);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (cow == null) {
+                h.fail("could not spawn world-occlusion target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            int firstShot = tickUntilAmmoBelow(rig, 5, 180);
+            StationFireControlReadout fc = fireControl(rig);
+            if (firstShot < 0 || ammoCount(rig.auto()) != 4 || fc == null
+                    || fc.targetKind() != AssistTargetKind.LIVING
+                    || !fc.targetNameKey().equals("entity.minecraft.cow")
+                    || fc.trackState() != SharedTrackTable.State.OBSERVED
+                    || fc.aimSource() != AimSource.AUTONOMOUS
+                    || fc.triggerGroup() != TriggerGroup.AUTONOMOUS_1) {
+                h.fail("world-occlusion baseline shot/readout failed: firstShot=" + firstShot
+                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + fc);
+                return;
+            }
+            CbcMuzzlePose muzzle = rig.control().cbw$muzzleWorldPose();
+            if (muzzle == null) {
+                h.fail("muzzle pose missing for world-occlusion test");
+                return;
+            }
+            Vec3 rayStart = muzzle.referencePoint().add(muzzle.axis().scale(1.0D));
+            BlockPos blocker = findWorldBlocker(rig.level(), rig.hull(), rayStart, cow.getBoundingBox().getCenter());
+            if (blocker == null) {
+                h.fail("no free world block cell on the muzzle ray: rayStart=" + rayStart
+                        + " target=" + cow.getBoundingBox().getCenter());
+                return;
+            }
+            rig.level().setBlock(blocker, Blocks.STONE.defaultBlockState(), 3);
+            int beforeBlocked = ammoCount(rig.auto());
+            for (int i = 0; i < 40; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            }
+            fc = fireControl(rig);
+            if (ammoCount(rig.auto()) != beforeBlocked || fc == null
+                    || fc.status() != ExecutionStatus.BLOCKED
+                    || fc.reason() != ExecutionReason.LINE_OF_SIGHT_BLOCKED) {
+                h.fail("world block must occlude the muzzle ray without consuming ammo: blocker=" + blocker
+                        + " ammo=" + ammoCount(rig.auto()) + " expected=" + beforeBlocked + " readout=" + fc
+                        + " muzzle=" + muzzle + " target=" + cow.getBoundingBox().getCenter());
+                return;
+            }
+            rig.level().setBlock(blocker, Blocks.AIR.defaultBlockState(), 3);
+            int recovered = tickUntilAmmoBelow(rig, beforeBlocked, 120);
+            if (recovered < 0) {
+                h.fail("removing the world block did not resume autonomous fire: blocker=" + blocker
+                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + fireControl(rig));
+                return;
+            }
+            cow.discard();
+            rig.level().setBlock(blocker, Blocks.AIR.defaultBlockState(), 3);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonOwnHullBlockOccludesAndRecovers(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 134);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (cow == null) {
+                h.fail("could not spawn own-hull-occlusion target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            if (tickUntilAmmoBelow(rig, 5, 180) < 0) {
+                h.fail("own-hull baseline shot did not fire: ammo=" + ammoCount(rig.auto())
+                        + " readout=" + fireControl(rig));
+                return;
+            }
+            CbcMuzzlePose muzzle = rig.control().cbw$muzzleWorldPose();
+            if (muzzle == null) {
+                h.fail("muzzle pose missing for own-hull-occlusion test");
+                return;
+            }
+            Vec3 rayStart = muzzle.referencePoint().add(muzzle.axis().scale(1.0D));
+            var plotAccess = rig.hull().getPlot().getEmbeddedLevelAccessor();
+            BlockPos blocker = findLocalHullBlocker(rig.hull(), rayStart, muzzle.axis());
+            if (blocker == null) {
+                h.fail("no free own-hull plot cell ahead of the muzzle: rayStart=" + rayStart
+                        + " axis=" + muzzle.axis() + " hull=" + rig.hull().getUniqueId()
+                        + " hullWorldBounds=" + hullWorldBounds(rig.hull()));
+                return;
+            }
+            if (!plotAccess.setBlock(blocker, Blocks.STONE.defaultBlockState(), 3, 512)) {
+                h.fail("could not place own-hull blocker in the Sable plot at local " + blocker);
+                return;
+            }
+            // The occluder extends the hull outside its previous global bounds;
+            // refresh Sable's collision bounds immediately (the synchronous
+            // test loop does not advance server ticks between these steps).
+            rig.hull().onPlotBoundsChanged();
+            rig.hull().updateBoundingBox();
+            rig.hull().forceUpdateGlobalBounds();
+            int beforeBlocked = ammoCount(rig.auto());
+            for (int i = 0; i < 40; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            }
+            StationFireControlReadout fc = fireControl(rig);
+            if (ammoCount(rig.auto()) != beforeBlocked || fc == null
+                    || fc.status() != ExecutionStatus.BLOCKED
+                    || fc.reason() != ExecutionReason.LINE_OF_SIGHT_BLOCKED) {
+                h.fail("own Sable hull block must occlude the muzzle ray without consuming ammo: localBlocker="
+                        + blocker + " localState=" + plotAccess.getBlockState(blocker)
+                        + " ammo=" + ammoCount(rig.auto()) + " expected=" + beforeBlocked
+                        + " readout=" + fc + " rayStart=" + rayStart + " axis=" + muzzle.axis());
+                return;
+            }
+            plotAccess.setBlock(blocker, Blocks.AIR.defaultBlockState(), 3, 512);
+            rig.hull().onPlotBoundsChanged();
+            rig.hull().updateBoundingBox();
+            rig.hull().forceUpdateGlobalBounds();
+            int recovered = tickUntilAmmoBelow(rig, beforeBlocked, 120);
+            if (recovered < 0) {
+                h.fail("removing the own-hull block did not resume autonomous fire: blocker=" + blocker
+                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + fireControl(rig));
+                return;
+            }
+            cow.discard();
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonServiceRateIsOneQuarterInSixtyFourTicks(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 136);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (cow == null) {
+                h.fail("could not spawn rate-limit target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            int firstShot = tickUntilAmmoBelow(rig, 5, 200);
+            if (firstShot < 0) {
+                h.fail("rate-limit baseline shot did not fire: ammo=" + ammoCount(rig.auto())
+                        + " readout=" + fireControl(rig));
+                return;
+            }
+            int before = ammoCount(rig.auto());
+            boolean earlyShot = false;
+            for (int i = 0; i < 15; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+                if (ammoCount(rig.auto()) != before) {
+                    earlyShot = true;
+                    break;
+                }
+            }
+            if (earlyShot) {
+                h.fail("autonomous throttle fired earlier than 16 ticks after a shot: before=" + before
+                        + " ammo=" + ammoCount(rig.auto()));
+                return;
+            }
+            tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            int after16 = ammoCount(rig.auto());
+            if (after16 != before - 1) {
+                h.fail("autonomous throttle must fire exactly on the 16th tick after a shot: before=" + before
+                        + " after16=" + after16 + " readout=" + fireControl(rig));
+                return;
+            }
+            for (int i = 0; i < 48; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            }
+            int totalShotsIn64 = before - ammoCount(rig.auto());
+            if (totalShotsIn64 != 4) {
+                h.fail("autonomous service rate over 64 station ticks must be 4 shots (1/4 of 16): got "
+                        + totalShotsIn64 + " before=" + before + " after=" + ammoCount(rig.auto())
+                        + " readout=" + fireControl(rig));
+                return;
+            }
+            cow.discard();
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonEmptyBreechReportsNoAmmoAndRecoversFromSupplyChest(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 138);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 0);
+            if (rig == null) {
+                return;
+            }
+            BlockPos proxyPos = findProxySite(rig.level(), rig.hull(), rig.core().getBlockPos());
+            if (proxyPos == null) {
+                h.fail("no free hull proxy site for autonomous supply test");
+                return;
+            }
+            proxyPos = proxyPos.immutable();
+            rig.level().setBlock(proxyPos, ModRegistry.COMBAT_WALKER_WEAPON_PROXY.get().defaultBlockState(), 3);
+            if (!(rig.level().getBlockEntity(proxyPos) instanceof CombatWalkerWeaponProxyBlockEntity)) {
+                h.fail("hull weapon proxy missing for autonomous supply test at " + proxyPos);
+                return;
+            }
+            BlockPos chestPos = null;
+            for (Direction direction : Direction.values()) {
+                BlockPos candidate = proxyPos.relative(direction);
+                if (!isFreeHullCell(rig.level(), rig.hull(), candidate)) {
+                    continue;
+                }
+                rig.level().setBlock(candidate, Blocks.CHEST.defaultBlockState(), 3);
+                if (rig.level().getBlockEntity(candidate) instanceof ChestBlockEntity) {
+                    chestPos = candidate.immutable();
+                    break;
+                }
+            }
+            if (chestPos == null || !(rig.level().getBlockEntity(chestPos) instanceof ChestBlockEntity chest)) {
+                h.fail("no adjacent supply chest could be placed next to hull proxy at " + proxyPos);
+                return;
+            }
+            rig.weapon().setProxyPos(proxyPos);
+            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (cow == null) {
+                h.fail("could not spawn supply-recovery target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            for (int i = 0; i < 160; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            }
+            StationFireControlReadout emptyReadout = fireControl(rig);
+            if (ammoCount(rig.auto()) != 0 || countItem(chest, "machine_gun_round") != 0
+                    || emptyReadout == null || emptyReadout.reason() != ExecutionReason.NO_AMMUNITION) {
+                h.fail("empty breech must report NO_AMMUNITION without consuming anything: ammo="
+                        + ammoCount(rig.auto()) + " chest=" + countItem(chest, "machine_gun_round")
+                        + " readout=" + emptyReadout);
+                return;
+            }
+            chest.setItem(0, new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round")), 6));
+            chest.setChanged();
+            boolean supplied = false;
+            boolean fired = false;
+            int ammoAfterSupply = -1;
+            for (int i = 0; i < 120 && !fired; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+                int chestNow = countItem(chest, "machine_gun_round");
+                int ammoNow = ammoCount(rig.auto());
+                if (!supplied && chestNow < 6) {
+                    supplied = true;
+                    ammoAfterSupply = ammoNow;
+                } else if (supplied && ammoNow < ammoAfterSupply) {
+                    fired = true;
+                }
+            }
+            if (!supplied || !fired || ammoAfterSupply != 5
+                    || countItem(chest, "machine_gun_round") != 1) {
+                h.fail("supply recovery failed: supplied=" + supplied + " fired=" + fired
+                        + " ammoAfterSupply=" + ammoAfterSupply + " ammo=" + ammoCount(rig.auto())
+                        + " chest=" + countItem(chest, "machine_gun_round") + " proxy=" + proxyPos
+                        + " readout=" + fireControl(rig));
+                return;
+            }
+            cow.discard();
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonSwitchesTargetOnNextTickAfterDeath(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 140);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            CbcMuzzlePose muzzle = rig.control().cbw$muzzleWorldPose();
+            if (muzzle == null) {
+                h.fail("muzzle pose missing for target-switch test");
+                return;
+            }
+            // The cow sits straight ahead of the current barrel (zero response
+            // time); the pig is farther and off-axis, so the deterministic
+            // allocator must pick the cow first and only then the pig.
+            Vec3 cowCenter = muzzle.referencePoint().add(muzzle.axis().scale(14.0D));
+            Cow cow = spawnCow(rig.level(), cowCenter, false);
+            if (cow == null) {
+                h.fail("could not spawn first target for switching test");
+                return;
+            }
+            Vec3 pigCenter = muzzle.referencePoint().add(muzzle.axis().scale(20.0D))
+                    .add(0.0D, 0.8D, 2.0D);
+            Pig pig = EntityType.PIG.create(rig.level());
+            if (pig == null) {
+                h.fail("could not create second target entity");
+                return;
+            }
+            pig.setNoAi(true);
+            pig.setNoGravity(true);
+            pig.setSilent(true);
+            pig.setPos(pigCenter.x, pigCenter.y - pig.getBbHeight() / 2.0D, pigCenter.z);
+            if (!rig.level().addFreshEntity(pig)) {
+                h.fail("could not spawn second target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            int firstShot = tickUntilAmmoBelow(rig, 5, 200);
+            StationFireControlReadout before = fireControl(rig);
+            if (firstShot < 0 || ammoCount(rig.auto()) != 4 || before == null
+                    || !before.targetNameKey().equals("entity.minecraft.cow")) {
+                h.fail("initial engagement did not select the nearer cow: firstShot=" + firstShot
+                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + before + " pigHealth=" + pig.getHealth());
+                return;
+            }
+            cow.hurt(rig.level().damageSources().generic(), 100000.0F);
+            if (cow.isAlive()) {
+                cow.discard();
+            }
+            if (!cow.isRemoved() && cow.isAlive()) {
+                h.fail("could not kill/remove the first target for switching test");
+                return;
+            }
+            int beforeSwitchAmmo = ammoCount(rig.auto());
+            tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            StationFireControlReadout after = fireControl(rig);
+            if (after == null || after.targetKind() != AssistTargetKind.LIVING
+                    || !after.targetNameKey().equals("entity.minecraft.pig")
+                    || after.trackState() != SharedTrackTable.State.OBSERVED
+                    || ammoCount(rig.auto()) != beforeSwitchAmmo) {
+                h.fail("target death must switch to the next qualifying target on the very next tick without firing:"
+                        + " ammo=" + ammoCount(rig.auto()) + " before=" + beforeSwitchAmmo
+                        + " readout=" + after + " cowRemoved=" + cow.isRemoved() + " cowAlive=" + cow.isAlive());
+                return;
+            }
+            int pigShot = tickUntilAmmoBelow(rig, beforeSwitchAmmo, 160);
+            if (pigShot < 0) {
+                h.fail("autonomous station did not fire at the replacement target: ammo=" + ammoCount(rig.auto())
+                        + " readout=" + fireControl(rig) + " pigPos=" + pig.getBoundingBox().getCenter());
+                return;
+            }
+            pig.discard();
+            h.succeed();
+        });
+    }
+
+    /**
+     * Regression for real CBC ammo-container magazines: the breech's magazine
+     * is an ammo container stack, not a raw round. Autonomous fire-control
+     * must probe the next contained AP cartridge read-only and actually fire
+     * it, instead of reporting BALLISTICS_UNRESOLVED forever.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonFiresApRoundsFromAmmoContainerMagazine(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 142);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 0);
+            if (rig == null) {
+                return;
+            }
+            ItemStack apRound = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "ap_autocannon_round")));
+            ItemStack cartridge = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")));
+            AutocannonCartridgeItem.writeProjectile(apRound, cartridge);
+            ItemStack magazine = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_ammo_container")));
+            magazine.set(CBCDataComponents.AMMO, ItemContainerContents.fromItems(
+                    List.of(cartridge.copyWithCount(8))));
+            AbstractAutocannonBreechBlockEntity breech = breechOf(rig.auto());
+            breech.setMagazine(magazine);
+            int before = AutocannonAmmoContainerItem.getTotalAmmoCount(breech.getMagazine());
+            var breechState = rig.control().cbw$breechState();
+            BallisticSolver.Profile profile = breechState == null ? null
+                    : CbcRoundBallistics.probe(rig.level(), breechState.roundSample());
+            if (before != 8 || profile == null || !profile.fullModel()) {
+                h.fail("real CBC magazine did not resolve to the contained AP round: ammo=" + before
+                        + " state=" + breechState + " profile=" + profile
+                        + " diag=" + (breechState == null ? "no-state"
+                        : CbcRoundBallistics.diagnose(rig.level(), breechState.roundSample())));
+                return;
+            }
+            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (cow == null) {
+                h.fail("could not spawn magazine-fire target");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            int ticks = -1;
+            for (int i = 1; i <= 220; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+                int remaining = AutocannonAmmoContainerItem.getTotalAmmoCount(breech.getMagazine());
+                if (remaining < before) {
+                    ticks = i;
+                    break;
+                }
+            }
+            StationFireControlReadout fc = fireControl(rig);
+            if (ticks < 0 || fc == null || fc.reason() == ExecutionReason.BALLISTICS_UNRESOLVED
+                    || fc.reason() == ExecutionReason.NO_AMMUNITION) {
+                h.fail("autonomous station did not fire AP rounds from the real CBC magazine: ticks=" + ticks
+                        + " ammoBefore=" + before + " ammoAfter="
+                        + AutocannonAmmoContainerItem.getTotalAmmoCount(breech.getMagazine())
+                        + " readout=" + fc + " breech=" + rig.control().cbw$breechState());
+                return;
+            }
+            cow.discard();
+            h.succeed();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Shared real-rig helpers for the autonomous acceptance tests
+    // ------------------------------------------------------------------
+
+    private record Rig(ServerLevel level, SubLevel hull, WalkerCoreBlockEntity core, CombatWalkerAccess access,
+                       WalkerWeaponState weapon, BlockPos mountPos, CannonMountBlockEntity mount,
+                       CbcFireControlMount control, MountedAutocannonContraption auto) {
+    }
+
+    private record RigStart(ServerLevel level, BlockPos pad) {
+    }
+
+    /**
+     * Places and assembles the real Sable walker immediately when the test
+     * starts. Sable needs the following server ticks to materialize/tick the
+     * new sub-level before the rig can be resolved.
+     */
+    @Nullable
+    private static RigStart beginAutonomousRig(GameTestHelper h, int slot) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, slot);
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
+        var assembled = WalkerAssembler.assemble(level, placedCore);
+        if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembled.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly for autonomous real-mount test failed: " + assembled);
+            return null;
+        }
+        return new RigStart(level, pad);
+    }
+
+    @Nullable
+    private static Rig assembleAutonomousRig(GameTestHelper h, RigStart start, int rounds) {
+        ServerLevel level = start.level();
+        SubLevel hull = findWalker(h, start.pad());
+        WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+        if (hull == null || core == null || !(core instanceof CombatWalkerAccess access)) {
+            h.fail("assembled Sable walker/core missing for autonomous real-mount test");
+            return null;
+        }
+        BlockPos mountPos = findRigOrigin(level, hull, core.getBlockPos());
+        if (mountPos == null || !placeNativeAutocannon(level, mountPos)
+                || !(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)
+                || !(mount instanceof CbcFireControlMount control)) {
+            h.fail("could not place native CBC rig in Sable hull at " + mountPos);
+            return null;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            h.fail("native CBC assembly failed inside Sable hull: "
+                    + (mount.getLastAssemblyException() == null ? "no exception"
+                    : mount.getLastAssemblyException().component.getString()));
+            return null;
+        }
+        if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+            h.fail("could not convert assembled walker to combat walker");
+            return null;
+        }
+        WalkerWeaponState weapon = access.getOrCreateWeaponState();
+        if (weapon == null) {
+            h.fail("weapon state missing for autonomous real-mount test");
+            return null;
+        }
+        if (rounds > 0) {
+            ItemStack ammo = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round")), rounds);
+            ItemStack remainder = auto.insertItemIntoCannon(ammo, false);
+            if (!remainder.isEmpty() || ammoCount(auto) != rounds) {
+                h.fail("could not load " + rounds + " real autocannon rounds: remainder=" + remainder
+                        + " queued=" + ammoCount(auto));
+                return null;
+            }
+        }
+        if (!weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_1)
+                || !weapon.setCannonAimSource(mountPos, AimSource.AUTONOMOUS)) {
+            h.fail("could not bind the real autocannon to AUTONOMOUS_1 + AUTONOMOUS at " + mountPos);
+            return null;
+        }
+        return new Rig(level, hull, core, access, weapon, mountPos.immutable(), mount, control, auto);
+    }
+
+    @Nullable
+    private static Cow spawnCow(ServerLevel level, Vec3 center, boolean invulnerable) {
+        Cow cow = EntityType.COW.create(level);
+        if (cow == null) {
+            return null;
+        }
+        cow.setNoAi(true);
+        cow.setNoGravity(true);
+        cow.setSilent(true);
+        cow.setInvulnerable(invulnerable);
+        cow.setPos(center.x, center.y - cow.getBbHeight() / 2.0D, center.z);
+        return level.addFreshEntity(cow) ? cow : null;
+    }
+
+    private static void tickAutonomous(Rig rig, int mask) {
+        long now = rig.level().getGameTime();
+        rig.access().setPilotTriggerMask(mask, now);
+        ArmamentCoordinator.tick(rig.core());
+        rig.mount().tick();
+        if (rig.mount().getContraption() != null && rig.mount().getContraption().isAlive()) {
+            rig.mount().getContraption().tick();
+        }
+    }
+
+    private static int tickUntilAmmoBelow(Rig rig, int threshold, int maxTicks) {
+        for (int i = 1; i <= maxTicks; i++) {
+            tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            if (ammoCount(rig.auto()) < threshold) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    @Nullable
+    private static StationFireControlReadout fireControl(Rig rig) {
+        var readout = rig.access().getArmamentReadout();
+        return readout == null ? null : readout.fireControlFor("cbc_mount:" + rig.mountPos().asLong());
+    }
+
+    @Nullable
+    private static BlockPos findWorldBlocker(ServerLevel level, SubLevel hull, Vec3 from, Vec3 to) {
+        for (double t = 0.2D; t <= 0.8D; t += 0.02D) {
+            Vec3 point = from.lerp(to, t);
+            if (point.distanceTo(to) < 1.5D) {
+                continue;
+            }
+            BlockPos pos = BlockPos.containing(point);
+            if (level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null
+                    && !hull.equals(Sable.HELPER.getContaining(level, pos))) {
+                return pos.immutable();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Picks an air cell in the walker's own Sable plot along the muzzle ray.
+     * The cell is written directly into the hull plot (not the ordinary world)
+     * so the occluder is genuinely part of the walker's own sub-level.
+     */
+    @Nullable
+    private static BlockPos findLocalHullBlocker(SubLevel hull, Vec3 rayStart, Vec3 axis) {
+        var plot = hull.getPlot();
+        var access = plot.getEmbeddedLevelAccessor();
+        BlockPos center = plot.getCenterBlock();
+        for (double distance = 0.1D; distance <= 6.0D; distance += 0.1D) {
+            Vec3 point = rayStart.add(axis.scale(distance));
+            Vec3 local = hull.logicalPose().transformPositionInverse(point);
+            // The embedded accessor offsets its argument by the plot centre
+            // before touching the plot level, so pass the centre-relative cell.
+            BlockPos accessPos = BlockPos.containing(local).subtract(center);
+            if (access.getBlockState(accessPos).isAir()) {
+                return accessPos.immutable();
+            }
+        }
+        return null;
+    }
+
+    private static String hullWorldBounds(SubLevel hull) {
+        var box = hull.getPlot().getBoundingBox();
+        if (box == null) {
+            return "<none>";
+        }
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
+        double maxZ = Double.NEGATIVE_INFINITY;
+        for (int x : new int[]{box.minX(), box.maxX() + 1}) {
+            for (int y : new int[]{box.minY(), box.maxY() + 1}) {
+                for (int z : new int[]{box.minZ(), box.maxZ() + 1}) {
+                    Vec3 p = hull.logicalPose().transformPosition(new Vec3(x, y, z));
+                    minX = Math.min(minX, p.x);
+                    minY = Math.min(minY, p.y);
+                    minZ = Math.min(minZ, p.z);
+                    maxX = Math.max(maxX, p.x);
+                    maxY = Math.max(maxY, p.y);
+                    maxZ = Math.max(maxZ, p.z);
+                }
+            }
+        }
+        return String.format(Locale.ROOT, "x[%.2f,%.2f] y[%.2f,%.2f] z[%.2f,%.2f]",
+                minX, maxX, minY, maxY, minZ, maxZ);
+    }
+
+    @Nullable
+    private static BlockPos findProxySite(ServerLevel level, SubLevel hull, BlockPos core) {
+        BlockPos fallback = null;
+        for (int dy = 10; dy >= -6; dy--) {
+            for (int dx = 4; dx <= 32; dx++) {
+                for (int dz = -12; dz <= 12; dz++) {
+                    BlockPos pos = core.offset(dx, dy, dz);
+                    if (!isFreeHullCell(level, hull, pos)) {
+                        continue;
+                    }
+                    int freeNeighbours = 0;
+                    for (Direction direction : Direction.values()) {
+                        if (isFreeHullCell(level, hull, pos.relative(direction))) {
+                            freeNeighbours++;
+                        }
+                    }
+                    if (freeNeighbours >= 2) {
+                        return pos;
+                    }
+                    if (freeNeighbours >= 1 && fallback == null) {
+                        fallback = pos;
+                    }
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean isFreeHullCell(ServerLevel level, SubLevel hull, BlockPos pos) {
+        return level.getBlockState(pos).isAir() && hull.equals(Sable.HELPER.getContaining(level, pos));
+    }
+
+    private static int countItem(ChestBlockEntity chest, String path) {
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("createbigcannons", path);
+        var item = BuiltInRegistries.ITEM.get(id);
+        int total = 0;
+        for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+            ItemStack stack = chest.getItem(slot);
+            if (!stack.isEmpty() && stack.is(item)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static AbstractAutocannonBreechBlockEntity breechOf(MountedAutocannonContraption auto) {
+        return (AbstractAutocannonBreechBlockEntity) auto.presentBlockEntities.get(auto.getStartPos());
+    }
+
+    private static int ammoCount(MountedAutocannonContraption auto) {
+        return auto.presentBlockEntities.get(auto.getStartPos()) instanceof AbstractAutocannonBreechBlockEntity breech
+                ? breech.getInputBuffer().size() : -1;
+    }
+
+    private static Vec3 mountWorldPivot(CannonMountBlockEntity mount) {
+        SubLevel sub = Sable.HELPER.getContaining(mount.getContraption());
+        Vec3 local = mount.getContraption().position();
+        return sub == null ? local : sub.logicalPose().transformPosition(local);
+    }
+
+    private static boolean placeNativeAutocannon(ServerLevel level, BlockPos mountPos) {
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_barrel"));
+        var spring = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_recoil_spring"));
+        var breech = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron_autocannon_breech"));
+        var mountBlock = BuiltInRegistries.BLOCK.get(
+                ResourceLocation.fromNamespaceAndPath("createbigcannons", "cannon_mount"));
+        level.setBlock(mountPos.offset(-2, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(-1, 2, 0), barrel.defaultBlockState()
+                .setValue(AutocannonBarrelBlock.FACING, facing), 3);
+        level.setBlock(mountPos.offset(0, 2, 0), spring.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing), 3);
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing)
+                .setValue(AutocannonBreechBlock.HANDLE, false), 3);
+        for (int dx = -2; dx <= 1; dx++) {
+            AutocannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity;
+    }
+
+    @Nullable
+    private static BlockPos findRigOrigin(ServerLevel level, SubLevel hull, BlockPos core) {
+        for (int dy = 8; dy >= -4; dy--) {
+            for (int dx = 8; dx <= 24; dx++) {
+                for (int dz = -8; dz <= 8; dz++) {
+                    BlockPos mountPos = core.offset(dx, dy, dz);
+                    if (isFreeRigVolume(level, hull, mountPos)) {
+                        return mountPos;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isFreeRigVolume(ServerLevel level, SubLevel hull, BlockPos mountPos) {
+        BlockPos[] rig = {
+                mountPos,
+                mountPos.offset(-2, 2, 0), mountPos.offset(-1, 2, 0),
+                mountPos.offset(0, 2, 0), mountPos.offset(1, 2, 0)
+        };
+        for (BlockPos pos : rig) {
+            if (!level.getBlockState(pos).isAir() || !hull.equals(Sable.HELPER.getContaining(level, pos))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static BlockPos giantPad(ServerLevel level, int slot) {
+        BlockPos pad = new BlockPos(slot * 96, 100, 0);
+        for (int cx = pad.getX() - 40 >> 4; cx <= pad.getX() + 40 >> 4; cx++) {
+            for (int cz = pad.getZ() - 40 >> 4; cz <= pad.getZ() + 130 >> 4; cz++) {
+                level.setChunkForced(cx, cz, true);
+            }
+        }
+        for (int x = -20; x < 20; x++) {
+            for (int z = -20; z < 160; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y < 42; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        return pad;
+    }
+
+    @Nullable
+    private static SubLevel findWalker(GameTestHelper h, BlockPos pad) {
+        BoundingBox3d box = new BoundingBox3d(pad.getX() - 30, pad.getY() - 4, pad.getZ() - 30,
+                pad.getX() + 30, pad.getY() + 40, pad.getZ() + 140);
+        for (SubLevel sub : Sable.HELPER.getAllIntersecting(h.getLevel(), box)) {
+            if (WalkerTracker.coreOf(sub) != null) {
+                return sub;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static WalkerCoreBlockEntity coreAt(ServerLevel level, SubLevel sub) {
+        BlockPos pos = WalkerTracker.coreOf(sub);
+        return pos != null ? WalkerCoreBlockEntity.at(level, pos) : null;
+    }
+}

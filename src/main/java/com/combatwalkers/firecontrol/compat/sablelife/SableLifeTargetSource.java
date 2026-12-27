@@ -58,7 +58,8 @@ public final class SableLifeTargetSource {
                 continue;
             }
             result.add(TargetObservation.of(
-                    new AssistTargetKey(AssistTargetKind.SABLELIFE, heart.creatureId()), bounds));
+                    new AssistTargetKey(AssistTargetKind.SABLELIFE, heart.creatureId()), bounds,
+                    "hud.letitwalk_combat_walkers.target.sablelife"));
         }
         return result;
     }

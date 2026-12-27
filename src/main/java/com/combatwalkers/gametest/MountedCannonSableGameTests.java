@@ -9,6 +9,7 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.station.ArmamentStations;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.FireAssignment;
@@ -270,20 +271,32 @@ public final class MountedCannonSableGameTests {
             weapon.setCannonAmmoFilter(mountPos, filter);
             CannonMountInfo configured = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
             if (configured.effectiveAssignment() != FireAssignment.AUTONOMOUS_3
+                    || configured.aimSource() != AimSource.FOLLOW_MOUSE
+                    || weapon.cannonAimSource(mountPos) != null
                     || !configured.ammoFilter().is(filter.getItem()) || configured.ammoFilter().getCount() != 1) {
                 h.fail("catalog must project the legal saved binding and single-item filter: " + configured);
                 return;
             }
-            weapon.setCannonAssignment(mountPos, FireAssignment.FIRE_GROUP_2); // illegal for an autocannon
-            CannonMountInfo illegal = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
-            if (illegal.effectiveAssignment() != FireAssignment.FOLLOW_LEFT
-                    || weapon.cannonAssignment(mountPos) != FireAssignment.FIRE_GROUP_2) {
-                h.fail("illegal saved binding must fall back to the default without rewriting the raw value: "
-                        + illegal);
+            // §14.2: held fire groups are legal on autocannons now; a save
+            // without AimSource stays explicitly follow-mouse, never autonomous.
+            weapon.setCannonAssignment(mountPos, FireAssignment.FIRE_GROUP_2);
+            CannonMountInfo fireHeld = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
+            if (fireHeld.effectiveAssignment() != FireAssignment.FIRE_GROUP_2
+                    || fireHeld.aimSource() != AimSource.FOLLOW_MOUSE) {
+                h.fail("FIRE_GROUP_2 must be legal on an autocannon and old saves must default to follow-mouse: "
+                        + fireHeld);
+                return;
+            }
+            weapon.setCannonAimSource(mountPos, AimSource.AUTONOMOUS);
+            CannonMountInfo autonomous = ArmamentStations.listCannonMounts(level, core, weapon).get(0);
+            if (autonomous.aimSource() != AimSource.AUTONOMOUS
+                    || autonomous.effectiveAssignment() != FireAssignment.FIRE_GROUP_2) {
+                h.fail("autonomous aim source must persist next to the trigger binding: " + autonomous);
                 return;
             }
             // Back to pure defaults for the production coordinator assist run.
             weapon.setCannonAssignment(mountPos, null);
+            weapon.setCannonAimSource(mountPos, null);
             weapon.setCannonAmmoFilter(mountPos, ItemStack.EMPTY);
             access.setFireControlArmed(true);
             access.setAssistAimEnabled(true);
