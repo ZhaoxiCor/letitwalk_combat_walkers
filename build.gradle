@@ -72,3 +72,18 @@ neoForge.ideSyncTask generateModMetadata
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+// GameTests intentionally persist a full test world under run/world. Fixed
+// real-rig arenas and Sable sub-levels must never depend on residue from an
+// earlier run, so every invocation of the full suite starts with that generated
+// directory removed. This never touches source, libraries or player saves.
+tasks.register("cleanGameTestWorld", Delete) {
+    group = "verification"
+    description = "Deletes only the generated GameTest world at run/world."
+    delete layout.projectDirectory.dir("run/world")
+}
+
+tasks.named("runGameTestServer").configure {
+    dependsOn tasks.named("cleanGameTestWorld")
+    outputs.upToDateWhen { false }
+}
