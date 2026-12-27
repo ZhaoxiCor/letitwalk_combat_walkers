@@ -1,0 +1,28 @@
+name: Verify
+
+on:
+  workflow_dispatch:
+
+# The build needs pinned third-party artifacts that are not redistributed with
+# this repository, including All Rights Reserved Let It Walk! binaries. The
+# self-hosted runner must provide the controlled artifact repository through
+# CBW_ARTIFACT_REPOSITORY and have Java 21/Windows PowerShell available.
+jobs:
+  release-gate:
+    runs-on: [self-hosted, windows, x64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned dependencies, build and three clean GameTest runs
+        shell: powershell
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CBW_ARTIFACT_REPOSITORY)) {
+            throw "Configure machine-level CBW_ARTIFACT_REPOSITORY on this runner."
+          }
+          .\tools\verify-release.ps1 -Runs 3 -Offline
+      - name: Upload release verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-verification
+          path: build/verification
