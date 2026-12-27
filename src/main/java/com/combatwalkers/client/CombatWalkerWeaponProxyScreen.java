@@ -6,6 +6,9 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Renderable;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.resources.language.I18n;
@@ -46,6 +49,11 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     public static final int GUI_H = 248;
     private static final int SCREEN_MARGIN = 4;
     private static final int BOTTOM_MARGIN = 8;
+    /** Clearance kept between a docked external sidebar (e.g. FTB Library) and this canvas. */
+    private static final int OVERLAY_GAP = 4;
+    private static final int OVERLAY_EDGE_TOLERANCE = 4;
+    private static final String FTB_SIDEBAR_CLASS =
+            "dev.ftb.mods.ftblibrary.sidebar.SidebarGroupGuiButton";
     private static final int LEFT_PANEL_X = 8;
     private static final int LEFT_PANEL_Y = 22;
     private static final int LEFT_PANEL_W = 268;
@@ -162,26 +170,77 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         super.onClose();
     }
 
-    private float uiScale() {
+    private record UiFrame(float scale, float originX, float originY) {
+    }
+
+    /**
+     * True for FTB Library's docked sidebar button group. The class is matched
+     * by name because FTB Library is an optional runtime mod, not a build
+     * dependency. Its widget is anchored to the real screen edges.
+     */
+    private static boolean isFtbSidebar(Renderable renderable) {
+        for (Class<?> type = renderable.getClass(); type != null; type = type.getSuperclass()) {
+            if (FTB_SIDEBAR_CLASS.equals(type.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Width of the screen-edge column occupied by a visible docked FTB sidebar
+     * on the requested side, including a small clearance gap. Zero when no
+     * sidebar is docked there.
+     */
+    private int sidebarInset(boolean left) {
+        int inset = 0;
+        for (Renderable renderable : this.renderables) {
+            if (!(renderable instanceof AbstractWidget widget) || !widget.visible || !isFtbSidebar(renderable)) {
+                continue;
+            }
+            int widgetX = widget.getX();
+            int widgetRight = widgetX + widget.getWidth();
+            if (left && widgetX <= OVERLAY_EDGE_TOLERANCE) {
+                inset = Math.max(inset, widgetRight + OVERLAY_GAP);
+            } else if (!left && widgetRight >= this.width - OVERLAY_EDGE_TOLERANCE) {
+                inset = Math.max(inset, this.width - widgetX + OVERLAY_GAP);
+            }
+        }
+        return inset;
+    }
+
+    /**
+     * Computes the logical-canvas fit for the current window. Normally the
+     * canvas is centred and scaled to fit the whole screen. If that placement
+     * would reach into a docked FTB sidebar column, the canvas is instead
+     * fitted and centred inside the remaining space between the sidebars.
+     */
+    private UiFrame uiFrame() {
         float availableW = Math.max(1.0F, this.width - SCREEN_MARGIN * 2.0F);
         float availableH = Math.max(1.0F, this.height - SCREEN_MARGIN * 2.0F);
-        return Math.max(0.05F, Math.min(1.0F, Math.min(availableW / GUI_W, availableH / GUI_H)));
+        float scale = Math.max(0.05F, Math.min(1.0F, Math.min(availableW / GUI_W, availableH / GUI_H)));
+        float originX = (this.width - GUI_W * scale) / 2.0F;
+        float originY = (this.height - GUI_H * scale) / 2.0F;
+        int leftInset = sidebarInset(true);
+        int rightInset = sidebarInset(false);
+        boolean overlapsSidebar = (leftInset > 0 && originX < leftInset)
+                || (rightInset > 0 && originX + GUI_W * scale > this.width - rightInset);
+        if (overlapsSidebar) {
+            float usableW = Math.max(1.0F, this.width - leftInset - rightInset);
+            float insetAvailableW = Math.max(1.0F, usableW - SCREEN_MARGIN * 2.0F);
+            scale = Math.max(0.05F, Math.min(1.0F, Math.min(insetAvailableW / GUI_W, availableH / GUI_H)));
+            originX = leftInset + (usableW - GUI_W * scale) / 2.0F;
+            originY = (this.height - GUI_H * scale) / 2.0F;
+        }
+        return new UiFrame(scale, originX, originY);
     }
 
-    private float originX(float scale) {
-        return (this.width - GUI_W * scale) / 2.0F;
+    private static double logicalX(double screenX, UiFrame frame) {
+        return (screenX - frame.originX()) / frame.scale();
     }
 
-    private float originY(float scale) {
-        return (this.height - GUI_H * scale) / 2.0F;
-    }
-
-    private double logicalX(double screenX, float scale) {
-        return (screenX - originX(scale)) / scale;
-    }
-
-    private double logicalY(double screenY, float scale) {
-        return (screenY - originY(scale)) / scale;
+    private static double logicalY(double screenY, UiFrame frame) {
+        return (screenY - frame.originY()) / frame.scale();
     }
 
     /** Number of lower-list pages at the current content; always at least one. */
@@ -200,28 +259,41 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        float scale = uiScale();
-        float originX = originX(scale);
-        float originY = originY(scale);
-        int uiMouseX = (int) Math.floor((mouseX - originX) / scale);
-        int uiMouseY = (int) Math.floor((mouseY - originY) / scale);
+        UiFrame frame = uiFrame();
+        int uiMouseX = (int) Math.floor(logicalX(mouseX, frame));
+        int uiMouseY = (int) Math.floor(logicalY(mouseY, frame));
 
         // Dim layer covers the real screen; the rest of the container screen is
         // rendered in the uniformly scaled logical canvas.
         this.renderTransparentBackground(graphics);
         graphics.pose().pushPose();
-        graphics.pose().translate(originX, originY, 0.0F);
-        graphics.pose().scale(scale, scale, 1.0F);
+        graphics.pose().translate(frame.originX(), frame.originY(), 0.0F);
+        graphics.pose().scale(frame.scale(), frame.scale(), 1.0F);
         this.updateLowerListLayout();
-        super.render(graphics, uiMouseX, uiMouseY, partialTick);
-        graphics.pose().popPose();
+        // External screen widgets (notably FTB Library's docked sidebars) are
+        // positioned in raw screen coordinates. Keep them out of the scaled
+        // canvas pass and render them unscaled at their real positions instead.
+        List<Renderable> externalWidgets = new ArrayList<>(this.renderables);
+        this.renderables.removeAll(externalWidgets);
+        try {
+            super.render(graphics, uiMouseX, uiMouseY, partialTick);
+        } finally {
+            this.renderables.addAll(0, externalWidgets);
+            graphics.pose().popPose();
+        }
+        for (Renderable renderable : externalWidgets) {
+            renderable.render(graphics, mouseX, mouseY, partialTick);
+        }
 
         this.renderHoverTooltips(graphics, uiMouseX, uiMouseY, mouseX, mouseY);
     }
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Unused: render() draws the unscaled dim layer itself before applying the UI scale.
+        // The unscaled dim gradient is drawn by render() before the canvas
+        // transform; AbstractContainerScreen.render() reaches this method
+        // inside the scaled canvas pass, where only renderBg belongs.
+        this.renderBg(graphics, partialTick, mouseX, mouseY);
     }
 
     @Override
@@ -613,11 +685,16 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     // Input routing
     // ------------------------------------------------------------------
 
+    @SuppressWarnings("unchecked")
+    private List<GuiEventListener> mutableChildren() {
+        return (List<GuiEventListener>) (List<?>) this.children();
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        float scale = uiScale();
-        double uiX = logicalX(mouseX, scale);
-        double uiY = logicalY(mouseY, scale);
+        UiFrame frame = uiFrame();
+        double uiX = logicalX(mouseX, frame);
+        double uiY = logicalY(mouseY, frame);
         this.updateLowerListLayout();
         if (button == 0 || button == 1) {
             // Fire-binding cycle buttons on visible cannon rows: consume the
@@ -641,27 +718,74 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 }
             }
         }
+        // External widgets live in raw screen coordinates. Let them consume
+        // the click first (for example FTB's docked sidebar buttons), then run
+        // the container slot path in the scaled logical canvas with the
+        // external listeners temporarily detached so they are not fed logical
+        // coordinates a second time.
+        List<GuiEventListener> children = mutableChildren();
+        List<GuiEventListener> external = new ArrayList<>(children);
+        for (GuiEventListener listener : external) {
+            if (listener.mouseClicked(mouseX, mouseY, button)) {
+                return true;
+            }
+        }
         // Ghost filter slots, hand slots and the player inventory use the vanilla slot click path.
-        return super.mouseClicked(uiX, uiY, button);
+        children.clear();
+        try {
+            return super.mouseClicked(uiX, uiY, button);
+        } finally {
+            children.addAll(external);
+        }
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        float scale = uiScale();
-        return super.mouseReleased(logicalX(mouseX, scale), logicalY(mouseY, scale), button);
+        UiFrame frame = uiFrame();
+        List<GuiEventListener> children = mutableChildren();
+        List<GuiEventListener> external = new ArrayList<>(children);
+        boolean widgetHandled = false;
+        for (GuiEventListener listener : external) {
+            widgetHandled |= listener.mouseReleased(mouseX, mouseY, button);
+        }
+        children.clear();
+        try {
+            boolean screenHandled = super.mouseReleased(logicalX(mouseX, frame), logicalY(mouseY, frame), button);
+            return widgetHandled || screenHandled;
+        } finally {
+            children.addAll(external);
+        }
     }
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        float scale = uiScale();
-        return super.mouseDragged(logicalX(mouseX, scale), logicalY(mouseY, scale), button, dragX, dragY);
+        UiFrame frame = uiFrame();
+        List<GuiEventListener> children = mutableChildren();
+        List<GuiEventListener> external = new ArrayList<>(children);
+        boolean widgetHandled = false;
+        for (GuiEventListener listener : external) {
+            widgetHandled |= listener.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        }
+        children.clear();
+        try {
+            boolean screenHandled = super.mouseDragged(
+                    logicalX(mouseX, frame), logicalY(mouseY, frame), button, dragX, dragY);
+            return widgetHandled || screenHandled;
+        } finally {
+            children.addAll(external);
+        }
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        float scale = uiScale();
-        double uiX = logicalX(mouseX, scale);
-        double uiY = logicalY(mouseY, scale);
+        UiFrame frame = uiFrame();
+        double uiX = logicalX(mouseX, frame);
+        double uiY = logicalY(mouseY, frame);
+        for (GuiEventListener listener : new ArrayList<>(this.children())) {
+            if (listener.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) {
+                return true;
+            }
+        }
         boolean overLeftPanel = uiX >= LEFT_PANEL_X && uiX < LEFT_PANEL_X + LEFT_PANEL_W
                 && uiY >= LEFT_PANEL_Y && uiY < LEFT_PANEL_Y + LEFT_PANEL_H;
         if (scrollY != 0.0D && overLeftPanel) {
@@ -676,7 +800,14 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             }
             return true;
         }
-        return super.mouseScrolled(uiX, uiY, scrollX, scrollY);
+        List<GuiEventListener> children = mutableChildren();
+        List<GuiEventListener> external = new ArrayList<>(children);
+        children.clear();
+        try {
+            return super.mouseScrolled(uiX, uiY, scrollX, scrollY);
+        } finally {
+            children.addAll(external);
+        }
     }
 
     private void sendMenuButton(int id) {
