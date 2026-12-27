@@ -32,6 +32,7 @@ import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCan
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
 import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
+import rbasamoyai.createbigcannons.cannons.autocannon.IAutocannonBlockEntity;
 
 import java.util.Deque;
 
@@ -42,9 +43,6 @@ import java.util.Deque;
  */
 @Mixin(CannonMountBlockEntity.class)
 public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount {
-    @Unique
-    private static final String COMBATWALKERS_CONTROLLED_TAG = "CombatWalkersFireControl";
-
     @Shadow
     protected PitchOrientedContraptionEntity mountedContraption;
     @Shadow
@@ -201,23 +199,20 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
             return null;
         }
         // Identical transforms to CBC 5.11.7 MountedAutocannonContraption.fireShot:
-        // the projectile direction is normalize(toGlobalVector(muzzleEndCenter, 0)
-        // - toGlobalVector(atCenterOf(BlockPos.ZERO), 0)). The muzzle end is the
-        // farthest cannon block along initialOrientation from startPos (the
-        // static startPos.relative(orientation) point can coincide with the
-        // contraption pivot for compact rigs and then yields a zero vector).
+        // the projectile direction is normalize(toGlobalVector(reference, 0)
+        // - toGlobalVector(atCenterOf(BlockPos.ZERO), 0)). CBC first advances
+        // a cursor from startPos.relative(orientation) while presentBlockEntities
+        // at the cursor is an IAutocannonBlockEntity; after that loop it takes
+        // atCenterOf(cursor.relative(initialOrientation)) as the reference.
+        // CBC then spawns at reference - axis * 1.5 and shoots along axis.
         PitchOrientedContraptionEntity entity = mountedContraption;
         var orientation = cannon.initialOrientation();
         BlockPos cursor = startPos.relative(orientation);
-        BlockPos end = cursor;
-        for (int guard = 0; guard < 64; guard++) {
-            if (!cannon.getBlocks().containsKey(cursor) && !cannon.presentBlockEntities.containsKey(cursor)) {
-                break;
-            }
-            end = cursor;
+        while (cannon.presentBlockEntities.get(cursor) instanceof IAutocannonBlockEntity) {
             cursor = cursor.relative(orientation);
         }
-        Vec3 reference = entity.toGlobalVector(Vec3.atCenterOf(end), 0.0F);
+        BlockPos referenceCell = cursor.relative(orientation);
+        Vec3 reference = entity.toGlobalVector(Vec3.atCenterOf(referenceCell), 0.0F);
         Vec3 origin = entity.toGlobalVector(Vec3.atCenterOf(BlockPos.ZERO), 0.0F);
         // toGlobalVector works in the contraption's Sable plot frame; the
         // station, tracks and projectiles all live in the logical world.
@@ -300,20 +295,27 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     @Inject(method = "disassemble", at = @At("RETURN"))
     private void combatwalkers$afterDisassemble(CallbackInfo ci) {
         combatwalkers$shellSink = null;
+        combatwalkers$takeover = false;
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 
     @Inject(method = "remove", at = @At("RETURN"))
     private void combatwalkers$afterRemove(CallbackInfo ci) {
         combatwalkers$shellSink = null;
+        combatwalkers$takeover = false;
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 
     @Inject(method = "read", at = @At("RETURN"))
     private void combatwalkers$afterRead(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
                                          CallbackInfo ci) {
-        // A freshly loaded/synchronised mount never inherits an in-flight sink.
+        // Takeover is a purely runtime lease. Never restore it from a save or
+        // a synchronisation packet, including old saves that still contain a
+        // legacy CombatWalkersFireControl marker.
         combatwalkers$shellSink = null;
+        combatwalkers$takeover = false;
+        combatwalkers$targetYaw = cannonYaw;
+        combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
     }
 
@@ -358,22 +360,6 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         if (Math.abs(oldYaw - cannonYaw) > 1.0E-5F || Math.abs(oldPitch - cannonPitch) > 1.0E-5F) {
             self.sendData();
         }
-    }
-
-    @Inject(method = "write", at = @At("TAIL"))
-    private void combatwalkers$writeTakeover(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
-                                             CallbackInfo ci) {
-        if (combatwalkers$takeover) {
-            tag.putBoolean(COMBATWALKERS_CONTROLLED_TAG, true);
-        }
-    }
-
-    @Inject(method = "read", at = @At("TAIL"))
-    private void combatwalkers$readTakeover(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket,
-                                            CallbackInfo ci) {
-        combatwalkers$takeover = tag.getBoolean(COMBATWALKERS_CONTROLLED_TAG);
-        combatwalkers$targetYaw = cannonYaw;
-        combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
     }
 
     @Unique

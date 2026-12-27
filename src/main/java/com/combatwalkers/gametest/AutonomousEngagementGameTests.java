@@ -352,7 +352,7 @@ public final class AutonomousEngagementGameTests {
         var request = new BallisticSolver.Request(muzzle, axis, 7.0D, center, new Vec3(0.2D, 0, 0), bounds);
         BallisticSolver.Solution unknown = BallisticSolver.solve(request,
                 ResourceLocation.fromNamespaceAndPath("createbigcannons", "machine_gun_round"));
-        if (unknown.mode() != BallisticSolver.Mode.UNRESOLVED || unknown.allowsFire()
+        if (unknown.mode() != BallisticSolver.Mode.UNRESOLVED || unknown.converged() || unknown.allowsFire()
                 || !unknown.aimPoint().equals(center) || unknown.flightTicks() != 0.0D) {
             h.fail("uncalibrated rounds must stay UNRESOLVED and tracking-only: " + unknown);
             return;
@@ -362,7 +362,7 @@ public final class AutonomousEngagementGameTests {
         var leadOnly = new BallisticSolver.Profile(roundId, 0.0D, 0.0D, 8.0D, false, "speed-only");
         BallisticSolver.Solution near = BallisticSolver.solve(request, roundId, leadOnly);
         double straight = 50.0D / 7.0D;
-        if (near.mode() != BallisticSolver.Mode.LEAD_ONLY || !near.allowsFire()
+        if (near.mode() != BallisticSolver.Mode.LEAD_ONLY || !near.converged() || !near.allowsFire()
                 || near.aimPoint().distanceTo(center.add(0.2D * straight, 0, 0)) > 1.0E-9D
                 || Math.abs(near.flightTicks() - straight) > 1.0E-9D) {
             h.fail("LEAD_ONLY must apply first-order lead without drop inside the close bound: " + near);
@@ -371,7 +371,7 @@ public final class AutonomousEngagementGameTests {
         var farRequest = new BallisticSolver.Request(muzzle, axis, 7.0D, new Vec3(100, 0, 0),
                 new Vec3(0.2D, 0, 0), new AABB(99.5, -0.9, -0.5, 100.5, 0.9, 0.5));
         BallisticSolver.Solution far = BallisticSolver.solve(farRequest, roundId, leadOnly);
-        if (far.mode() != BallisticSolver.Mode.CENTER_ONLY || far.allowsFire()
+        if (far.mode() != BallisticSolver.Mode.CENTER_ONLY || far.converged() || far.allowsFire()
                 || !far.aimPoint().equals(new Vec3(100, 0, 0))) {
             h.fail("LEAD_ONLY beyond its calibrated bound must degrade to CENTER_ONLY (no fire): " + far);
             return;
@@ -379,16 +379,72 @@ public final class AutonomousEngagementGameTests {
         // FULL profile: lead plus upward drop compensation, bounded flight time.
         var full = new BallisticSolver.Profile(roundId, 0.05D, 0.0D, 8.0D, true, "calibrated");
         BallisticSolver.Solution solved = BallisticSolver.solve(request, roundId, full);
-        if (solved.mode() != BallisticSolver.Mode.FULL || !solved.allowsFire()
+        if (solved.mode() != BallisticSolver.Mode.FULL || !solved.converged() || !solved.allowsFire()
                 || !(solved.aimPoint().y > center.y + 0.2D)
                 || !(solved.aimPoint().x > center.x)
-                || solved.flightTicks() > BallisticSolver.MAX_PREDICTION_TICKS
+                || solved.flightTicks() > BallisticSolver.DEFAULT_PREDICTION_TICKS
                 || !Double.isFinite(solved.aimPoint().y)) {
             h.fail("FULL with a calibrated profile must lead and compensate drop: " + solved);
             return;
         }
+        // Suggestion B: a slow round needs more than 20 ticks to cover 60 blocks.
+        // The legacy horizon must report non-convergence and refuse fire; the
+        // caller-supplied live material lifetime must produce the full long-flight
+        // lead and drop, still bounded by the same fixed-point safety check.
+        var slowProf = new BallisticSolver.Profile(roundId, 0.025D, 0.01D, 0.0D, true, "slow-lifetime");
+        Vec3 slowCenter = new Vec3(60.0D, 0.0D, 0.0D);
+        Vec3 slowVelocity = new Vec3(0.2D, 0.0D, 0.0D);
+        AABB slowBounds = new AABB(59.5, -0.9, -0.5, 60.5, 0.9, 0.5);
+        var boundedRequest = new BallisticSolver.Request(muzzle, axis, 3.0D, slowCenter, slowVelocity, slowBounds);
+        BallisticSolver.Solution bounded = BallisticSolver.solve(boundedRequest, roundId, slowProf);
+        if (bounded.mode() != BallisticSolver.Mode.FULL || bounded.converged() || bounded.allowsFire()
+                || bounded.flightTicks() != BallisticSolver.DEFAULT_PREDICTION_TICKS) {
+            h.fail("a flight beyond the legacy horizon must stay FULL for tracking but never allow fire: "
+                    + bounded);
+            return;
+        }
+        var lifetimeRequest = new BallisticSolver.Request(muzzle, axis, 3.0D, slowCenter, slowVelocity,
+                slowBounds, 60);
+        BallisticSolver.Solution extended = BallisticSolver.solve(lifetimeRequest, roundId, slowProf);
+        double expectedX = slowCenter.x + slowVelocity.x * extended.flightTicks();
+        double expectedY = BallisticSolver.dropAt(slowProf, extended.flightTicks(), slowProf.gravity());
+        if (extended.mode() != BallisticSolver.Mode.FULL || !extended.converged() || !extended.allowsFire()
+                || extended.flightTicks() <= BallisticSolver.DEFAULT_PREDICTION_TICKS
+                || extended.flightTicks() > 60.0D
+                || Math.abs(extended.aimPoint().x - expectedX) > 1.0E-6D
+                || Math.abs(extended.aimPoint().y - expectedY) > 1.0E-6D) {
+            h.fail("the material lifetime horizon must converge beyond 20 ticks with full lead and drop: "
+                    + extended + " expectedX=" + expectedX + " expectedY=" + expectedY);
+            return;
+        }
+        var unreachableRequest = new BallisticSolver.Request(muzzle, axis, 3.0D, new Vec3(1000.0D, 0.0D, 0.0D),
+                Vec3.ZERO, new AABB(999.5, -0.9, -0.5, 1000.5, 0.9, 0.5), 60);
+        BallisticSolver.Solution unreachable = BallisticSolver.solve(unreachableRequest, roundId, slowProf);
+        if (unreachable.mode() != BallisticSolver.Mode.FULL || unreachable.converged()
+                || unreachable.allowsFire() || unreachable.flightTicks() != 60.0D) {
+            h.fail("an unreached range at the prediction horizon must be marked not converged and never fire: "
+                    + unreachable);
+            return;
+        }
         if (BallisticSolver.hasProfile(roundId)) {
             h.fail("no round may be marked calibrated without real calibration data");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "autonomous_engagement")
+    public static void autonomousCbcAutocannonRangeIsCappedAt64Blocks(GameTestHelper h) {
+        if (CbcCannonMountStation.MAX_AUTONOMOUS_ENGAGEMENT_RANGE != 64.0D) {
+            h.fail("autonomous CBC autocannon range cap must be 64 blocks");
+            return;
+        }
+        if (CbcCannonMountStation.autonomousEngagementRange(10.0D, 100) != 64.0D
+                || CbcCannonMountStation.autonomousEngagementRange(3.0D, 11) != 33.0D
+                || CbcCannonMountStation.autonomousEngagementRange(0.0D, 60) != 0.0D
+                || CbcCannonMountStation.autonomousEngagementRange(Double.NaN, 60) != 0.0D) {
+            h.fail("CBC autocannon range must be min(material speed * projectile lifetime, 64), "
+                    + "with invalid geometry disabled");
             return;
         }
         h.succeed();

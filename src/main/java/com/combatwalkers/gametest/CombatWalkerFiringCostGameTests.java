@@ -11,20 +11,23 @@ import com.combatwalkers.content.WalkerWeaponCombat;
 import com.combatwalkers.content.WalkerWeaponRules;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.mojang.authlib.GameProfile;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
+import java.util.UUID;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -88,8 +91,12 @@ public final class CombatWalkerFiringCostGameTests {
 
         // Two real autocannon shots: each spends 0.25 energy and adds 0.25 heat.
         state.setWeapon(handPos, cannon);
+        if (!state.setAmmoFilter(handPos, new ItemStack(Items.IRON_INGOT))) {
+            h.fail("autocannon setup rejected its real iron-ingot ammo mark");
+            return;
+        }
         WalkerWeaponState.HandEntry entry = state.handEntry(handPos);
-        entry.setMagazine(10);
+        entry.setMagazine(new ItemStack(Items.IRON_INGOT), 10);
         access.setFireHeld(true, false, 0L);
         WalkerWeaponCombat.tickHand(level, core, access, state,
                 WalkerWeaponSystem.HAND_LEFT, handPos, 0L);
@@ -128,9 +135,20 @@ public final class CombatWalkerFiringCostGameTests {
         checkStat(h, "heat after 2 autocannon shots", combat.heat(), 0.5D);
 
         // A real SMG shot: spends 0.075 energy and adds 0.075 heat.
-        state.setWeapon(handPos, smg);
+        WalkerWeaponState.HandMutation swap = state.replaceWeapon(handPos, smg);
+        if (!swap.changed() || swap.ejected().size() != 1
+                || !swap.ejected().get(0).is(Items.IRON_INGOT)
+                || swap.ejected().get(0).getCount() != 8) {
+            h.fail("swapping the gun with 8 live autocannon rounds must return exactly 8 iron ingots: "
+                    + swap.ejected());
+            return;
+        }
         entry = state.handEntry(handPos);
-        entry.setMagazine(30);
+        if (!state.setAmmoFilter(handPos, new ItemStack(Items.IRON_NUGGET))) {
+            h.fail("SMG setup rejected its real iron-nugget ammo mark");
+            return;
+        }
+        entry.setMagazine(new ItemStack(Items.IRON_NUGGET), 30);
         access.setFireHeld(true, false, 2L);
         WalkerWeaponCombat.tickHand(level, core, access, state,
                 WalkerWeaponSystem.HAND_LEFT, handPos, 2L);
@@ -334,23 +352,26 @@ public final class CombatWalkerFiringCostGameTests {
             h.fail("weapon state missing");
             return;
         }
+        SeatedTestPlayer pilot = new SeatedTestPlayer(level, new GameProfile(UUID.randomUUID(), "smg-pilot"));
+        access.bindAuthenticatedPilot(pilot, 0L);
         state.setWeapon(handPos, new ItemStack(ModRegistry.TRAINING_SMG.get()));
         WalkerWeaponState.HandEntry entry = state.handEntry(handPos);
         entry.setMagazine(30);
 
         Vec3 muzzle = Vec3.atCenterOf(handPos);
-        Cow cow = EntityType.COW.create(level);
-        if (cow == null) {
-            h.fail("could not create cow target");
+        pilot.setPos(muzzle.x, muzzle.y, muzzle.z);
+        Pillager target = EntityType.PILLAGER.create(level);
+        if (target == null) {
+            h.fail("could not create hostile target");
             return;
         }
-        cow.setNoAi(true);
-        cow.setPos(muzzle.x, muzzle.y - 0.4D, muzzle.z + 3.0D);
-        if (!level.addFreshEntity(cow)) {
-            h.fail("could not add cow target");
+        target.setNoAi(true);
+        target.setPos(muzzle.x, muzzle.y - 0.4D, muzzle.z + 3.0D);
+        if (!level.addFreshEntity(target)) {
+            h.fail("could not add hostile target");
             return;
         }
-        float healthBefore = cow.getHealth();
+        float healthBefore = target.getHealth();
 
         // Deliberately point the pilot aim target well off the gun axis. A shot
         // must follow the hand/gun forward axis, not home toward this target.
@@ -362,11 +383,16 @@ public final class CombatWalkerFiringCostGameTests {
             h.fail("SMG did not fire: mag=" + entry.magazine());
             return;
         }
-        if (cow.getHealth() >= healthBefore) {
+        if (target.getHealth() >= healthBefore) {
             h.fail("SMG missed the target straight ahead of its muzzle; aim target may have redirected the shot");
             return;
         }
-        Vec3 knockback = cow.getDeltaMovement();
+        if (target.getLastHurtByMob() != pilot) {
+            h.fail("SMG damage was not attributed to the authenticated pilot: lastHurtByMob="
+                    + target.getLastHurtByMob());
+            return;
+        }
+        Vec3 knockback = target.getDeltaMovement();
         if (knockback.z < 0.3D || Math.abs(knockback.x) > 1.0E-6D) {
             h.fail("SMG knockback should push the target forward like a bare-hand hit, got " + knockback);
             return;

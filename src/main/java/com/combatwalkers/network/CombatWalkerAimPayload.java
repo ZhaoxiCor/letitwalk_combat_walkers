@@ -53,24 +53,9 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
 
     public static void handle(CombatWalkerAimPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.level() instanceof ServerLevel level)) {
-                return;
+            if (context.player() instanceof ServerPlayer player) {
+                PilotAuthority.applyAim(player, payload.chairPos(), payload.hasTarget(), payload.target());
             }
-            if (Sable.HELPER.distanceSquaredWithSubLevels(level, player.position(),
-                    Vec3.atCenterOf(payload.chairPos())) > 144.0D) {
-                return;
-            }
-            if (!(level.getBlockEntity(payload.chairPos()) instanceof ControlChairBlockEntity chair)) {
-                return;
-            }
-            WalkerCoreBlockEntity core = resolveChairWalker(level, chair);
-            if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
-                return;
-            }
-            access.setPilotAimInput(player.getEyePosition(), player.getViewVector(1.0F),
-                    player.getUUID(), level.getGameTime());
-            applyAim(chair, access, payload.hasTarget(), payload.target(), level.getGameTime());
         });
     }
 

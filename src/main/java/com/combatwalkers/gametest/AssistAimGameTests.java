@@ -42,7 +42,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -74,9 +73,9 @@ public final class AssistAimGameTests {
 
     private static void clearTestVolume(GameTestHelper h) {
         ServerLevel level = h.getLevel();
-        for (int x = 0; x <= 4; x++) {
-            for (int y = 1; y <= 4; y++) {
-                for (int z = 0; z <= 4; z++) {
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 1; y <= 5; y++) {
+                for (int z = 0; z <= 8; z++) {
                     level.setBlockAndUpdate(h.absolutePos(new BlockPos(x, y, z)),
                             Blocks.AIR.defaultBlockState());
                 }
@@ -88,28 +87,17 @@ public final class AssistAimGameTests {
         return Vec3.atCenterOf(h.absolutePos(new BlockPos(0, 2, 2)));
     }
 
-    private static Cow spawnCow(GameTestHelper h, Vec3 center) {
-        Cow cow = EntityType.COW.create(h.getLevel());
-        if (cow == null) {
-            throw new IllegalStateException("could not create cow");
+    private static Pillager spawnPillager(GameTestHelper h, Vec3 center) {
+        Pillager pillager = EntityType.PILLAGER.create(h.getLevel());
+        if (pillager == null) {
+            throw new IllegalStateException("could not create pillager");
         }
-        cow.setNoAi(true);
-        cow.setNoGravity(true);
-        cow.setPos(center.x, center.y - cow.getBbHeight() / 2.0D, center.z);
-        h.getLevel().addFreshEntity(cow);
-        return cow;
-    }
-
-    private static LivingEntity spawnChicken(GameTestHelper h, Vec3 center) {
-        Mob chicken = EntityType.CHICKEN.create(h.getLevel());
-        if (chicken == null) {
-            throw new IllegalStateException("could not create chicken");
-        }
-        chicken.setNoAi(true);
-        chicken.setNoGravity(true);
-        chicken.setPos(center.x, center.y - chicken.getBbHeight() / 2.0D, center.z);
-        h.getLevel().addFreshEntity(chicken);
-        return chicken;
+        pillager.setNoAi(true);
+        pillager.setNoGravity(true);
+        pillager.setSilent(true);
+        pillager.setPos(center.x, center.y - pillager.getBbHeight() / 2.0D, center.z);
+        h.getLevel().addFreshEntity(pillager);
+        return pillager;
     }
 
     private static PilotAimInput input(Vec3 origin, Vec3 direction, long time) {
@@ -124,10 +112,10 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        LivingEntity bestAngle = spawnChicken(h, origin.add(
-                3.0D, 0.0D, Math.tan(Math.toRadians(6.0D)) * 3.0D));
-        LivingEntity closerButWiderAngle = spawnChicken(h, origin.add(
-                2.0D, 0.0D, Math.tan(Math.toRadians(7.5D)) * 2.0D));
+        LivingEntity bestAngle = spawnPillager(h, origin.add(
+                6.0D, 0.0D, Math.tan(Math.toRadians(6.0D)) * 6.0D));
+        LivingEntity closerButWiderAngle = spawnPillager(h, origin.add(
+                4.0D, 0.0D, Math.tan(Math.toRadians(7.5D)) * 4.0D));
 
         AssistAimTracker tracker = new AssistAimTracker();
         AssistAimState state = tracker.update(level, core, input(origin, look, 100L));
@@ -155,6 +143,8 @@ public final class AssistAimGameTests {
             h.fail("player targets must be classified separately from living mobs");
             return;
         }
+        bestAngle.discard();
+        closerButWiderAngle.discard();
         h.succeed();
     }
 
@@ -166,7 +156,7 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        LivingEntity target = spawnChicken(h, origin.add(3.0D, 0.0D, 0.0D));
+        LivingEntity target = spawnPillager(h, origin.add(3.0D, 0.0D, 0.0D));
         AssistAimTracker tracker = new AssistAimTracker();
 
         AssistAimState acquired = tracker.update(level, core, input(origin, look, 100L));
@@ -200,6 +190,7 @@ public final class AssistAimGameTests {
             h.fail("assist did not reacquire the target inside the capture cone");
             return;
         }
+        target.discard();
         h.succeed();
     }
 
@@ -211,8 +202,8 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 lookA = new Vec3(1.0D, 0.0D, 0.0D);
-        LivingEntity locked = spawnChicken(h, origin.add(3.0D, 0.0D, 0.0D));
-        Cow pointed = spawnCow(h, origin.add(4.0D, 0.0D,
+        LivingEntity locked = spawnPillager(h, origin.add(3.0D, 0.0D, 0.0D));
+        Pillager pointed = spawnPillager(h, origin.add(4.0D, 0.0D,
                 Math.tan(Math.toRadians(9.0D)) * 4.0D));
         AssistAimTracker tracker = new AssistAimTracker();
 
@@ -241,6 +232,8 @@ public final class AssistAimGameTests {
             h.fail("assist did not keep the newly pointed-at unit locked on the next tick");
             return;
         }
+        locked.discard();
+        pointed.discard();
         h.succeed();
     }
 
@@ -252,7 +245,7 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        Cow cow = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
+        Pillager target = spawnPillager(h, origin.add(3.0D, 0.0D, 0.0D));
         AssistAimTracker tracker = new AssistAimTracker();
 
         BlockPos wall = h.absolutePos(new BlockPos(2, 2, 2));
@@ -265,10 +258,11 @@ public final class AssistAimGameTests {
         level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
         AssistAimState visible = tracker.update(level, core, input(origin, look, 101L));
         if (visible == null || tracker.lockedKey() == null
-                || !tracker.lockedKey().id().equals(cow.getUUID())) {
+                || !tracker.lockedKey().id().equals(target.getUUID())) {
             h.fail("assist did not acquire after line of sight was restored");
             return;
         }
+        target.discard();
         h.succeed();
     }
 
@@ -402,7 +396,7 @@ public final class AssistAimGameTests {
         }
         Vec3 origin = clearOrigin(h);
         Vec3 look = new Vec3(1.0D, 0.0D, 0.0D);
-        Cow cow = spawnCow(h, origin.add(3.0D, 0.0D, 0.0D));
+        Pillager target = spawnPillager(h, origin.add(3.0D, 0.0D, 0.0D));
         long now = level.getGameTime();
         access.setFireControlArmed(true);
         access.setAssistAimEnabled(true);
@@ -411,7 +405,7 @@ public final class AssistAimGameTests {
         ArmamentCoordinator.tick(core);
         AssistAimState state = access.getAssistAimState(now);
         if (state == null
-                || state.targetCenter().distanceTo(cow.getBoundingBox().getCenter()) > 1.0E-4D) {
+                || state.targetCenter().distanceTo(target.getBoundingBox().getCenter()) > 1.0E-4D) {
             h.fail("coordinator did not publish resolved assist state: " + state);
             return;
         }
@@ -438,6 +432,7 @@ public final class AssistAimGameTests {
             h.fail("disarmed coordinator kept publishing an assist target");
             return;
         }
+        target.discard();
         h.succeed();
     }
 
@@ -507,7 +502,11 @@ public final class AssistAimGameTests {
         core.setLevel(level);
         Vec3 origin = clearOrigin(h);
         List<Pillager> pillagers = new ArrayList<>();
-        for (int i = 0; i < 20; i++) {
+        // More than 2 * MAX_TRACKS candidates: after a full second observation
+        // pass the originally evicted candidate must still be outside the
+        // bounded shared table, exercising the tracker's local fallback.
+        int crowdSize = 40;
+        for (int i = 0; i < crowdSize; i++) {
             Pillager pillager = EntityType.PILLAGER.create(level);
             if (pillager == null) {
                 h.fail("could not create pillager for crowd assist test");

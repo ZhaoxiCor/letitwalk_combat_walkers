@@ -378,8 +378,15 @@ public final class WalkerWeaponSystem {
         ItemStack ammoMark = state.ammoFilter(handPos);
         ItemStack buffer = state.ammoBuffer(handPos);
         if (!buffer.isEmpty() && !WalkerWeaponRules.acceptsAmmo(weapon, ammoMark, buffer)) {
+            if (level == null) {
+                return 0;
+            }
+            ItemStack ejected = buffer.copy();
             buffer = ItemStack.EMPTY;
             state.setAmmoBuffer(handPos, buffer);
+            // An old save or an out-of-band state edit may leave rounds that
+            // no longer match. Return them instead of voiding them.
+            WalkerWeaponRefund.returnToPlayerOrWorld(null, level, proxyPos, List.of(ejected));
         }
         if (weapon.isEmpty() || ammoMark.isEmpty()
                 || level == null || proxyPos == null || requested <= 0) {
@@ -408,8 +415,13 @@ public final class WalkerWeaponSystem {
         ItemStack ammoMark = state.mountedAmmoFilter(mountedPos);
         ItemStack buffer = state.mountedAmmoBuffer(mountedPos);
         if (!buffer.isEmpty() && !mountedAccepts(level, mountedPos, ammoMark, buffer)) {
+            if (level == null) {
+                return 0;
+            }
+            ItemStack ejected = buffer.copy();
             buffer = ItemStack.EMPTY;
             state.setMountedAmmoBuffer(mountedPos, buffer);
+            WalkerWeaponRefund.returnToPlayerOrWorld(null, level, proxyPos, List.of(ejected));
         }
         if (ammoMark.isEmpty() || level == null || proxyPos == null || requested <= 0) {
             return buffer.getCount();

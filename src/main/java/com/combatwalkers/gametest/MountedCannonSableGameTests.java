@@ -32,7 +32,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -311,22 +311,22 @@ public final class MountedCannonSableGameTests {
             Vec3 targetCenter = pivot.add(-14.0D, 4.0D, 3.0D);
             Vec3 pilotEye = targetCenter.add(0.0D, 20.0D, 0.0D);
             Vec3 directDistraction = pivot.add(20.0D, 8.0D, -20.0D);
-            Cow cow = EntityType.COW.create(level);
-            if (cow == null) {
+            Pillager target = EntityType.PILLAGER.create(level);
+            if (target == null) {
                 h.fail("could not create Sable assist target");
                 return;
             }
-            cow.setNoAi(true);
-            cow.setNoGravity(true);
-            cow.setSilent(true);
-            cow.setPos(targetCenter.x, targetCenter.y - cow.getBbHeight() / 2.0D, targetCenter.z);
-            if (!level.addFreshEntity(cow)) {
+            target.setNoAi(true);
+            target.setNoGravity(true);
+            target.setSilent(true);
+            target.setPos(targetCenter.x, targetCenter.y - target.getBbHeight() / 2.0D, targetCenter.z);
+            if (!level.addFreshEntity(target)) {
                 h.fail("could not spawn Sable assist target");
                 return;
             }
             for (int i = 0; i < 80; i++) {
                 long now = level.getGameTime();
-                Vec3 look = cow.getBoundingBox().getCenter().subtract(pilotEye).normalize();
+                Vec3 look = target.getBoundingBox().getCenter().subtract(pilotEye).normalize();
                 access.setPilotAimInput(pilotEye, look, null, now);
                 // A different direct crosshair point must be ignored while a valid assist lock exists.
                 access.setAimTarget(directDistraction, now);
@@ -344,7 +344,7 @@ public final class MountedCannonSableGameTests {
             float distractionError = control.cbw$controlledAimErrorDegrees(directDistraction);
             ArmamentReadout readout = access.getArmamentReadout();
             if (assist == null || lockPoint == null
-                    || lockPoint.distanceTo(cow.getBoundingBox().getCenter()) > 1.0E-3D
+                    || lockPoint.distanceTo(target.getBoundingBox().getCenter()) > 1.0E-3D
                     || assistedError > 2.0F || distractionError <= 2.0F
                     || readout == null || readout.followers(TriggerGroup.PRIMARY).size() != 1
                     || !readout.followers(TriggerGroup.SECONDARY).isEmpty()
@@ -356,7 +356,7 @@ public final class MountedCannonSableGameTests {
             }
             // Turning assist off must clear the lock and return the same turret to the direct crosshair.
             access.setAssistAimEnabled(false);
-            cow.discard();
+            target.discard();
             Vec3 directTarget = pivot.add(-8.0D, 3.0D, 4.0D);
             for (int i = 0; i < 70; i++) {
                 long stepNow = level.getGameTime();

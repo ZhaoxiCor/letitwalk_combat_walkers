@@ -5,6 +5,7 @@ import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -240,5 +241,23 @@ public interface CombatWalkerAccess {
     }
 
     default void clearAssistAim() {
+    }
+
+    /**
+     * Binds the player authenticated by the latest accepted chair packet as
+     * the transient driver of this walker. Never persisted; cleared when fire
+     * control is disarmed or the core is re-read.
+     */
+    default void bindAuthenticatedPilot(@Nullable Player pilot, long gameTime) {
+    }
+
+    /**
+     * The authenticated pilot while the binding is fresh, or null when there
+     * is no fresh authorized driver. Used for weapon damage attribution and
+     * friendly-fire decisions.
+     */
+    @Nullable
+    default Player getAuthenticatedPilot(long gameTime) {
+        return null;
     }
 }

@@ -1,7 +1,6 @@
 package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
-import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -22,9 +21,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Client -> server: the currently active (held) face-activation faces for a chair.
@@ -67,28 +64,9 @@ public record FaceActivationPayload(BlockPos chairPos, List<FaceRef> faces) impl
 
     public static void handle(FaceActivationPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.level() instanceof ServerLevel level)) {
-                return;
+            if (context.player() instanceof ServerPlayer player) {
+                PilotAuthority.applyFaceActivation(player, payload.chairPos(), payload.faces());
             }
-            ControlChairBlockEntity chair = level.getBlockEntity(payload.chairPos()) instanceof ControlChairBlockEntity c
-                    ? c : null;
-            ChairFaceSignals.Owner owner = new ChairFaceSignals.Owner(player.getUUID(), payload.chairPos());
-            if (chair == null || !chair.canPlayerUse(player)) {
-                ChairFaceSignals.clear(level, owner);
-                return;
-            }
-            Map<ChairFaceSignals.SignalFace, Integer> signals = new HashMap<>();
-            for (FaceRef face : payload.faces()) {
-                if (signals.size() >= MAX_FACES) {
-                    break;
-                }
-                if (isValidWalkerFace(level, chair, face.pos())) {
-                    BlockPos source = face.pos().relative(face.face());
-                    signals.put(new ChairFaceSignals.SignalFace(source, face.face().getOpposite()), 15);
-                }
-            }
-            ChairFaceSignals.setActive(level, owner, signals);
         });
     }
 

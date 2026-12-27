@@ -68,7 +68,10 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
     public static final StreamCodec<ByteBuf, CombatWalkerPilotHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerPilotHudPayload::encode, CombatWalkerPilotHudPayload::decode);
 
-    private static final Map<UUID, CombatWalkerPilotHudPayload> LAST_SENT = new HashMap<>();
+    private record Sent(long epoch, CombatWalkerPilotHudPayload payload) {
+    }
+
+    private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
 
     private record HandData(String weaponId, int ammo, int maxAmmo, int reloadTicks) {
         private static final HandData EMPTY = new HandData("", 0, 0, 0);
@@ -160,6 +163,11 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
 
     public static void tick(ServerTickEvent.Post event) {
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            long epoch = PilotHudSession.activeEpoch(player);
+            if (epoch == 0L) {
+                LAST_SENT.remove(player.getUUID());
+                continue;
+            }
             Entity vehicle = player.getVehicle();
             if (!(vehicle instanceof ControlChairSeatEntity seat)) {
                 LAST_SENT.remove(player.getUUID());
@@ -171,11 +179,25 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 continue;
             }
             CombatWalkerPilotHudPayload payload = forChair(player.serverLevel(), chairPos);
-            CombatWalkerPilotHudPayload previous = LAST_SENT.put(player.getUUID(), payload);
-            if (!payload.equals(previous)) {
+            if (shouldSend(player.getUUID(), epoch, payload)) {
                 PacketDistributor.sendToPlayer(player, payload);
             }
         }
+    }
+
+    /** Package-private send gate; a new session epoch is always a full resend. */
+    static boolean shouldSend(UUID playerId, long epoch, CombatWalkerPilotHudPayload payload) {
+        Sent previous = LAST_SENT.get(playerId);
+        if (previous != null && previous.epoch == epoch && previous.payload.equals(payload)) {
+            return false;
+        }
+        LAST_SENT.put(playerId, new Sent(epoch, payload));
+        return true;
+    }
+
+    static long cachedEpoch(UUID playerId) {
+        Sent sent = LAST_SENT.get(playerId);
+        return sent == null ? 0L : sent.epoch;
     }
 
     public static void clearPlayer(UUID playerId) {

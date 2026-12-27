@@ -25,6 +25,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -101,6 +102,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     @Nullable
     private AssistAimState cbw$assistAimState;
+    @Unique
+    @Nullable
+    private Player cbw$authenticatedPilot;
+    @Unique
+    private long cbw$authenticatedPilotTime = Long.MIN_VALUE;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
     @Unique
@@ -515,6 +521,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             clearFireHeld();
             clearAimTarget();
             clearAssistAim();
+            cbw$authenticatedPilot = null;
+            cbw$authenticatedPilotTime = Long.MIN_VALUE;
         }
     }
 
@@ -577,6 +585,28 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
+    public void bindAuthenticatedPilot(@Nullable Player pilot, long gameTime) {
+        cbw$authenticatedPilot = pilot;
+        cbw$authenticatedPilotTime = pilot == null ? Long.MIN_VALUE : gameTime;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public Player getAuthenticatedPilot(long gameTime) {
+        if (cbw$authenticatedPilot == null || cbw$authenticatedPilotTime == Long.MIN_VALUE
+                || gameTime < cbw$authenticatedPilotTime
+                || gameTime - cbw$authenticatedPilotTime > CombatWalkerAccess.FIRE_TIMEOUT_TICKS) {
+            return null;
+        }
+        Player pilot = cbw$authenticatedPilot;
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        return pilot.isRemoved() || !pilot.isAlive() || pilot.isSpectator()
+                || pilot.level() != self.getLevel() ? null : pilot;
+    }
+
+    @Override
+    @Unique
     public boolean damageCombatWalker(float amount, @Nullable DamageSource source) {
         if (cbw$combatState == null || cbw$combatState.isDestroyed() || cbw$combatState.isConstructionMode()) {
             return false;
@@ -602,6 +632,22 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$prevDashKeyHeld = self.dashKeyHeld;
         cbw$prevDashCharge = self.dashCharge;
         cbw$prevDashReadyAt = self.dashReadyAt;
+    }
+
+    /**
+     * Vanilla calls setRemoved() for block removal and during chunk unload
+     * (LevelChunk.clearAllBlockEntities). Release armed stations before the
+     * core is invalidated so no CBC mount keeps an exclusive lease without a
+     * live owner.
+     */
+    @Inject(method = "setRemoved", at = @At("HEAD"))
+    private void cbw$releaseArmamentOnRemoval(CallbackInfo ci) {
+        ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
+    }
+
+    @Inject(method = "invalidate", at = @At("HEAD"))
+    private void cbw$releaseArmamentOnInvalidate(CallbackInfo ci) {
+        ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "sable$tick", at = @At("RETURN"))
@@ -647,6 +693,9 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Unique
     private void cbw$destroyCombatWalker(WalkerCoreBlockEntity self) {
+        // Destruction removes the physical Sable bodies immediately; release
+        // mounted leases before their ticks can disappear with the structure.
+        ArmamentCoordinator.release(self);
         self.syncToClients();
         if (self.getLevel() instanceof ServerLevel server) {
             ServerSubLevelContainer container = SubLevelContainer.getContainer(server);
@@ -718,6 +767,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$pilotTriggerTime = Long.MIN_VALUE;
         cbw$triggerResetRevision++;
         cbw$armamentReadout = null;
+        cbw$authenticatedPilot = null;
+        cbw$authenticatedPilotTime = Long.MIN_VALUE;
         cbw$torsoHeightStabilized = !tag.contains(CBW_TORSO_HEIGHT_STABILIZED_TAG)
                 || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
         cbw$combatState = tag.contains(CBW_COMBAT_STATE_TAG, 10)

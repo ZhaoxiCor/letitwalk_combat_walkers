@@ -11,6 +11,8 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -28,15 +30,23 @@ public final class WalkerWeaponEffects {
     private WalkerWeaponEffects() {
     }
 
+    /**
+     * Area damage for a training autocannon round. Only entities accepted by
+     * the shared friendly-fire policy are hurt, and the damage source carries
+     * the authenticated pilot as its causing entity.
+     */
     public static void explode(ServerLevel server, Vec3 impact, float radius, float damage,
-                               @Nullable Entity directTarget) {
+                               @Nullable Entity directTarget, @Nullable Entity directSource,
+                               @Nullable Player pilot) {
         AABB search = new AABB(impact, impact).inflate(radius + 1.0D);
+        DamageSource source = server.damageSources().explosion(directSource, pilot);
         for (Entity entity : server.getEntities((Entity) null, search,
                 e -> e != directTarget && e.isAlive() && !e.isSpectator()
                         && e.isPickable() && !(e instanceof ControlChairSeatEntity)
-                        && !(e.getVehicle() instanceof ControlChairSeatEntity))) {
+                        && !(e.getVehicle() instanceof ControlChairSeatEntity)
+                        && WalkerWeaponDamage.canHarm(server, pilot, e))) {
             if (entity.getBoundingBox().distanceToSqr(impact) <= radius * radius) {
-                entity.hurt(server.damageSources().generic(), damage);
+                entity.hurt(source, damage);
             }
         }
         sendExplosionParticles(server, impact, radius);

@@ -11,6 +11,7 @@ import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.FaceActivationPayload;
+import com.combatwalkers.network.PilotSessionPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.letitwalk.WalkersClientConfig;
@@ -70,6 +71,9 @@ public final class ChairPilotControl {
 
     @Nullable
     private static BlockPos active;
+    /** Client generation of the current explicit pilot/HUD session; zero when stopped. */
+    private static int sessionGeneration;
+    private static int nextSessionGeneration = 1;
     private static int lastSent = -1;
     private static int lastRoll;
     private static int lastPitch;
@@ -125,6 +129,14 @@ public final class ChairPilotControl {
     public static void start(BlockPos chair) {
         ensureBuffers();
         active = chair.immutable();
+        int generation = nextSessionGeneration++;
+        if (generation == 0) {
+            generation = nextSessionGeneration++;
+        }
+        sessionGeneration = generation;
+        // Explicitly opens the server-side HUD/input session. The first tick
+        // after acceptance sends a full snapshot even if every value is idle.
+        PacketDistributor.sendToServer(new PilotSessionPayload(active, sessionGeneration, true));
         lastSent = -1;
         messageTimer = 0;
         pilotTicks = 0;
@@ -179,8 +191,13 @@ public final class ChairPilotControl {
             if (!lastSentRedstoneChannels.isEmpty()) {
                 PacketDistributor.sendToServer(new RedstoneChannelPayload(active, List.of()));
             }
+            // Close the explicit session after releasing its inputs. The server
+            // clears every HUD snapshot cache; a later start uses a new
+            // generation and is therefore always answered by a full resync.
+            PacketDistributor.sendToServer(new PilotSessionPayload(active, sessionGeneration, false));
         }
         active = null;
+        sessionGeneration = 0;
         heldKeys = 0;
         firstTick = false;
         fireInit = false;

@@ -126,7 +126,7 @@ public final class CbcCannonMountGameTests {
     }
 
     @GameTest(template = "chair_test", batch = "cbc_mount_turret")
-    public static void nativeCannonMountAcceptsExclusiveTakeoverAndPersistsMarker(GameTestHelper h) {
+    public static void nativeCannonMountTakeoverIsRuntimeOnlyAndIgnoresLegacySavedMarker(GameTestHelper h) {
         BlockPos pos = h.absolutePos(new BlockPos(2, 2, 2));
         BlockState state = BuiltInRegistries.BLOCK.get(
                 ResourceLocation.fromNamespaceAndPath("createbigcannons", "cannon_mount")).defaultBlockState();
@@ -152,10 +152,20 @@ public final class CbcCannonMountGameTests {
             return;
         }
         CompoundTag saved = mount.saveWithFullMetadata(h.getLevel().registryAccess());
-        if (!saved.getBoolean("CombatWalkersFireControl")) {
-            h.fail("takeover marker must be saved for reload continuity");
+        if (saved.contains("CombatWalkersFireControl")) {
+            h.fail("takeover is a runtime lease and must never be written to saved block-entity data");
             return;
         }
+        // Old builds wrote this boolean. Loading such a save with no station
+        // tick must leave the mount free for native control.
+        CompoundTag legacy = saved.copy();
+        legacy.putBoolean("CombatWalkersFireControl", true);
+        mount.loadWithComponents(legacy, h.getLevel().registryAccess());
+        if (control.cbw$isFireControlTakeover() || control.cbw$fireAuthorizedShot()) {
+            h.fail("legacy saved takeover marker must be ignored on load");
+            return;
+        }
+        control.cbw$setFireControlTakeover(true);
         control.cbw$setFireControlTakeover(false);
         if (control.cbw$isFireControlTakeover()
                 || mount.saveWithFullMetadata(h.getLevel().registryAccess()).getBoolean("CombatWalkersFireControl")) {

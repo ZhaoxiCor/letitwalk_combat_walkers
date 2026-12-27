@@ -107,7 +107,10 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
     public static final StreamCodec<FriendlyByteBuf, CombatWalkerArmamentHudPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerArmamentHudPayload::encode, CombatWalkerArmamentHudPayload::decode);
 
-    private static final Map<UUID, CombatWalkerArmamentHudPayload> LAST_SENT = new HashMap<>();
+    private record Sent(long epoch, CombatWalkerArmamentHudPayload payload) {
+    }
+
+    private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
 
     /**
      * Hand ammo kind state machine (PLAN 5.3). The wire ids are a network
@@ -588,6 +591,11 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
     public static void tick(ServerTickEvent.Post event) {
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
             UUID playerId = player.getUUID();
+            long epoch = PilotHudSession.activeEpoch(player);
+            if (epoch == 0L) {
+                LAST_SENT.remove(playerId);
+                continue;
+            }
             Entity vehicle = player.getVehicle();
             if (!(vehicle instanceof ControlChairSeatEntity seat)) {
                 LAST_SENT.remove(playerId);
@@ -602,18 +610,32 @@ public record CombatWalkerArmamentHudPayload(boolean active, BlockPos chairPos,
             if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity)) {
                 // Invalid or removed chair: clear the cache; an already active
                 // client is told to drop its armament HUD data once.
-                CombatWalkerArmamentHudPayload previous = LAST_SENT.remove(playerId);
-                if (previous != null && previous.active()) {
+                Sent previous = LAST_SENT.remove(playerId);
+                if (previous != null && previous.epoch == epoch && previous.payload.active()) {
                     PacketDistributor.sendToPlayer(player, INACTIVE);
                 }
                 continue;
             }
             CombatWalkerArmamentHudPayload payload = forChair(level, chairPos);
-            CombatWalkerArmamentHudPayload previous = LAST_SENT.put(playerId, payload);
-            if (!payload.equals(previous)) {
+            if (shouldSend(playerId, epoch, payload)) {
                 PacketDistributor.sendToPlayer(player, payload);
             }
         }
+    }
+
+    /** Package-private send gate; a new session epoch is always a full resend. */
+    static boolean shouldSend(UUID playerId, long epoch, CombatWalkerArmamentHudPayload payload) {
+        Sent previous = LAST_SENT.get(playerId);
+        if (previous != null && previous.epoch == epoch && previous.payload.equals(payload)) {
+            return false;
+        }
+        LAST_SENT.put(playerId, new Sent(epoch, payload));
+        return true;
+    }
+
+    static long cachedEpoch(UUID playerId) {
+        Sent sent = LAST_SENT.get(playerId);
+        return sent == null ? 0L : sent.epoch;
     }
 
     public static void clearPlayer(UUID playerId) {

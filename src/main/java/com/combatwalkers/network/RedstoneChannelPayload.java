@@ -1,8 +1,6 @@
 package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
-import com.combatwalkers.content.ChairRedstoneChannels;
-import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.RedstoneChannelPair;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
@@ -10,7 +8,6 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -67,18 +64,9 @@ public record RedstoneChannelPayload(BlockPos chairPos, List<RedstoneChannelPair
 
     public static void handle(RedstoneChannelPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.level() instanceof ServerLevel level)) {
-                return;
+            if (context.player() instanceof ServerPlayer player) {
+                PilotAuthority.applyRedstoneChannels(player, payload.chairPos(), payload.channels());
             }
-            ControlChairBlockEntity chair = level.getBlockEntity(payload.chairPos()) instanceof ControlChairBlockEntity c
-                    ? c : null;
-            ChairRedstoneChannels.Owner owner = new ChairRedstoneChannels.Owner(player.getUUID(), payload.chairPos());
-            if (chair == null || !chair.canPlayerUse(player)) {
-                ChairRedstoneChannels.clear(level, owner);
-                return;
-            }
-            ChairRedstoneChannels.setActive(level, owner, payload.channels());
         });
     }
 

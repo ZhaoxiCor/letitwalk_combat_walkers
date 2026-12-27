@@ -1,19 +1,12 @@
 package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
-import com.combatwalkers.content.CombatWalkerAccess;
-import com.combatwalkers.content.CombatWalkerControllerBlock;
-import com.combatwalkers.content.WalkerPoseAccess;
-import dev.letitwalk.content.WalkerCoreBlockEntity;
-import dev.ryanhcode.sable.Sable;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -42,21 +35,9 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
 
     public static void handle(CombatWalkerControllerConfigPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (!(context.player() instanceof ServerPlayer player)
-                    || !(player.level() instanceof ServerLevel level)) {
-                return;
-            }
-            if (!level.getBlockState(payload.controllerPos()).is(ModRegistry.COMBAT_WALKER_CONTROLLER.get())) {
-                return;
-            }
-            if (Sable.HELPER.distanceSquaredWithSubLevels(level, player.position(),
-                    Vec3.atCenterOf(payload.controllerPos())) > 4096.0) {
-                return;
-            }
-            WalkerCoreBlockEntity core = CombatWalkerControllerBlock.findWalkerCore(level, payload.controllerPos());
-            if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
-                access.setConstructionMode(payload.constructionMode());
-                WalkerPoseAccess.applyGaitOptimization(core, payload.gaitOptimization());
+            if (context.player() instanceof ServerPlayer player) {
+                PilotAuthority.applyControllerConfig(player, payload.controllerPos(),
+                        payload.constructionMode(), payload.gaitOptimization());
             }
         });
     }

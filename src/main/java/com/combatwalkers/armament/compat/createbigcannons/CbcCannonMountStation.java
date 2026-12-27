@@ -74,6 +74,11 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     public static final double AUTONOMOUS_CREDIT_CAP = 1.0D;
     public static final int ALIGNMENT_STABLE_TICKS = 3;
     public static final double MIN_ENGAGEMENT_RANGE = 2.0D;
+    /**
+     * Hard upper bound for autonomous CBC autocannon acquisition and fire
+     * range, measured from the live muzzle reference to the track centre.
+     */
+    public static final double MAX_AUTONOMOUS_ENGAGEMENT_RANGE = 64.0D;
 
     /** Translation key prefix of autocannon display names (HUD / proxy localise on the client). */
     public static final String AUTOCANNON_NAME_PREFIX = "hud.letitwalk_combat_walkers.cannon.autocannon.";
@@ -185,9 +190,36 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         return aimSource;
     }
 
+    /** Full classified head; part of adapter identity, not just load cost. */
+    public CbcCannonHeadClassifier.Head head() {
+        return head;
+    }
+
+    @Override
+    public boolean hasSameAdapterIdentity(WeaponStation other) {
+        return other instanceof CbcCannonMountStation candidate
+                && descriptor.equals(candidate.descriptor)
+                && loadRequirement().equals(candidate.loadRequirement())
+                && head.equals(candidate.head);
+    }
+
     /** Current autonomous fire-rate coefficient (base 0.25, no boosters this phase). */
     public double autonomousFireRateFactor() {
         return autonomousFireRateFactor;
+    }
+
+    /**
+     * Autonomous CBC autocannon range: the material projectile envelope capped
+     * to {@value #MAX_AUTONOMOUS_ENGAGEMENT_RANGE} blocks. Used both for target
+     * feasibility and for the firing range gate so a target can never be
+     * acquired outside the range at which the station would actually shoot.
+     */
+    public static double autonomousEngagementRange(double speed, double projectileLifetime) {
+        if (!Double.isFinite(speed) || !Double.isFinite(projectileLifetime)
+                || speed <= 0.0D || projectileLifetime <= 0.0D) {
+            return 0.0D;
+        }
+        return Math.min(MAX_AUTONOMOUS_ENGAGEMENT_RANGE, speed * projectileLifetime);
     }
 
     /** Current transient fire credit in rounds (diagnostics/tests). */
@@ -430,8 +462,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
         double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
                 properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
-        double lifetime = properties.projectileLifetime();
-        double maxRange = speed * lifetime;
+        int lifetime = properties.projectileLifetime();
+        double maxRange = autonomousEngagementRange(speed, lifetime);
         Vec3 center = track.center();
         Vec3 reference = muzzle.referencePoint();
         double distance = reference.distanceTo(center);
@@ -461,7 +493,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         Vec3 launchOrigin = muzzle.spawnPoint();
         BallisticSolver.Solution solution = BallisticSolver.solve(
                 new BallisticSolver.Request(launchOrigin, muzzle.axis(), speed, center,
-                        track.velocityPerTick(), track.bounds()), roundId, profile);
+                        track.velocityPerTick(), track.bounds(), lifetime), roundId, profile);
         control.cbw$aimControlledCannon(solution.aimPoint(), MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
         if (distance < MIN_ENGAGEMENT_RANGE) {
             stableAlignedTicks = 0;
@@ -620,7 +652,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         if (!(speed > 0.0D)) {
             return null;
         }
-        double maxRange = speed * properties.projectileLifetime();
+        double maxRange = autonomousEngagementRange(speed, properties.projectileLifetime());
         Vec3 reference = muzzle.referencePoint();
         Vec3 center = track.center();
         double distance = reference.distanceTo(center);

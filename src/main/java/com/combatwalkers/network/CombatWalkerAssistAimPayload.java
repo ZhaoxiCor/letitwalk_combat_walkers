@@ -43,7 +43,10 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
     public static final StreamCodec<ByteBuf, CombatWalkerAssistAimPayload> STREAM_CODEC =
             StreamCodec.of(CombatWalkerAssistAimPayload::encode, CombatWalkerAssistAimPayload::decode);
 
-    private static final Map<UUID, CombatWalkerAssistAimPayload> LAST_SENT = new HashMap<>();
+    private record Sent(long epoch, CombatWalkerAssistAimPayload payload) {
+    }
+
+    private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
 
     private static void encode(ByteBuf buf, CombatWalkerAssistAimPayload payload) {
         buf.writeBoolean(payload.enabled());
@@ -80,6 +83,11 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
 
     public static void tick(ServerTickEvent.Post event) {
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            long epoch = PilotHudSession.activeEpoch(player);
+            if (epoch == 0L) {
+                LAST_SENT.remove(player.getUUID());
+                continue;
+            }
             Entity vehicle = player.getVehicle();
             if (!(vehicle instanceof com.combatwalkers.entity.ControlChairSeatEntity seat)
                     || seat.chairPos() == null) {
@@ -87,11 +95,25 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
                 continue;
             }
             CombatWalkerAssistAimPayload payload = forChair(player.serverLevel(), seat.chairPos());
-            CombatWalkerAssistAimPayload previous = LAST_SENT.put(player.getUUID(), payload);
-            if (!payload.equals(previous)) {
+            if (shouldSend(player.getUUID(), epoch, payload)) {
                 PacketDistributor.sendToPlayer(player, payload);
             }
         }
+    }
+
+    /** Package-private send gate; a new session epoch is always a full resend. */
+    static boolean shouldSend(UUID playerId, long epoch, CombatWalkerAssistAimPayload payload) {
+        Sent previous = LAST_SENT.get(playerId);
+        if (previous != null && previous.epoch == epoch && previous.payload.equals(payload)) {
+            return false;
+        }
+        LAST_SENT.put(playerId, new Sent(epoch, payload));
+        return true;
+    }
+
+    static long cachedEpoch(UUID playerId) {
+        Sent sent = LAST_SENT.get(playerId);
+        return sent == null ? 0L : sent.epoch;
     }
 
     public static CombatWalkerAssistAimPayload forChair(ServerLevel level, BlockPos chairPos) {

@@ -124,6 +124,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     private WalkerCoreBlockEntity serverCore;
     @Nullable
     private WalkerWeaponState serverState;
+    /** Acting server player for refunds from virtual hand slots; null on the client. */
+    @Nullable
+    private final ServerPlayer serverPlayer;
     private long structureSignature = Long.MIN_VALUE;
     private int layoutScanTicker;
     /** Number of assembled mounts discovered by the server (may exceed {@link #MAX_CANNONS}). */
@@ -139,6 +142,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         super(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_MENU.get(), id);
         this.proxyPos = BlockPos.of(buf.readLong());
         this.serverSide = false;
+        this.serverPlayer = null;
         this.leftHand = WeaponProxyLayoutPayload.readPos(buf);
         this.rightHand = WeaponProxyLayoutPayload.readPos(buf);
         int count = buf.readInt();
@@ -182,6 +186,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         this.cannons.addAll(limitCannons(cannons));
         this.serverCore = core;
         this.serverState = state;
+        this.serverPlayer = inv.player instanceof ServerPlayer player ? player : null;
         if (state != null) {
             state.setProxyPos(proxyPos);
         }
@@ -696,7 +701,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                         ItemStack next = button == 1 || carried.isEmpty()
                                 ? ItemStack.EMPTY : carried.copyWithCount(1);
                         if (next.isEmpty() || WalkerWeaponRules.isCompatibleAmmo(weapon, next)) {
-                            if (serverState.setAmmoFilter(hand, next)) {
+                            WalkerWeaponState.HandMutation change = serverState.replaceAmmoFilter(hand, next);
+                            if (change.changed()) {
+                                returnHandAmmo(change);
                                 if (serverCore != null) {
                                     serverCore.setChanged();
                                 }
@@ -1163,11 +1170,11 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             if (hand == null || serverState == null) {
                 return;
             }
-            boolean changed = switch (field) {
-                case WEAPON -> serverState.setWeapon(hand, stack);
-                case AMMO_MARK -> serverState.setAmmoFilter(hand, stack);
-            };
-            if (changed) {
+            WalkerWeaponState.HandMutation change = field == HandField.WEAPON
+                    ? serverState.replaceWeapon(hand, stack)
+                    : serverState.replaceAmmoFilter(hand, stack);
+            if (change.changed()) {
+                returnHandAmmo(change);
                 if (field == HandField.WEAPON && serverCore != null && serverCore.getLevel() != null) {
                     WalkerWeaponSystem.onWeaponChanged(serverCore.getLevel(), serverCore, hand, stack);
                 }
@@ -1193,6 +1200,20 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                 setItem(i, ItemStack.EMPTY);
             }
         }
+    }
+
+    /**
+     * Delivers live rounds removed by a hand-weapon or ammo-mark replacement.
+     * The server-side menu belongs to exactly one player; its inventory is
+     * preferred, followed by containers adjacent to the proxy and finally a
+     * world drop for any remainder.
+     */
+    private void returnHandAmmo(WalkerWeaponState.HandMutation change) {
+        if (!change.hasEjected() || serverPlayer == null
+                || !(serverPlayer.level() instanceof ServerLevel level)) {
+            return;
+        }
+        WalkerWeaponRefund.returnToPlayerOrWorld(serverPlayer, level, proxyPos, change.ejected());
     }
 
     private class MountedStateSlotContainer implements Container {

@@ -7,6 +7,7 @@ import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
+import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.WalkerTracker;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
@@ -43,21 +44,40 @@ public final class AssistTargetSensor {
 
     public static List<TargetObservation> collect(ServerLevel level, WalkerCoreBlockEntity selfCore,
                                                   Vec3 origin, @Nullable UUID pilotId, double range) {
+        return collect(level, selfCore, origin, pilotId, range, EngagementPolicy.fromConfig());
+    }
+
+    /**
+     * Collects candidates that the supplied targeting policy allows. Used by
+     * both crosshair aim assist and autonomous turret scanning so the two
+     * systems share exactly one lock whitelist.
+     */
+    public static List<TargetObservation> collect(ServerLevel level, WalkerCoreBlockEntity selfCore,
+                                                  Vec3 origin, @Nullable UUID pilotId, double range,
+                                                  EngagementPolicy policy) {
         List<TargetObservation> result = new ArrayList<>();
         AABB search = AABB.ofSize(origin, range * 2.0D, range * 2.0D, range * 2.0D);
 
         for (LivingEntity living : level.getEntitiesOfClass(LivingEntity.class, search,
                 entity -> isLivingCandidate(entity, pilotId))) {
             AssistTargetKind kind = kindFor(living);
+            AssistTargetKey key = new AssistTargetKey(kind, living.getUUID());
+            if (!policy.isEngageable(level, selfCore, pilotId, key)) {
+                continue;
+            }
             result.add(TargetObservation.of(
-                    new AssistTargetKey(kind, living.getUUID()), living.getBoundingBox(),
+                    key, living.getBoundingBox(),
                     living.getType().getDescriptionId()));
         }
 
         collectCombatWalkers(level, selfCore, search, result);
 
         if (SableLifeTargetSource.isAvailable()) {
-            result.addAll(SableLifeTargetSource.collect(level, origin, range));
+            for (TargetObservation observation : SableLifeTargetSource.collect(level, origin, range)) {
+                if (policy.isEngageable(level, selfCore, pilotId, observation.key())) {
+                    result.add(observation);
+                }
+            }
         }
         return result;
     }

@@ -12,11 +12,15 @@ import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
+import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import com.combatwalkers.network.PilotAuthority;
+import com.mojang.authlib.GameProfile;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.walker.WalkerAssembler;
@@ -32,8 +36,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.animal.Cow;
-import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.monster.Pillager;
+import net.minecraft.world.entity.monster.Vindicator;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.block.Blocks;
@@ -56,6 +60,7 @@ import rbasamoyai.createbigcannons.munitions.autocannon.ammo_container.Autocanno
 
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Real-assembly acceptance tests for autonomous engagement (§14.10): a real
@@ -158,16 +163,16 @@ public final class AutonomousRealMountGameTests {
             weapon.setCannonAimSource(mountPos, AimSource.AUTONOMOUS);
             Vec3 pivot = mountWorldPivot(mount);
             Vec3 targetCenter = pivot.add(-14.0D, 4.0D, 3.0D);
-            Cow cow = EntityType.COW.create(level);
-            if (cow == null) {
+            Pillager target = EntityType.PILLAGER.create(level);
+            if (target == null) {
                 h.fail("could not create autonomous target");
                 return;
             }
-            cow.setNoAi(true);
-            cow.setNoGravity(true);
-            cow.setSilent(true);
-            cow.setPos(targetCenter.x, targetCenter.y - cow.getBbHeight() / 2.0D, targetCenter.z);
-            if (!level.addFreshEntity(cow)) {
+            target.setNoAi(true);
+            target.setNoGravity(true);
+            target.setSilent(true);
+            target.setPos(targetCenter.x, targetCenter.y - target.getBbHeight() / 2.0D, targetCenter.z);
+            if (!level.addFreshEntity(target)) {
                 h.fail("could not spawn autonomous target");
                 return;
             }
@@ -207,8 +212,8 @@ public final class AutonomousRealMountGameTests {
             }
             if (ticksToFirstShot < 0 || ammoCount(auto) >= 5) {
                 h.fail("autonomous station never consumed a round: ammo=" + ammoCount(auto)
-                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(cow.getBoundingBox().getCenter())
-                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + cow.getBoundingBox().getCenter()
+                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(target.getBoundingBox().getCenter())
+                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + target.getBoundingBox().getCenter()
                         + " running=" + mount.isRunning() + " contraptionAlive="
                         + (mount.getContraption() != null && mount.getContraption().isAlive())
                         + " startPos=" + auto.getStartPos() + " initialOrientation=" + auto.initialOrientation()
@@ -270,13 +275,60 @@ public final class AutonomousRealMountGameTests {
             if (resumed[0] == 0) {
                 h.fail("fresh toggle activation after re-arm did not resume autonomous fire: ammo="
                         + ammoCount(auto) + " expected<" + ammoAtLock + " lockTick=" + safetyLockTick
-                        + " cowAlive=" + cow.isAlive() + " cowHealth=" + cow.getHealth() + " cowRemoved=" + cow.isRemoved()
-                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(cow.getBoundingBox().getCenter())
-                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + cow.getBoundingBox().getCenter()
+                        + " targetAlive=" + target.isAlive() + " targetHealth=" + target.getHealth()
+                        + " targetRemoved=" + target.isRemoved()
+                        + " errorToTarget=" + control.cbw$controlledAimErrorDegrees(target.getBoundingBox().getCenter())
+                        + " muzzle=" + control.cbw$muzzleWorldPose() + " target=" + target.getBoundingBox().getCenter()
                         + " breech=" + control.cbw$breechState() + " atDefault=" + control.cbw$isAtDefaultPose());
                 return;
             }
-            cow.discard();
+            target.discard();
+            h.succeed();
+        });
+    }
+
+    /**
+     * The CBC autocannon's material envelope is wider than its autonomous
+     * acquisition cap. A valid hostile at 65 blocks must stay in the shared
+     * scan but never be assigned to the station or consume ammunition.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonAutonomousDoesNotAcquireOutside64BlockCap(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 146);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            CbcMuzzlePose muzzle = rig.control().cbw$muzzleWorldPose();
+            if (muzzle == null) {
+                h.fail("muzzle pose missing for autonomous range-cap test");
+                return;
+            }
+            Vec3 outsideCenter = muzzle.referencePoint().add(0.0D, 0.0D, 65.0D);
+            Pillager outside = spawnHostile(rig.level(), outsideCenter, true);
+            if (outside == null) {
+                h.fail("could not spawn hostile 65 blocks from the autonomous muzzle");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            for (int i = 0; i < 80; i++) {
+                tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
+            }
+            StationFireControlReadout fc = fireControl(rig);
+            if (ammoCount(rig.auto()) != 5 || fc == null || fc.hasTarget()
+                    || fc.reason() != ExecutionReason.NO_ENGAGEMENT_TARGET) {
+                h.fail("autonomous CBC autocannon must not acquire or fire at a hostile 65 blocks away: "
+                        + "ammo=" + ammoCount(rig.auto()) + " readout=" + fc
+                        + " targetCenter=" + outside.getBoundingBox().getCenter()
+                        + " muzzle=" + muzzle.referencePoint());
+                return;
+            }
+            outside.discard();
             h.succeed();
         });
     }
@@ -297,8 +349,8 @@ public final class AutonomousRealMountGameTests {
             if (rig == null) {
                 return;
             }
-            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
-            if (cow == null) {
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
                 h.fail("could not spawn world-occlusion target");
                 return;
             }
@@ -307,7 +359,7 @@ public final class AutonomousRealMountGameTests {
             StationFireControlReadout fc = fireControl(rig);
             if (firstShot < 0 || ammoCount(rig.auto()) != 4 || fc == null
                     || fc.targetKind() != AssistTargetKind.LIVING
-                    || !fc.targetNameKey().equals("entity.minecraft.cow")
+                    || !fc.targetNameKey().equals("entity.minecraft.pillager")
                     || fc.trackState() != SharedTrackTable.State.OBSERVED
                     || fc.aimSource() != AimSource.AUTONOMOUS
                     || fc.triggerGroup() != TriggerGroup.AUTONOMOUS_1) {
@@ -321,10 +373,10 @@ public final class AutonomousRealMountGameTests {
                 return;
             }
             Vec3 rayStart = muzzle.referencePoint().add(muzzle.axis().scale(1.0D));
-            BlockPos blocker = findWorldBlocker(rig.level(), rig.hull(), rayStart, cow.getBoundingBox().getCenter());
+            BlockPos blocker = findWorldBlocker(rig.level(), rig.hull(), rayStart, target.getBoundingBox().getCenter());
             if (blocker == null) {
                 h.fail("no free world block cell on the muzzle ray: rayStart=" + rayStart
-                        + " target=" + cow.getBoundingBox().getCenter());
+                        + " target=" + target.getBoundingBox().getCenter());
                 return;
             }
             rig.level().setBlock(blocker, Blocks.STONE.defaultBlockState(), 3);
@@ -338,7 +390,7 @@ public final class AutonomousRealMountGameTests {
                     || fc.reason() != ExecutionReason.LINE_OF_SIGHT_BLOCKED) {
                 h.fail("world block must occlude the muzzle ray without consuming ammo: blocker=" + blocker
                         + " ammo=" + ammoCount(rig.auto()) + " expected=" + beforeBlocked + " readout=" + fc
-                        + " muzzle=" + muzzle + " target=" + cow.getBoundingBox().getCenter());
+                        + " muzzle=" + muzzle + " target=" + target.getBoundingBox().getCenter());
                 return;
             }
             rig.level().setBlock(blocker, Blocks.AIR.defaultBlockState(), 3);
@@ -348,7 +400,7 @@ public final class AutonomousRealMountGameTests {
                         + " ammo=" + ammoCount(rig.auto()) + " readout=" + fireControl(rig));
                 return;
             }
-            cow.discard();
+            target.discard();
             rig.level().setBlock(blocker, Blocks.AIR.defaultBlockState(), 3);
             h.succeed();
         });
@@ -366,8 +418,8 @@ public final class AutonomousRealMountGameTests {
             if (rig == null) {
                 return;
             }
-            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
-            if (cow == null) {
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
                 h.fail("could not spawn own-hull-occlusion target");
                 return;
             }
@@ -425,7 +477,7 @@ public final class AutonomousRealMountGameTests {
                         + " ammo=" + ammoCount(rig.auto()) + " readout=" + fireControl(rig));
                 return;
             }
-            cow.discard();
+            target.discard();
             h.succeed();
         });
     }
@@ -442,8 +494,8 @@ public final class AutonomousRealMountGameTests {
             if (rig == null) {
                 return;
             }
-            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
-            if (cow == null) {
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
                 h.fail("could not spawn rate-limit target");
                 return;
             }
@@ -485,7 +537,7 @@ public final class AutonomousRealMountGameTests {
                         + " readout=" + fireControl(rig));
                 return;
             }
-            cow.discard();
+            target.discard();
             h.succeed();
         });
     }
@@ -530,8 +582,8 @@ public final class AutonomousRealMountGameTests {
                 return;
             }
             rig.weapon().setProxyPos(proxyPos);
-            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
-            if (cow == null) {
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
                 h.fail("could not spawn supply-recovery target");
                 return;
             }
@@ -572,7 +624,7 @@ public final class AutonomousRealMountGameTests {
                         + " readout=" + fireControl(rig));
                 return;
             }
-            cow.discard();
+            target.discard();
             h.succeed();
         });
     }
@@ -594,27 +646,27 @@ public final class AutonomousRealMountGameTests {
                 h.fail("muzzle pose missing for target-switch test");
                 return;
             }
-            // The cow sits straight ahead of the current barrel (zero response
-            // time); the pig is farther and off-axis, so the deterministic
-            // allocator must pick the cow first and only then the pig.
-            Vec3 cowCenter = muzzle.referencePoint().add(muzzle.axis().scale(14.0D));
-            Cow cow = spawnCow(rig.level(), cowCenter, false);
-            if (cow == null) {
+            // The nearer pillager sits straight ahead of the current barrel
+            // (zero response time); the vindicator is farther and off-axis, so
+            // the deterministic allocator must pick the pillager first.
+            Vec3 firstCenter = muzzle.referencePoint().add(muzzle.axis().scale(14.0D));
+            Pillager firstTarget = spawnHostile(rig.level(), firstCenter, false);
+            if (firstTarget == null) {
                 h.fail("could not spawn first target for switching test");
                 return;
             }
-            Vec3 pigCenter = muzzle.referencePoint().add(muzzle.axis().scale(20.0D))
+            Vec3 secondCenter = muzzle.referencePoint().add(muzzle.axis().scale(20.0D))
                     .add(0.0D, 0.8D, 2.0D);
-            Pig pig = EntityType.PIG.create(rig.level());
-            if (pig == null) {
+            Vindicator secondTarget = EntityType.VINDICATOR.create(rig.level());
+            if (secondTarget == null) {
                 h.fail("could not create second target entity");
                 return;
             }
-            pig.setNoAi(true);
-            pig.setNoGravity(true);
-            pig.setSilent(true);
-            pig.setPos(pigCenter.x, pigCenter.y - pig.getBbHeight() / 2.0D, pigCenter.z);
-            if (!rig.level().addFreshEntity(pig)) {
+            secondTarget.setNoAi(true);
+            secondTarget.setNoGravity(true);
+            secondTarget.setSilent(true);
+            secondTarget.setPos(secondCenter.x, secondCenter.y - secondTarget.getBbHeight() / 2.0D, secondCenter.z);
+            if (!rig.level().addFreshEntity(secondTarget)) {
                 h.fail("could not spawn second target");
                 return;
             }
@@ -622,16 +674,17 @@ public final class AutonomousRealMountGameTests {
             int firstShot = tickUntilAmmoBelow(rig, 5, 200);
             StationFireControlReadout before = fireControl(rig);
             if (firstShot < 0 || ammoCount(rig.auto()) != 4 || before == null
-                    || !before.targetNameKey().equals("entity.minecraft.cow")) {
-                h.fail("initial engagement did not select the nearer cow: firstShot=" + firstShot
-                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + before + " pigHealth=" + pig.getHealth());
+                    || !before.targetNameKey().equals("entity.minecraft.pillager")) {
+                h.fail("initial engagement did not select the nearer pillager: firstShot=" + firstShot
+                        + " ammo=" + ammoCount(rig.auto()) + " readout=" + before
+                        + " secondHealth=" + secondTarget.getHealth());
                 return;
             }
-            cow.hurt(rig.level().damageSources().generic(), 100000.0F);
-            if (cow.isAlive()) {
-                cow.discard();
+            firstTarget.hurt(rig.level().damageSources().generic(), 100000.0F);
+            if (firstTarget.isAlive()) {
+                firstTarget.discard();
             }
-            if (!cow.isRemoved() && cow.isAlive()) {
+            if (!firstTarget.isRemoved() && firstTarget.isAlive()) {
                 h.fail("could not kill/remove the first target for switching test");
                 return;
             }
@@ -639,21 +692,23 @@ public final class AutonomousRealMountGameTests {
             tickAutonomous(rig, TRIGGER_AUTONOMOUS_1);
             StationFireControlReadout after = fireControl(rig);
             if (after == null || after.targetKind() != AssistTargetKind.LIVING
-                    || !after.targetNameKey().equals("entity.minecraft.pig")
+                    || !after.targetNameKey().equals("entity.minecraft.vindicator")
                     || after.trackState() != SharedTrackTable.State.OBSERVED
                     || ammoCount(rig.auto()) != beforeSwitchAmmo) {
                 h.fail("target death must switch to the next qualifying target on the very next tick without firing:"
                         + " ammo=" + ammoCount(rig.auto()) + " before=" + beforeSwitchAmmo
-                        + " readout=" + after + " cowRemoved=" + cow.isRemoved() + " cowAlive=" + cow.isAlive());
+                        + " readout=" + after + " firstRemoved=" + firstTarget.isRemoved()
+                        + " firstAlive=" + firstTarget.isAlive());
                 return;
             }
-            int pigShot = tickUntilAmmoBelow(rig, beforeSwitchAmmo, 160);
-            if (pigShot < 0) {
+            int secondShot = tickUntilAmmoBelow(rig, beforeSwitchAmmo, 160);
+            if (secondShot < 0) {
                 h.fail("autonomous station did not fire at the replacement target: ammo=" + ammoCount(rig.auto())
-                        + " readout=" + fireControl(rig) + " pigPos=" + pig.getBoundingBox().getCenter());
+                        + " readout=" + fireControl(rig)
+                        + " secondTargetPos=" + secondTarget.getBoundingBox().getCenter());
                 return;
             }
-            pig.discard();
+            secondTarget.discard();
             h.succeed();
         });
     }
@@ -698,8 +753,8 @@ public final class AutonomousRealMountGameTests {
                         : CbcRoundBallistics.diagnose(rig.level(), breechState.roundSample())));
                 return;
             }
-            Cow cow = spawnCow(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
-            if (cow == null) {
+            Pillager target = spawnHostile(rig.level(), mountWorldPivot(rig.mount()).add(-14.0D, 4.0D, 3.0D), true);
+            if (target == null) {
                 h.fail("could not spawn magazine-fire target");
                 return;
             }
@@ -722,7 +777,134 @@ public final class AutonomousRealMountGameTests {
                         + " readout=" + fc + " breech=" + rig.control().cbw$breechState());
                 return;
             }
-            cow.discard();
+            target.discard();
+            h.succeed();
+        });
+    }
+
+    /**
+     * Real-walker regression for the hardened client/server boundary: only
+     * the player actually riding the addressed chair may send aim, trigger or
+     * output packets for its walker. A second player next to the same chair
+     * must not be able to arm fire control, overwrite the aim point or drive
+     * face/redstone outputs.
+     */
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void seatedPilotAuthorityRejectsBystanderPacketsOnRealWalker(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 144);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 0);
+            if (rig == null) {
+                return;
+            }
+            ServerLevel level = rig.level();
+            BlockPos chairPos = null;
+            for (int dx = -19; dx <= -15 && chairPos == null; dx++) {
+                for (int dz = -19; dz <= -15; dz++) {
+                    BlockPos candidate = start.pad().offset(dx, 1, dz);
+                    if (level.getBlockState(candidate).isAir()
+                            && Sable.HELPER.getContaining(level, candidate) == null) {
+                        chairPos = candidate.immutable();
+                        break;
+                    }
+                }
+            }
+            if (chairPos == null) {
+                h.fail("no free world cell beside the walker pad for the authority test chair");
+                return;
+            }
+            level.setBlockAndUpdate(chairPos, ModRegistry.CONTROL_CHAIR.get().defaultBlockState());
+            if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
+                h.fail("authority test control chair block entity missing");
+                return;
+            }
+            chair.linkedWalker = rig.core().walkerId();
+            chair.setChanged();
+            Vec3 center = Vec3.atCenterOf(chairPos);
+            ControlChairSeatEntity seat = new ControlChairSeatEntity(ModRegistry.CONTROL_CHAIR_SEAT.get(), level);
+            seat.setChairPos(chairPos);
+            seat.setPos(center.x, center.y + ControlChairSeatEntity.SEAT_Y_OFFSET, center.z);
+            if (!level.addFreshEntity(seat)) {
+                h.fail("could not spawn authority test seat");
+                return;
+            }
+            SeatedTestPlayer pilot = new SeatedTestPlayer(level, new GameProfile(UUID.randomUUID(), "real-pilot"));
+            SeatedTestPlayer bystander = new SeatedTestPlayer(level, new GameProfile(UUID.randomUUID(), "real-bystander"));
+            pilot.setPos(center.x, center.y, center.z);
+            bystander.setPos(center.x, center.y, center.z);
+            pilot.setReportedVehicle(seat);
+            PilotAuthority.SeatedPilot seated = PilotAuthority.requireSeatedPilot(level, pilot, chairPos);
+            if (seated == null || seated.access() != rig.access()
+                    || PilotAuthority.requireSeatedPilot(level, bystander, chairPos) != null) {
+                h.fail("seated pilot resolution failed: seated=" + seated
+                        + " bystander=" + PilotAuthority.requireSeatedPilot(level, bystander, chairPos));
+                return;
+            }
+            if (!PilotAuthority.applyChairConfig(pilot, chairPos, true) || !chair.isFireControlUnlocked()) {
+                h.fail("seated pilot could not unlock chair fire control");
+                return;
+            }
+            rig.access().setFireControlArmed(false);
+            if (PilotAuthority.applyTrigger(bystander, chairPos, TRIGGER_AUTONOMOUS_1, false)
+                    || rig.access().isFireControlArmed() || rig.access().pilotTriggerMask(level.getGameTime()) != 0) {
+                h.fail("bystander trigger packet armed or latched the walker");
+                return;
+            }
+            if (!PilotAuthority.applyTrigger(pilot, chairPos, TRIGGER_AUTONOMOUS_1, false)
+                    || !rig.access().isFireControlArmed()
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1) {
+                h.fail("seated pilot trigger packet was rejected");
+                return;
+            }
+            if (!PilotAuthority.applyTrigger(pilot, chairPos, 0, true)
+                    || rig.access().isFireControlArmed()
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != 0) {
+                h.fail("seated pilot explicit release did not clear fire control");
+                return;
+            }
+            long now = level.getGameTime();
+            Vec3 aimPoint = new Vec3(center.x + 3.0D, center.y + 1.0D, center.z);
+            if (!PilotAuthority.applyAim(pilot, chairPos, true, aimPoint)) {
+                h.fail("seated pilot aim packet to visible open air was rejected: eye="
+                        + pilot.getEyePosition() + " target=" + aimPoint);
+                return;
+            }
+            Vec3 stored = rig.access().getAimTarget(now);
+            if (stored == null || stored.distanceToSqr(aimPoint) > 1.0E-6D) {
+                h.fail("seated pilot aim point was not stored: stored=" + stored + " expected=" + aimPoint);
+                return;
+            }
+            if (PilotAuthority.applyAim(bystander, chairPos, true, aimPoint.add(0.0D, 2.0D, 0.0D))
+                    || rig.access().getAimTarget(now) == null
+                    || rig.access().getAimTarget(now).distanceToSqr(aimPoint) > 1.0E-6D) {
+                h.fail("bystander aim packet overwrote or cleared the pilot's target");
+                return;
+            }
+            Vec3 tooFar = pilot.getEyePosition().add(PilotAuthority.MAX_AIM_RANGE + 1.0D, 0.0D, 0.0D);
+            if (PilotAuthority.applyAim(pilot, chairPos, true, tooFar)
+                    || rig.access().getAimTarget(now) == null
+                    || rig.access().getAimTarget(now).distanceToSqr(aimPoint) > 1.0E-6D) {
+                h.fail("out-of-range aim packet was accepted or changed the pilot target");
+                return;
+            }
+            if (!PilotAuthority.applyFaceActivation(pilot, chairPos, List.of())
+                    || PilotAuthority.applyFaceActivation(bystander, chairPos, List.of())
+                    || !PilotAuthority.applyRedstoneChannels(pilot, chairPos, List.of())
+                    || PilotAuthority.applyRedstoneChannels(bystander, chairPos, List.of())
+                    || PilotAuthority.applyControllerConfig(bystander, chairPos, true, false)
+                    || PilotAuthority.applyControllerConfig(pilot, chairPos, true, false)) {
+                h.fail("chair output/controller packets were not bound to the seated pilot/menu authority");
+                return;
+            }
+            PilotAuthority.clearPlayer(pilot.getUUID());
+            PilotAuthority.clearPlayer(bystander.getUUID());
+            rig.access().clearAimTarget();
+            seat.discard();
+            pilot.setReportedVehicle(null);
             h.succeed();
         });
     }
@@ -811,17 +993,17 @@ public final class AutonomousRealMountGameTests {
     }
 
     @Nullable
-    private static Cow spawnCow(ServerLevel level, Vec3 center, boolean invulnerable) {
-        Cow cow = EntityType.COW.create(level);
-        if (cow == null) {
+    private static Pillager spawnHostile(ServerLevel level, Vec3 center, boolean invulnerable) {
+        Pillager target = EntityType.PILLAGER.create(level);
+        if (target == null) {
             return null;
         }
-        cow.setNoAi(true);
-        cow.setNoGravity(true);
-        cow.setSilent(true);
-        cow.setInvulnerable(invulnerable);
-        cow.setPos(center.x, center.y - cow.getBbHeight() / 2.0D, center.z);
-        return level.addFreshEntity(cow) ? cow : null;
+        target.setNoAi(true);
+        target.setNoGravity(true);
+        target.setSilent(true);
+        target.setInvulnerable(invulnerable);
+        target.setPos(center.x, center.y - target.getBbHeight() / 2.0D, center.z);
+        return level.addFreshEntity(target) ? target : null;
     }
 
     private static void tickAutonomous(Rig rig, int mask) {

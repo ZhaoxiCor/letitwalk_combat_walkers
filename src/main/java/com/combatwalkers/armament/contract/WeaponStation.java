@@ -22,6 +22,19 @@ public interface WeaponStation {
     }
 
     /**
+     * Whether a freshly discovered candidate can reuse this adapter instance
+     * unchanged. Default identity is the descriptor plus booked capacity;
+     * vendor adapters with additional cached hardware state (for example a
+     * CBC cannon head) must include it so a same-position rebuild cannot keep
+     * stale ballistics or display data.
+     */
+    default boolean hasSameAdapterIdentity(WeaponStation candidate) {
+        return candidate != null
+                && descriptor().equals(candidate.descriptor())
+                && loadRequirement().equals(candidate.loadRequirement());
+    }
+
+    /**
      * Called once when this adapter is no longer present on the walker, so
      * transient runtime state can spin down or release resources.
      */

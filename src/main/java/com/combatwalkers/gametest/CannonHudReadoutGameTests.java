@@ -97,7 +97,14 @@ public final class CannonHudReadoutGameTests {
         expectAmmo(h, "non-firearm ignores buffer", CombatWalkerArmamentHudPayload.handAmmo(state, left), HandAmmoState.NOT_REQUIRED, "");
         // The legacy 0.0.34 state layer accepts any non-empty mark for a non-empty hand weapon; the HUD rule
         // still reports NOT_REQUIRED for a non-WalkerFirearm, so a stale buffer/mark can never show as ammo.
-        state.setAmmoFilter(left, nuggets);
+        WalkerWeaponState.HandMutation staleReturn = state.replaceAmmoFilter(left, nuggets);
+        if (!staleReturn.changed() || staleReturn.ejected().size() != 1
+                || !staleReturn.ejected().get(0).is(Items.ARROW)
+                || staleReturn.ejected().get(0).getCount() != 8) {
+            h.fail("changing the mark must return the stale real buffer instead of voiding it: "
+                    + staleReturn.ejected());
+            return;
+        }
         expectAmmo(h, "non-firearm ignores stale mark", CombatWalkerArmamentHudPayload.handAmmo(state, left), HandAmmoState.NOT_REQUIRED, "");
         // (Saving a mark on the legacy state layer also resets the hand buffer, so no stale buffer is left.)
         state.setAmmoBuffer(left, ItemStack.EMPTY);
@@ -148,10 +155,17 @@ public final class CannonHudReadoutGameTests {
             return;
         }
         expectAmmo(h, "autocannon buffer only", CombatWalkerArmamentHudPayload.handAmmo(state, right), HandAmmoState.AMMO_ITEM, "minecraft:iron_ingot");
-        if (!state.setAmmoFilter(right, new ItemStack(Items.IRON_INGOT, 2))) {
-            h.fail("iron ingots are the training autocannon ammo mark");
+        WalkerWeaponState.HandMutation rebind = state.replaceAmmoFilter(right, new ItemStack(Items.IRON_INGOT, 2));
+        if (!rebind.changed() || rebind.ejected().size() != 1
+                || !rebind.ejected().get(0).is(Items.IRON_INGOT)
+                || rebind.ejected().get(0).getCount() != 5) {
+            h.fail("iron ingots are the training autocannon ammo mark and the old real buffer must be returned: "
+                    + rebind.ejected());
             return;
         }
+        // Once returned rounds are loaded again the mark and leftover buffer
+        // coexist; the HUD still resolves the item kind from the buffer.
+        state.setAmmoBuffer(right, new ItemStack(Items.IRON_INGOT, 3));
         expectAmmo(h, "autocannon buffer and mark", CombatWalkerArmamentHudPayload.handAmmo(state, right), HandAmmoState.AMMO_ITEM, "minecraft:iron_ingot");
 
         // Emptying the weapon slot returns to EMPTY_SLOT and drops the stale buffer.

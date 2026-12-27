@@ -23,9 +23,9 @@ import com.combatwalkers.content.WeaponBallistics;
 import com.combatwalkers.content.WeaponDispersion;
 import com.combatwalkers.content.WeaponDispersionState;
 import com.combatwalkers.content.WalkerWeaponEffects;
+import com.combatwalkers.content.WalkerWeaponDamage;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
-import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.network.CombatWalkerTracerPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.LegRuntime;
@@ -39,6 +39,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -176,8 +177,9 @@ public final class TrainingFirearmStation implements WeaponStation {
         Vec3 launchDirection = WeaponBallistics.applyDispersion(
                 nominalDirection, dispersionState.recoilDegrees(),
                 dispersionState.effectiveSpreadDegrees(dispersion), server.random);
+        Player pilot = access.getAuthenticatedPilot(context.gameTime());
         fireShot(server, core, handPos, weapon, firearm,
-                new Shot(shot.muzzle(), launchDirection), nominalDirection);
+                new Shot(shot.muzzle(), launchDirection), pilot);
         dispersionState.recordShot(context.gameTime(), dispersion);
         double heatCost = firearm.heatPerShot(weapon);
         if (heatCost > 0.0D) {
@@ -225,12 +227,15 @@ public final class TrainingFirearmStation implements WeaponStation {
         }
         ItemStack loaded = WalkerWeaponSystem.consumeAmmo(core, handPos, Math.min(magazineSize, available));
         int rounds = Math.min(magazineSize, loaded.getCount());
-        entry.setMagazine(rounds);
+        // Remember the exact rounds consumed into the magazine, not just a
+        // count: clearing/swapping the weapon or mark must return the same
+        // item stack even after the buffer itself has been drained.
+        entry.setMagazine(loaded, rounds);
         return rounds > 0;
     }
 
     private static void fireShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos, ItemStack weapon,
-                                 WalkerFirearm firearm, Shot shot, Vec3 nominalDirection) {
+                                 WalkerFirearm firearm, Shot shot, @Nullable Player pilot) {
         if (weapon.getItem() instanceof TrainingAutocannonItem) {
             TrainingAutocannonProjectile projectile =
                     ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get().create(server);
@@ -239,6 +244,7 @@ public final class TrainingFirearmStation implements WeaponStation {
                 // forward offset may be added or the projectile spawns off-gun.
                 configureProjectile(projectile, shot.muzzle(), shot.direction(),
                         (float) AUTOCANNON_SPEED, 100, false);
+                projectile.setTrainingPilot(pilot);
                 server.addFreshEntity(projectile);
             }
             CBCUtils.playBlastLikeSoundOnServer(server, shot.muzzle().x, shot.muzzle().y, shot.muzzle().z,
@@ -246,7 +252,7 @@ public final class TrainingFirearmStation implements WeaponStation {
                     12.0F, 1.0F, 5.0F);
         } else {
             // SMG: instant hitscan damage + CBC-rendered visual-only tracer.
-            fireSmgHitscan(server, core, shot, nominalDirection, firearm.damage(weapon));
+            fireSmgHitscan(server, core, shot, firearm.damage(weapon), pilot);
             // Previous effective gain was clamped to 1.0 by SoundEngine;
             // 0.5 is a true half-volume.
             WalkerWeaponEffects.playAudibleSound(server, shot.muzzle(),
@@ -256,7 +262,7 @@ public final class TrainingFirearmStation implements WeaponStation {
     }
 
     private static void fireSmgHitscan(ServerLevel server, WalkerCoreBlockEntity core, Shot shot,
-                                       Vec3 nominalDirection, float damage) {
+                                       float damage, @Nullable Player pilot) {
         Vec3 muzzle = shot.muzzle();
         Vec3 direction = shot.direction();
         Vec3 end = muzzle.add(direction.scale(SMG_RANGE));
@@ -275,10 +281,13 @@ public final class TrainingFirearmStation implements WeaponStation {
             bestDistSq = muzzle.distanceToSqr(impact);
         }
 
-        Predicate<Entity> filter = entity -> entity.isAlive() && entity.isPickable()
+        // Friendly/protected entities are not candidates at all. The projectile
+        // passes through them exactly as it passes through neutral observers;
+        // it never stops on an ally without dealing damage.
+        Predicate<Entity> filter = entity -> entity instanceof LivingEntity
+                && entity.isAlive() && entity.isPickable()
                 && !entity.isSpectator() && !(entity instanceof Projectile)
-                && !(entity instanceof ControlChairSeatEntity)
-                && !(entity.getVehicle() instanceof ControlChairSeatEntity);
+                && WalkerWeaponDamage.canHarm(server, pilot, entity);
         Entity hitEntity = null;
         Vec3 hitPoint = impact;
         double segment = 24.0D;
@@ -303,23 +312,12 @@ public final class TrainingFirearmStation implements WeaponStation {
             }
             from = to;
         }
-        if (hitEntity != null) {
+        if (hitEntity instanceof LivingEntity living && pilot != null) {
             hitEntity.invulnerableTime = 0;
-            boolean hurt = hitEntity.hurt(server.damageSources().generic(), damage);
-            if (hurt && hitEntity instanceof LivingEntity living) {
-                // Bare-hand player hits knock LivingEntitys back with strength 0.4
-                // away from the attacker. Generic damage is in NO_KNOCKBACK, so add
-                // that same knockback explicitly along the shot's horizontal forward
-                // direction (away from the muzzle). LivingEntity.knockback applies
-                // the target's knockback resistance and fires the usual NeoForge event.
-                // Knockback follows the unperturbed muzzle direction so tiny
-                // random spread cannot tilt the push sideways.
-                Vec3 horizontal = new Vec3(nominalDirection.x, 0.0D, nominalDirection.z);
-                if (horizontal.lengthSqr() > 1.0E-8D) {
-                    Vec3 push = horizontal.normalize();
-                    living.knockback(0.4D, -push.x, -push.z);
-                }
-            }
+            // Attributed player attack: vanilla now handles anger, kill credit,
+            // PvP eligibility and knockback away from the actual pilot. Adding
+            // a second manual knockback would double the impulse.
+            living.hurt(server.damageSources().playerAttack(pilot), damage);
         }
 
         sendTracer(server, muzzle, hitPoint);

@@ -87,6 +87,10 @@ public final class ArmamentCoordinator {
         if (core == null || !(core.getLevel() instanceof ServerLevel server)) {
             return;
         }
+        if (core.isRemoved()) {
+            release(core);
+            return;
+        }
         Runtime runtime = RUNTIMES.get(core);
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
             if (runtime != null) {
@@ -145,13 +149,69 @@ public final class ArmamentCoordinator {
     }
 
     public static void clearAll() {
+        List<Map.Entry<WalkerCoreBlockEntity, Runtime>> detached;
         synchronized (RUNTIMES) {
-            for (Map.Entry<WalkerCoreBlockEntity, Runtime> entry : RUNTIMES.entrySet()) {
-                entry.getValue().detachAll(entry.getKey());
-            }
+            detached = new ArrayList<>(RUNTIMES.entrySet());
             RUNTIMES.clear();
         }
+        for (Map.Entry<WalkerCoreBlockEntity, Runtime> entry : detached) {
+            entry.getValue().detachAll(entry.getKey());
+        }
         ArmamentStations.clearMountedRegistry();
+    }
+
+    /**
+     * Deterministically releases one core's armed stations and runtime before
+     * the core disappears. Called from block-entity removal/invalidation
+     * (including chunk unload, which vanilla performs through
+     * {@code setRemoved()}) and from combat destruction, so takeover never
+     * depends on a later station tick or on garbage collection of the weak
+     * runtime table key.
+     */
+    public static void release(@Nullable WalkerCoreBlockEntity core) {
+        if (core == null) {
+            return;
+        }
+        Runtime runtime;
+        synchronized (RUNTIMES) {
+            runtime = RUNTIMES.remove(core);
+        }
+        if (runtime != null) {
+            runtime.detachAll(core);
+        }
+    }
+
+    /**
+     * Releases every runtime whose core belongs to an unloading server level.
+     * Per-core removal already covers chunk unload; this is the deterministic
+     * dimension/server-level backstop for cores whose unload hooks are skipped
+     * by a host mod.
+     */
+    public static void releaseLevel(@Nullable ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        List<Map.Entry<WalkerCoreBlockEntity, Runtime>> detached = new ArrayList<>();
+        synchronized (RUNTIMES) {
+            var iterator = RUNTIMES.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<WalkerCoreBlockEntity, Runtime> entry = iterator.next();
+                if (entry.getKey().getLevel() == level) {
+                    detached.add(entry);
+                    iterator.remove();
+                }
+            }
+        }
+        for (Map.Entry<WalkerCoreBlockEntity, Runtime> entry : detached) {
+            entry.getValue().detachAll(entry.getKey());
+        }
+    }
+
+    /** Package-private seam for lifecycle tests that inject a real-station runtime. */
+    static void installRuntimeForTest(WalkerCoreBlockEntity core, Runtime runtime) {
+        synchronized (RUNTIMES) {
+            RUNTIMES.put(core, runtime);
+        }
     }
 
     private static boolean isHeld(CombatWalkerAccess access, TriggerGroup group, long gameTime) {
@@ -172,7 +232,6 @@ public final class ArmamentCoordinator {
         /** Shared, in-memory track table of this walker (§14.5). */
         private final SharedTrackTable tracks = new SharedTrackTable();
         private final EngagementAllocator allocator = new EngagementAllocator();
-        private final EngagementPolicy policy = EngagementPolicy.DEFAULT;
         private long lastScanTick = Long.MIN_VALUE;
         private long scanCount;
         private long mountedRevisionSeen = Long.MIN_VALUE;
@@ -251,6 +310,7 @@ public final class ArmamentCoordinator {
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
             long gameTime = server.getGameTime();
+            EngagementPolicy policy = EngagementPolicy.fromConfig();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
             AssistAimState assistState = null;
             if (authorized && access.isAssistAimEnabled()) {
@@ -262,7 +322,7 @@ public final class ArmamentCoordinator {
                     // list (never capped by the bounded shared table) and uses
                     // the shared table for its smoothed target velocity.
                     List<TargetObservation> crosshairObservations = AssistTargetSensor.collect(
-                            server, core, input.origin(), input.pilotId(), AssistAimTracker.MAX_RANGE);
+                            server, core, input.origin(), input.pilotId(), AssistAimTracker.MAX_RANGE, policy);
                     for (TargetObservation observation : crosshairObservations) {
                         tracks.observe(gameTime, observation);
                     }
@@ -322,10 +382,10 @@ public final class ArmamentCoordinator {
                     && (lastScanTick == Long.MIN_VALUE
                     || gameTime - lastScanTick >= SharedTrackTable.SCAN_INTERVAL_TICKS)) {
                 lastScanTick = gameTime;
-                scanAutonomousTargets(server, core, pilotId, ownTeam, gameTime);
+                scanAutonomousTargets(server, core, pilotId, ownTeam, gameTime, policy);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned =
-                    allocator.allocate(server, gameTime, engageableTracks(server, core, pilotId, ownTeam, gameTime),
+                    allocator.allocate(server, gameTime, engageableTracks(server, core, pilotId, ownTeam, gameTime, policy),
                             participants);
             List<StationFireControlReadout> fireControl = new ArrayList<>();
             for (WeaponStation station : stations.values()) {
@@ -395,7 +455,8 @@ public final class ArmamentCoordinator {
          */
         private List<SharedTrackTable.TrackView> engageableTracks(ServerLevel server, WalkerCoreBlockEntity core,
                                                                     @Nullable UUID pilotId,
-                                                                    @Nullable String ownTeam, long gameTime) {
+                                                                    @Nullable String ownTeam, long gameTime,
+                                                                    EngagementPolicy policy) {
             List<SharedTrackTable.TrackView> eligible = new ArrayList<>();
             for (SharedTrackTable.TrackView view : tracks.snapshot(gameTime)) {
                 if (policy.isEngageable(server, core, pilotId, ownTeam, view.key())) {
@@ -431,24 +492,28 @@ public final class ArmamentCoordinator {
         /**
          * Reconciles cached mounted adapters only when CBC's lifecycle feed
          * reports a change. An unchanged station keeps its instance (and
-         * takeover actuator state); removed or reconfigured stations are
-         * detached exactly once here.
+         * takeover actuator state); a candidate with a different descriptor,
+         * load requirement or full adapter hardware identity (such as a CBC
+         * cannon Head material/parts) replaces it. Removed or replaced stations
+         * are detached exactly once here.
          *
-         * @return true when the mounted station set or one of its descriptors
-         *         changed compared with the previously cached adapters
+         * @return true when the mounted station set, one of its descriptors or
+         *         a cached adapter instance changed and trigger latches must reset
          */
         private boolean refreshMountedStations(ServerLevel server, WalkerCoreBlockEntity core,
                                                CombatWalkerAccess access) {
             Map<StationId, StationDescriptor> before = descriptorsOf(mountedStations);
             Map<StationId, WeaponStation> refreshed = new LinkedHashMap<>();
+            boolean replaced = false;
             MountedStationDiscoveryContext mounted = new MountedStationDiscoveryContext(server, core, access);
             for (WeaponStation candidate : mountedDiscovery.apply(mounted)) {
                 StationId id = candidate.descriptor().id();
                 WeaponStation existing = mountedStations.get(id);
                 WeaponStation selected = existing != null
-                        && existing.descriptor().equals(candidate.descriptor())
-                        && existing.loadRequirement().equals(candidate.loadRequirement())
-                        ? existing : candidate;
+                        && existing.hasSameAdapterIdentity(candidate) ? existing : candidate;
+                if (existing != null && selected != existing) {
+                    replaced = true;
+                }
                 refreshed.putIfAbsent(id, selected);
             }
             for (Map.Entry<StationId, WeaponStation> old : mountedStations.entrySet()) {
@@ -462,7 +527,7 @@ public final class ArmamentCoordinator {
             }
             mountedStations.clear();
             mountedStations.putAll(refreshed);
-            return !before.equals(descriptorsOf(mountedStations));
+            return replaced || !before.equals(descriptorsOf(mountedStations));
         }
 
         /**
@@ -473,11 +538,12 @@ public final class ArmamentCoordinator {
          * number of stations; everything happens on the server.
          */
         private void scanAutonomousTargets(ServerLevel server, WalkerCoreBlockEntity core,
-                                           @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime) {
+                                           @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
+                                           EngagementPolicy policy) {
             Vec3 origin = walkerOrigin(server, core);
             tracks.beginScan();
             for (TargetObservation observation : AssistTargetSensor.collect(
-                    server, core, origin, pilotId, SCAN_RANGE)) {
+                    server, core, origin, pilotId, SCAN_RANGE, policy)) {
                 if (policy.isEngageable(server, core, pilotId, ownTeam, observation.key())) {
                     tracks.observe(gameTime, observation);
                 }

@@ -1,5 +1,6 @@
 package com.combatwalkers.firecontrol.policy;
 
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
@@ -27,23 +28,63 @@ import java.util.UUID;
  *     default; the scan source only emits such cores.</li>
  *     <li>Other players: not engaged by default. Only when the server has PvP
  *     enabled and a policy explicitly allows players.</li>
+ *     <li>Neutral living mobs are engaged by default; friendly/passive mobs
+ *     are not. The three targeting switches in {@link CombatWalkersConfig}
+ *     independently allow players, neutral mobs and friendly/passive mobs for
+ *     crosshair aim assist and autonomous turrets.</li>
  *     <li>Other combat walkers: hostile by default (the sensor already
  *     excludes this walker's own id and sub-levels).</li>
  *     <li>Never: entities on the pilot's own scoreboard team.</li>
  * </ul>
  */
 public final class EngagementPolicy {
-    /** Default policy: no other players, SableLife creatures allowed. */
-    public static final EngagementPolicy DEFAULT = new EngagementPolicy(false);
+    /** Code defaults: no other players, neutral mobs allowed, no friendly mobs. */
+    public static final EngagementPolicy DEFAULT = new EngagementPolicy(false, true, false);
 
     private final boolean allowPlayers;
+    private final boolean allowNeutral;
+    private final boolean allowFriendly;
 
     public EngagementPolicy(boolean allowPlayers) {
+        this(allowPlayers, true, false);
+    }
+
+    public EngagementPolicy(boolean allowPlayers, boolean allowNeutral, boolean allowFriendly) {
         this.allowPlayers = allowPlayers;
+        this.allowNeutral = allowNeutral;
+        this.allowFriendly = allowFriendly;
+    }
+
+    /** Reads the live COMMON config; changes take effect on the next server tick. */
+    public static EngagementPolicy fromConfig() {
+        return new EngagementPolicy(CombatWalkersConfig.LOCK_PLAYERS.get(),
+                CombatWalkersConfig.LOCK_NEUTRAL_MOBS.get(),
+                CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get());
     }
 
     public boolean allowsPlayers() {
         return allowPlayers;
+    }
+
+    public boolean allowsNeutral() {
+        return allowNeutral;
+    }
+
+    public boolean allowsFriendly() {
+        return allowFriendly;
+    }
+
+    /** Convenience overload that resolves the pilot's own scoreboard team. */
+    public boolean isEngageable(ServerLevel level, WalkerCoreBlockEntity selfCore, @Nullable UUID pilotId,
+                                AssistTargetKey key) {
+        String ownTeam = null;
+        if (pilotId != null && level.getServer() != null) {
+            var pilot = level.getServer().getPlayerList().getPlayer(pilotId);
+            if (pilot != null) {
+                ownTeam = teamOf(level, pilot);
+            }
+        }
+        return isEngageable(level, selfCore, pilotId, ownTeam, key);
     }
 
     /**
@@ -75,6 +116,28 @@ public final class EngagementPolicy {
         if (!(entity instanceof LivingEntity living)) {
             return false;
         }
+        return allowsLivingTarget(level, living, pilotId, ownTeam);
+    }
+
+    /**
+     * Friendly-fire gate for a directly aimed/projectile weapon. It uses the
+     * exact same policy, config switches, PvP check, team check and
+     * classifier as targeting. A shot without a server-authenticated pilot is
+     * never allowed to damage a living entity.
+     */
+    public boolean canDamage(ServerLevel level, @Nullable Player pilot, LivingEntity living) {
+        Objects.requireNonNull(level, "level");
+        if (living == null || pilot == null || pilot.isRemoved() || !pilot.isAlive() || pilot.isSpectator()) {
+            return false;
+        }
+        return allowsLivingTarget(level, living, pilot.getUUID(), teamOf(level, pilot));
+    }
+
+    private boolean allowsLivingTarget(ServerLevel level, LivingEntity living, @Nullable UUID pilotId,
+                                       @Nullable String ownTeam) {
+        if (pilotId != null && living.getUUID().equals(pilotId)) {
+            return false;
+        }
         if (living.isRemoved() || !living.isAlive() || living.isSpectator() || !living.isPickable()
                 || living instanceof ArmorStand) {
             return false;
@@ -88,10 +151,15 @@ public final class EngagementPolicy {
         if (ownTeam != null && ownTeam.equals(teamOf(level, living))) {
             return false;
         }
-        if (kind == AssistTargetKind.PLAYER || living instanceof Player) {
+        if (living instanceof Player) {
             return allowPlayers && level.getServer() != null && level.getServer().isPvpAllowed();
         }
-        return true;
+        return switch (TargetClassifier.classify(living)) {
+            case HOSTILE -> true;
+            case NEUTRAL -> allowNeutral;
+            case FRIENDLY -> allowFriendly;
+            case PLAYER -> allowPlayers && level.getServer() != null && level.getServer().isPvpAllowed();
+        };
     }
 
     @Nullable

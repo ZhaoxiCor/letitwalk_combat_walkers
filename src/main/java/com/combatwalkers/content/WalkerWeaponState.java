@@ -36,6 +36,7 @@ public final class WalkerWeaponState {
     private static final String TAG_PROPELLANT_FILTER = "PropellantFilter";
     private static final String TAG_AMMO = "Ammo";
     private static final String TAG_MAGAZINE = "Magazine";
+    private static final String TAG_MAGAZINE_ROUND = "MagazineRound";
     private static final String TAG_FIRE_COOLDOWN = "FireCooldown";
     private static final String TAG_RELOAD_TICKS = "ReloadTicks";
 
@@ -46,12 +47,33 @@ public final class WalkerWeaponState {
     private BlockPos proxyPos;
     private long cannonConfigRevision;
 
+    /**
+     * Result of replacing a hand weapon or ammo mark. Whenever live rounds
+     * leave the magazine/buffer they are returned here as the exact stacks that
+     * were stored, so callers can deliver every round to the player, an
+     * adjacent container or a pickup entity. No mutation path silently voids
+     * loaded ammunition.
+     */
+    public record HandMutation(boolean changed, List<ItemStack> ejected) {
+        public HandMutation {
+            ejected = ejected == null ? List.of() : List.copyOf(ejected);
+        }
+
+        public boolean hasEjected() {
+            return !ejected.isEmpty();
+        }
+    }
+
+    private static final HandMutation UNCHANGED = new HandMutation(false, List.of());
+
     public static final class HandEntry {
         private final BlockPos pos;
         private ItemStack weapon = ItemStack.EMPTY;
         private ItemStack ammoFilter = ItemStack.EMPTY;
         private ItemStack ammoBuffer = ItemStack.EMPTY;
         private int magazine;
+        /** Actual round type held by the magazine counter (count one). */
+        private ItemStack magazineRound = ItemStack.EMPTY;
         private int fireCooldown;
         private int reloadTicks;
         private final WeaponDispersionState dispersionState = new WeaponDispersionState();
@@ -80,6 +102,11 @@ public final class WalkerWeaponState {
             return magazine;
         }
 
+        /** Copy (count one) of the real round type currently loaded in the magazine. */
+        public ItemStack magazineRound() {
+            return magazineRound.copy();
+        }
+
         public int fireCooldown() {
             return fireCooldown;
         }
@@ -93,7 +120,34 @@ public final class WalkerWeaponState {
         }
 
         public void setMagazine(int value) {
-            magazine = Math.max(0, value);
+            int next = Math.max(0, value);
+            if (next == 0) {
+                magazine = 0;
+                magazineRound = ItemStack.EMPTY;
+                return;
+            }
+            if (magazineRound.isEmpty()) {
+                ItemStack known = !ammoBuffer.isEmpty() ? ammoBuffer : ammoFilter;
+                if (!known.isEmpty()) {
+                    magazineRound = known.copyWithCount(1);
+                }
+            }
+            magazine = next;
+        }
+
+        /**
+         * Sets a non-zero magazine count together with the actual round stack
+         * that was consumed into it. The count is stored separately; the round
+         * type is kept (count one) so unloading can return the exact item and
+         * components even when the buffer itself is empty.
+         */
+        public void setMagazine(ItemStack round, int value) {
+            int next = Math.max(0, value);
+            ItemStack type = single(round);
+            if (next > 0 && !type.isEmpty()) {
+                magazineRound = type;
+            }
+            setMagazine(next);
         }
 
         public void setFireCooldown(int value) {
@@ -106,23 +160,71 @@ public final class WalkerWeaponState {
 
         boolean setWeapon(ItemStack stack) {
             ItemStack next = single(stack);
-            if (ItemStack.matches(weapon, next)) {
+            if (matchesWeapon(next)) {
                 return false;
             }
+            if (hasLiveRounds()) {
+                throw new IllegalStateException(
+                        "Replacing a hand weapon with live rounds requires replaceWeapon() so ejected ammunition can be returned");
+            }
+            return replaceWeapon(next).changed();
+        }
+
+        /**
+         * Returns every live magazine/buffer stack without mutating this entry.
+         * The magazine's item type comes from the real loaded round recorded at
+         * reload time, with legacy-save inference from the mark/buffer.
+         */
+        List<ItemStack> liveRounds() {
+            List<ItemStack> rounds = new ArrayList<>();
+            if (magazine > 0) {
+                ItemStack type = !magazineRound.isEmpty() ? magazineRound
+                        : !ammoBuffer.isEmpty() ? ammoBuffer : ammoFilter;
+                if (type.isEmpty()) {
+                    throw new IllegalStateException(
+                            "Cannot refund a live magazine whose stored round type is unknown");
+                }
+                int remaining = magazine;
+                int perStack = Math.max(1, type.getMaxStackSize());
+                while (remaining > 0) {
+                    int count = Math.min(remaining, perStack);
+                    rounds.add(type.copyWithCount(count));
+                    remaining -= count;
+                }
+            }
+            if (!ammoBuffer.isEmpty()) {
+                rounds.add(ammoBuffer.copy());
+            }
+            return rounds;
+        }
+
+        boolean hasLiveRounds() {
+            return magazine > 0 || !ammoBuffer.isEmpty();
+        }
+
+        HandMutation replaceWeapon(ItemStack stack) {
+            ItemStack next = single(stack);
+            if (matchesWeapon(next)) {
+                return UNCHANGED;
+            }
+            List<ItemStack> ejected = liveRounds();
             weapon = next;
             magazine = 0;
+            magazineRound = ItemStack.EMPTY;
             fireCooldown = 0;
             reloadTicks = 0;
             dispersionState.reset();
+            ammoBuffer = ItemStack.EMPTY;
             // An ammo mark is only valid while a compatible weapon is gripped.
             if (!ammoFilter.isEmpty()
                     && (weapon.isEmpty() || !WalkerWeaponRules.isCompatibleAmmo(weapon, ammoFilter))) {
                 ammoFilter = ItemStack.EMPTY;
             }
-            if (weapon.isEmpty()) {
-                ammoBuffer = ItemStack.EMPTY;
-            }
-            return true;
+            return new HandMutation(true, ejected);
+        }
+
+        private boolean matchesWeapon(ItemStack next) {
+            return ItemStack.matches(weapon, next);
         }
 
         boolean setAmmoFilter(ItemStack stack) {
@@ -133,13 +235,30 @@ public final class WalkerWeaponState {
             if (ItemStack.matches(ammoFilter, next)) {
                 return false;
             }
+            if (hasLiveRounds()) {
+                throw new IllegalStateException(
+                        "Changing an ammo mark with live rounds requires replaceAmmoFilter() so ejected ammunition can be returned");
+            }
+            return replaceAmmoFilter(next).changed();
+        }
+
+        HandMutation replaceAmmoFilter(ItemStack stack) {
+            ItemStack next = single(stack);
+            if (!next.isEmpty() && (weapon.isEmpty() || !WalkerWeaponRules.isCompatibleAmmo(weapon, next))) {
+                return UNCHANGED;
+            }
+            if (ItemStack.matches(ammoFilter, next)) {
+                return UNCHANGED;
+            }
+            List<ItemStack> ejected = liveRounds();
             ammoFilter = next;
             magazine = 0;
+            magazineRound = ItemStack.EMPTY;
             fireCooldown = 0;
             reloadTicks = 0;
             dispersionState.reset();
             ammoBuffer = ItemStack.EMPTY;
-            return true;
+            return new HandMutation(true, ejected);
         }
 
         boolean setAmmoBuffer(ItemStack stack) {
@@ -299,6 +418,20 @@ public final class WalkerWeaponState {
 
     public boolean setAmmoFilter(BlockPos pos, ItemStack stack) {
         return getOrCreateHand(pos).setAmmoFilter(stack);
+    }
+
+    /**
+     * Refund-aware replacement used by production UI paths. Returns the exact
+     * live rounds removed so the caller can deliver them before dropping any
+     * remainder at a world-visible location.
+     */
+    public HandMutation replaceWeapon(BlockPos pos, ItemStack stack) {
+        return getOrCreateHand(pos).replaceWeapon(stack);
+    }
+
+    /** Refund-aware replacement of one hand's ammo mark. */
+    public HandMutation replaceAmmoFilter(BlockPos pos, ItemStack stack) {
+        return getOrCreateHand(pos).replaceAmmoFilter(stack);
     }
 
     public boolean setAmmoBuffer(BlockPos pos, ItemStack stack) {
@@ -532,6 +665,7 @@ public final class WalkerWeaponState {
             putStack(tag, TAG_AMMO, entry.ammoBuffer, registries);
             if (entry.magazine != 0) {
                 tag.putInt(TAG_MAGAZINE, entry.magazine);
+                putStack(tag, TAG_MAGAZINE_ROUND, entry.magazineRound, registries);
             }
             if (entry.fireCooldown != 0) {
                 tag.putInt(TAG_FIRE_COOLDOWN, entry.fireCooldown);
@@ -592,6 +726,17 @@ public final class WalkerWeaponState {
             entry.ammoFilter = single(readStack(tag, TAG_AMMO_FILTER, registries));
             entry.ammoBuffer = sanitizeBuffer(readStack(tag, TAG_AMMO, registries));
             entry.magazine = Math.max(0, tag.getInt(TAG_MAGAZINE));
+            entry.magazineRound = single(readStack(tag, TAG_MAGAZINE_ROUND, registries));
+            if (entry.magazine > 0 && entry.magazineRound.isEmpty()) {
+                // Older saves stored only the count. The live rounds were
+                // always pulled through the mark/buffer, so either identifies
+                // the exact item for that format.
+                ItemStack known = !entry.ammoBuffer.isEmpty() ? entry.ammoBuffer : entry.ammoFilter;
+                entry.magazineRound = known.isEmpty() ? ItemStack.EMPTY : known.copyWithCount(1);
+            }
+            if (entry.magazine == 0) {
+                entry.magazineRound = ItemStack.EMPTY;
+            }
             entry.fireCooldown = Math.max(0, tag.getInt(TAG_FIRE_COOLDOWN));
             entry.reloadTicks = Math.max(0, tag.getInt(TAG_RELOAD_TICKS));
             if (entry.weapon.isEmpty() && entry.ammoFilter.isEmpty() && entry.ammoBuffer.isEmpty()

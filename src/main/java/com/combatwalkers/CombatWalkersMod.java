@@ -7,10 +7,10 @@ import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
 import com.combatwalkers.network.CombatWalkerAssistAimPayload;
-import com.combatwalkers.network.CombatWalkerFirePayload;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
@@ -23,6 +23,9 @@ import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
+import com.combatwalkers.network.PilotAuthority;
+import com.combatwalkers.network.PilotHudSession;
+import com.combatwalkers.network.PilotSessionPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import com.combatwalkers.network.WeaponProxyLayoutPayload;
 import dev.letitwalk.ModContent;
@@ -31,9 +34,11 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
@@ -42,10 +47,11 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 public final class CombatWalkersMod {
     public CombatWalkersMod(IEventBus modBus, ModContainer container) {
         ModRegistry.register(modBus);
+        container.registerConfig(ModConfig.Type.COMMON, CombatWalkersConfig.SPEC);
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
+        modBus.addListener(PilotSessionPayload::register);
         modBus.addListener(CombatWalkerAimPayload::register);
-        modBus.addListener(CombatWalkerFirePayload::register);
         modBus.addListener(CombatWalkerTriggerPayload::register);
         modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
@@ -63,6 +69,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CannonProxyLayoutPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
+        NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerWeaponProxyMenu::tickOpenMenus);
@@ -102,6 +109,8 @@ public final class CombatWalkersMod {
         CombatWalkerPilotHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerArmamentHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerAssistAimPayload.clearPlayer(event.getEntity().getUUID());
+        PilotAuthority.clearPlayer(event.getEntity().getUUID());
+        PilotHudSession.clearPlayer(event.getEntity().getUUID());
     }
 
     private static void onServerStopped(ServerStoppedEvent event) {
@@ -111,6 +120,14 @@ public final class CombatWalkersMod {
         CombatWalkerPilotHudPayload.clearAll();
         CombatWalkerArmamentHudPayload.clearAll();
         CombatWalkerAssistAimPayload.clearAll();
+        PilotAuthority.clearAll();
+        PilotHudSession.clearAll();
+    }
+
+    private static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            ArmamentCoordinator.releaseLevel(level);
+        }
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {
