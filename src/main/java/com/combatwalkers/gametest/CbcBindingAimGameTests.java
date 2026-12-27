@@ -607,7 +607,7 @@ public final class CbcBindingAimGameTests {
         for (String material : List.of("log", "wrought_iron", "cast_iron", "bronze", "steel", "nethersteel")) {
             CbcCannonMountStation station = new CbcCannonMountStation(new StationId("big_" + material),
                     FireAssignment.FOLLOW_RIGHT, mount, bigHead(cbc(material), 5));
-            expectReadout(h, station, HUD + "cannon." + material, List.of("5"),
+            expectReadout(h, station, HUD + "cannon." + material, List.of("7"),
                     TriggerGroup.SECONDARY, ActivationMode.HOLD, true);
         }
         ResourceLocation addonMaterial = ResourceLocation.fromNamespaceAndPath("addon_guns", "plasma");
@@ -618,7 +618,7 @@ public final class CbcBindingAimGameTests {
         ResourceLocation unknownCbcMaterial = cbc("unobtainium");
         CbcCannonMountStation unknownBig = new CbcCannonMountStation(new StationId("big_other"),
                 FireAssignment.AUTONOMOUS_3, mount, bigHead(unknownCbcMaterial, 7));
-        expectReadout(h, unknownBig, HUD + "cannon.other", List.of("7", unknownCbcMaterial.toString()),
+        expectReadout(h, unknownBig, HUD + "cannon.other", List.of("9", unknownCbcMaterial.toString()),
                 TriggerGroup.AUTONOMOUS_3, ActivationMode.TOGGLE, false);
         if (!unknownAuto.descriptor().supportsAimAssist() || !unknownAuto.descriptor().usesAmmunition()
                 || !unknownBig.descriptor().supportsAimAssist() || !unknownBig.descriptor().usesAmmunition()) {

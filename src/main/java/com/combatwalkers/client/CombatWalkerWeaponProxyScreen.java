@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.AimSource;
+import com.combatwalkers.content.CannonDisplayText;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
@@ -12,7 +13,6 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
@@ -36,7 +36,7 @@ import java.util.Set;
  * uniformly scaled to fit the current window, so the GUI stays usable at any
  * GUI scale.</p>
  *
- * <p>Cannon rows show type, part counts, breech kind, clickable trigger/aim
+ * <p>Cannon rows show type, installed component counts, clickable trigger/aim
  * binding buttons and the ghost ammo filter slot. Binding clicks are sent as
  * vanilla menu-button ids via
  * {@code MultiPlayerGameMode.handleInventoryButtonClick}; the server validates
@@ -433,7 +433,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         drawScaledClipped(graphics, this.font, cannonDisplayName(info),
                 CONTENT_X, rowY + 2, NAME_SCALE, CONTENT_W, COLOR_NAME);
         // Line 2: detailed part counts and breech kind.
-        drawFitted(graphics, this.font, cannonDetailText(info),
+        drawFitted(graphics, this.font, CannonDisplayText.composition(info),
                 CONTENT_X, rowY + 10, DETAIL_MAX_SCALE, DETAIL_MIN_SCALE, CONTENT_W, COLOR_DIM);
         // Line 3: two-axis configuration — trigger button (left) and aim-source button (right).
         int buttonY = rowY + BIND_BUTTON_Y_OFFSET;
@@ -804,7 +804,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
      * Localised display name of a cannon mount, mirroring the armament readout
      * contract: {@code hud.letitwalk_combat_walkers.cannon.autocannon.<material>}
      * / {@code ...cannon.cannon.<material>} for bundled CBC materials, otherwise
-     * {@code ...other} with {@code [barrelCount, material display name]}.
+     * {@code ...other} with {@code [displayLength, material display name]}.
      */
     public static Component cannonDisplayName(CannonMountInfo info) {
         boolean autocannon = info.family() == CannonMountInfo.Family.AUTOCANNON;
@@ -813,11 +813,11 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 && (autocannon ? KNOWN_AUTOCANNON_MATERIALS : KNOWN_BIG_CANNON_MATERIALS)
                 .contains(materialId.getPath());
         String prefix = autocannon ? AUTOCANNON_NAME_PREFIX : BIG_CANNON_NAME_PREFIX;
-        String barrels = Integer.toString(info.displayLength());
+        String displayLength = Integer.toString(info.displayLength());
         if (known) {
-            return Component.translatable(prefix + materialId.getPath(), barrels);
+            return Component.translatable(prefix + materialId.getPath(), displayLength);
         }
-        return Component.translatable(prefix + "other", barrels, materialDisplayName(materialId));
+        return Component.translatable(prefix + "other", displayLength, materialDisplayName(materialId));
     }
 
     private static Component materialDisplayName(ResourceLocation materialId) {
@@ -827,33 +827,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             return I18n.exists(key) ? Component.translatable(key) : Component.literal(path);
         }
         return Component.literal(materialId.toString());
-    }
-
-    private static Component cannonDetailText(CannonMountInfo info) {
-        List<Component> parts = new ArrayList<>(5);
-        parts.add(Component.translatable(KEY_PREFIX + "cannon.detail.barrels", info.barrelCount()));
-        parts.add(Component.translatable(KEY_PREFIX + "cannon.detail.chambers", info.chamberCount()));
-        parts.add(Component.translatable(KEY_PREFIX + "cannon.detail.breech", breechLabel(info.breechKind())));
-        parts.add(Component.translatable(KEY_PREFIX + "cannon.detail.muzzles", info.muzzleCount()));
-        parts.add(Component.translatable(KEY_PREFIX + "cannon.detail.springs", info.recoilSpringCount()));
-        MutableComponent line = Component.empty();
-        for (int i = 0; i < parts.size(); i++) {
-            if (i > 0) {
-                line.append(Component.literal(" · "));
-            }
-            line.append(parts.get(i));
-        }
-        return line;
-    }
-
-    private static Component breechLabel(CannonMountInfo.BreechKind kind) {
-        return switch (kind) {
-            case AUTOCANNON -> Component.translatable(KEY_PREFIX + "cannon.breech.autocannon");
-            case QUICKFIRING -> Component.translatable(KEY_PREFIX + "cannon.breech.quickfiring");
-            case SLIDING -> Component.translatable(KEY_PREFIX + "cannon.breech.sliding");
-            case SCREW -> Component.translatable(KEY_PREFIX + "cannon.breech.screw");
-            case UNKNOWN -> Component.translatable(KEY_PREFIX + "cannon.breech.unknown");
-        };
     }
 
     /** Binding button label; one translation key per {@link FireAssignment} constant. */

@@ -8,6 +8,7 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
+import com.combatwalkers.content.CannonDisplayText;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerHandBlock;
@@ -567,11 +568,34 @@ public final class WalkerWeaponProxyGameTests {
         BlockPos bigMount = h.absolutePos(new BlockPos(2, 2, 2));
         CannonMountInfo autoRow = syntheticAutocannon(autoMount, FireAssignment.FOLLOW_LEFT);
         CannonMountInfo bigRow = syntheticBigCannon(bigMount, FireAssignment.FOLLOW_RIGHT);
-        // Autocannon names count barrels + breech + recoil springs for display
-        // only; the functional barrel count stays independent.
+        // Display names count every installed component: autocannon =
+        // barrels + breech + recoil springs; big cannon = barrels + chambers
+        // + tails + breeches. Functional barrel counts stay independent.
         if (autoRow.barrelCount() != 4 || autoRow.breechCount() != 1 || autoRow.recoilSpringCount() != 1
-                || autoRow.displayLength() != 6 || bigRow.displayLength() != 5) {
+                || autoRow.displayLength() != 6 || bigRow.barrelCount() != 5
+                || bigRow.displayLength() != 9) {
             h.fail("cannon display length mismatch: auto=" + autoRow + " big=" + bigRow);
+            return;
+        }
+        // Second row: family-specific component order, counts only, zero-count
+        // components omitted. Autocannon: breech, recoil springs, barrels.
+        // Big cannon: tail, breech, chamber, barrel.
+        String autoDetail = CannonDisplayText.composition(autoRow).getString();
+        String bigDetail = CannonDisplayText.composition(bigRow).getString();
+        CannonMountInfo autoWithoutSpring = new CannonMountInfo(autoMount, CannonMountInfo.Family.AUTOCANNON,
+                cbcId("cast_iron"), 2, 0, 0, 1, 0, CannonMountInfo.BreechKind.AUTOCANNON, false,
+                FireAssignment.FOLLOW_LEFT, ItemStack.EMPTY);
+        CannonMountInfo bigWithoutTail = new CannonMountInfo(bigMount, CannonMountInfo.Family.BIG_CANNON,
+                cbcId("bronze"), 2, 1, 0, 1, 0, CannonMountInfo.BreechKind.QUICKFIRING, true,
+                FireAssignment.FOLLOW_RIGHT, ItemStack.EMPTY);
+        String autoPartialDetail = CannonDisplayText.composition(autoWithoutSpring).getString();
+        String bigPartialDetail = CannonDisplayText.composition(bigWithoutTail).getString();
+        if (!autoDetail.equals("Breech 1 · Recoil springs 1 · Barrels 4")
+                || !bigDetail.equals("Tail 1 · Breech 1 · Chambers 2 · Barrels 5")
+                || !autoPartialDetail.equals("Breech 1 · Barrels 2")
+                || !bigPartialDetail.equals("Breech 1 · Chambers 1 · Barrels 2")) {
+            h.fail("cannon composition line mismatch: auto='" + autoDetail + "' big='" + bigDetail
+                    + "' autoWithoutSpring='" + autoPartialDetail + "' bigWithoutTail='" + bigPartialDetail + "'");
             return;
         }
 

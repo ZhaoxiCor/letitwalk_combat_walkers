@@ -95,15 +95,16 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
 
     /**
      * Segment count used by the localized HUD and weapon-proxy display name.
-     * Big cannon names keep their functional barrel count. Autocannon names
-     * count the barrel blocks, the autocannon breech block and the recoil
-     * spring blocks. This is a display value only: {@link #barrelCount()}
-     * stays the number of functional barrel blocks used for ballistics and
-     * resource calculations.
+     * Autocannons count barrels, breeches and recoil springs. Big cannons
+     * count every installed cannon component: cannon ends (tails), breeches,
+     * chambers and barrels. This is a display value only:
+     * {@link #barrelCount()} stays the number of functional barrel blocks
+     * used for ballistics and resource calculations.
      */
     public int displayLength() {
         return family == Family.AUTOCANNON
-                ? barrelCount + breechCount + recoilSpringCount : barrelCount;
+                ? barrelCount + breechCount + recoilSpringCount
+                : barrelCount + chamberCount + muzzleCount + breechCount;
     }
 
     /**

@@ -381,7 +381,7 @@ public final class CbcCannonMountGameTests {
         }
         var head = CbcCannonHeadClassifier.classify(big);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON
-                || head.barrelLength() != 2 || head.barrelCount() != 2
+                || head.barrelLength() != 2 || head.barrelCount() != 2 || head.displayLength() != 4
                 || !cbc(material).equals(head.materialId())
                 || head.chamberCount() != 1 || head.muzzleCount() != 0 || head.breechCount() != 1
                 || head.recoilSpringCount() != 0 || head.breechKind() != expectedBreechKind
@@ -400,7 +400,7 @@ public final class CbcCannonMountGameTests {
                 || station.descriptor().activationMode() != ActivationMode.HOLD
                 || !station.descriptor().supportsAimAssist()
                 || !new StationReadout("cbc_mount:" + mount.getBlockPos().asLong(),
-                        "hud.letitwalk_combat_walkers.cannon.cannon." + material, List.of("2"),
+                        "hud.letitwalk_combat_walkers.cannon.cannon." + material, List.of("4"),
                         TriggerGroup.PRIMARY, ActivationMode.HOLD, true).equals(station.readout())) {
             h.fail("big cannon station/readout mismatch for " + material + "/" + breechPath + ": "
                     + (resolved.isEmpty() ? "no station" : ((CbcCannonMountStation) resolved.get(0)).readout()));

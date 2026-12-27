@@ -196,8 +196,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     /**
      * Stable display snapshot for the coordinator's armament readout. The
      * client localises {@code nameKey} with {@code nameArgs}:
-     * {@code [barrelCount]} for known CBC materials, or
-     * {@code [barrelCount, materialId]} for any other material. Only follow
+     * {@code [displayLength]} for known CBC materials, or
+     * {@code [displayLength, materialId]} for any other material. Only follow
      * bindings are marked as followers so they appear above the hand HUDs.
      */
     @Override
@@ -213,10 +213,10 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
                 && (autocannon ? KNOWN_AUTOCANNON_MATERIALS : KNOWN_BIG_CANNON_MATERIALS).contains(materialId.getPath());
         String nameKey = (autocannon ? AUTOCANNON_NAME_PREFIX : BIG_CANNON_NAME_PREFIX)
                 + (known ? materialId.getPath() : OTHER_MATERIAL_SUFFIX);
-        String barrels = Integer.toString(head.displayLength());
+        String displayLength = Integer.toString(head.displayLength());
         List<String> nameArgs = known
-                ? List.of(barrels)
-                : List.of(barrels, truncateArg(materialId.toString()));
+                ? List.of(displayLength)
+                : List.of(displayLength, truncateArg(materialId.toString()));
         return new StationReadout(id.value(), nameKey, nameArgs, assignment.triggerGroup(),
                 assignment.activationMode(), assignment.isFollow());
     }
