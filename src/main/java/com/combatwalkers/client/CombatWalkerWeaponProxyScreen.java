@@ -36,9 +36,9 @@ import java.util.Set;
  * uniformly scaled to fit the current window, so the GUI stays usable at any
  * GUI scale.</p>
  *
- * <p>Cannon rows show type, part counts, breech kind, auto/manual loading
- * status, clickable trigger/aim binding buttons and the ghost ammo filter
- * slot. Binding clicks are sent as vanilla menu-button ids via
+ * <p>Cannon rows show type, part counts, breech kind, clickable trigger/aim
+ * binding buttons and the ghost ammo filter slot. Binding clicks are sent as
+ * vanilla menu-button ids via
  * {@code MultiPlayerGameMode.handleInventoryButtonClick}; the server validates
  * and owns the binding/filter state. Only the rows on the current client page
  * are placed in the viewport; all existing rows stay active in the menu so
@@ -83,7 +83,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     private static final float DETAIL_MAX_SCALE = 0.50F;
     private static final float DETAIL_MIN_SCALE = 0.42F;
     private static final float BUTTON_TEXT_SCALE = 0.55F;
-    private static final float STATUS_TEXT_SCALE = 0.5F;
     private static final float FILTER_LABEL_SCALE = 0.5F;
 
     /** Binding button rectangle relative to the top of a cannon row. */
@@ -97,8 +96,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     /** Aim-source-axis button (right segment of the binding row). */
     public static final int AIM_BUTTON_X = BIND_BUTTON_X + 68;
     public static final int AIM_BUTTON_WIDTH = BIND_BUTTON_WIDTH - 68;
-    /** Auto-load / manual-only indicator to the right of the binding button. */
-    private static final int STATUS_X = BIND_BUTTON_X + BIND_BUTTON_WIDTH + 6;
     /** Filter label is right-aligned against the left side of the filter slot. */
     private static final int FILTER_LABEL_RIGHT = FILTER_SLOT_X - 5;
     private static final int FILTER_LABEL_MAX_W = 34;
@@ -109,7 +106,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     private static final int COLOR_DIM = 0xFF9FB3C8;
     private static final int COLOR_MUTED = 0xFF7A8694;
     private static final int COLOR_WARN = 0xFFE6C07A;
-    private static final int COLOR_AUTO = 0xFF7FE39A;
 
     private static final String KEY_PREFIX = "gui.letitwalk_combat_walkers.weapon_proxy.";
     private static final String HUD_CANNON_PREFIX = "hud.letitwalk_combat_walkers.cannon.";
@@ -458,15 +454,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
                 AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
                 !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
-        // Auto-load / manual-only indicator next to the button, never overlapping it.
-        boolean autoLoad = info.supportsProxyAutoLoad();
-        int statusY = buttonY + 2;
-        graphics.fill(STATUS_X, statusY + 2, STATUS_X + 4, statusY + 6,
-                autoLoad ? 0xFF52D273 : 0xFFE0A84A);
-        drawScaledClipped(graphics, this.font,
-                Component.translatable(KEY_PREFIX + (autoLoad ? "cannon.autoload" : "cannon.manual_only")),
-                STATUS_X + 7, statusY, STATUS_TEXT_SCALE,
-                CONTENT_RIGHT - (STATUS_X + 7) + 1, autoLoad ? COLOR_AUTO : COLOR_WARN);
         // Filter column: small right-aligned caption followed by the ghost slot.
         Component filterLabel = Component.translatable(KEY_PREFIX + "cannon.ammo_filter");
         drawRightAlignedClipped(graphics, this.font, filterLabel, FILTER_LABEL_RIGHT, rowY + 12,

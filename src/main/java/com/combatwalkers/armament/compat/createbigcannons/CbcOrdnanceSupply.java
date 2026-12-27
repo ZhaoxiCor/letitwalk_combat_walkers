@@ -8,6 +8,7 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -22,9 +23,13 @@ import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCan
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
+import rbasamoyai.createbigcannons.cannons.big_cannons.BigCannonBlock;
+import rbasamoyai.createbigcannons.cannons.big_cannons.IBigCannonBlockEntity;
+import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.QuickfiringBreechBlock;
 import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.CannonMountPoint;
 import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.QuickfiringBreechBlockEntity;
 import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
+import rbasamoyai.createbigcannons.munitions.big_cannon.BigCannonMunitionBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
@@ -33,6 +38,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
 /**
  * Ordnance logistics for walker-mounted CBC cannons (PLAN 6.4, slices S5/S6).
@@ -47,13 +53,18 @@ import java.util.WeakHashMap;
  * ({@code MountedAutocannonContraption#getItemStorage()} slot 1).</p>
  *
  * <p>Autocannons (S5) receive single rounds through CBC's public item-handler
- * queue. Big cannons (S6) have no item-handler inventory: they are loaded
- * exclusively through CBC 5.11.7's own
+ * queue. Big cannons (S6) have no item-handler inventory: quick-firing
+ * breeches are loaded through CBC 5.11.7's
  * {@code CannonMountPoint.bigCannonInsert(ItemStack, boolean, MountedBigCannonContraption, PitchOrientedContraptionEntity)}
- * public static entry point, one item per requested tick. This class never
- * writes cannon block-entity NBT, never calls {@code loadBlock} and never
- * keeps a second ammunition store: the projectile or cartridge only leaves
- * the source container in the same transaction that hands it to CBC.</p>
+ * with its native cooldown and by-product semantics. Sliding, screw and other
+ * non-quick-firing breeches are loaded through CBC's public
+ * {@code CannonMountPoint.loadProjectile}/{@code loadCartridge} stage routines,
+ * which place the projectile in the chamber and then push it one block forward
+ * with a positive cartridge, exactly matching CBC's hand-loading block data.
+ * Both paths move at most one item per requested tick. This class never writes
+ * cannon block-entity NBT and never keeps a second ammunition store: the
+ * projectile or cartridge only leaves the source container in the same
+ * transaction that hands it to CBC.</p>
  *
  * <p>CBC's {@code bigCannonInsert} return value is not a pure remainder. When
  * a projectile is pushed into a fired chamber, CBC loads the new projectile
@@ -362,12 +373,14 @@ public final class CbcOrdnanceSupply {
      * Big-cannon auto-loading (PLAN 6.4 / S6). Called by the station only
      * after the safety lock, the fire request and the alignment gate passed.
      *
-     * <p>Every call re-reads the live mount, the live pitch-oriented
-     * contraption entity and the live quick-firing breech. The classifier's
-     * {@code autoLoadable} flag is only a display snapshot and is never
-     * trusted here: a breech that was cooling or open when classified must
-     * become loadable again once CBC reports it ready, while a sliding or
-     * screw breech can never pass this gate.</p>
+     * <p>Every call re-reads the live mount and pitch-oriented contraption
+     * entity. Quick-firing breeches are gated live on CBC's
+     * {@code canBeAutomaticallyLoaded()} and keep their native cooldown; a
+     * breech that was cooling or open when classified becomes loadable again
+     * once CBC reports it ready. Sliding, screw and other non-quick-firing
+     * breeches use the direct two-stage CBC block-data loader instead, so every
+     * assembled cannon takes its projectile and positive cartridge from the
+     * weapon proxy's adjacent containers.</p>
      *
      * @return {@code 1} when one projectile or one positive-propellant
      *         cartridge was accepted by CBC this tick, otherwise {@code 0}
@@ -383,10 +396,6 @@ public final class CbcOrdnanceSupply {
         }
         PitchOrientedContraptionEntity entity = mount.getContraption();
         if (entity == null || !entity.isAlive() || entity.getContraption() != big) {
-            return 0;
-        }
-        // Live breech gate before touching the supply endpoint at all.
-        if (!bigCannonBreechReady(big)) {
             return 0;
         }
         BlockPos proxyPos = supplyProxy(level, core, state);
@@ -478,7 +487,29 @@ public final class CbcOrdnanceSupply {
         if (!entity.isAlive() || entity.getContraption() != big) {
             return false;
         }
-        return bigCannonBreechReady(big);
+        // Only quick-firing breeches have a transient native gate. All other
+        // assembled big cannons are loaded in proxy-controlled stages below.
+        return !bigCannonUsesNativeQuickfiring(big) || bigCannonBreechReady(big);
+    }
+
+    /**
+     * Whether the live contraption's breech is a CBC quick-firing breech. Such
+     * mounts must keep using the native insertion path so CBC's loading
+     * cooldown, chamber ordering and displaced-cartridge by-product stay
+     * authoritative. Any other breech kind uses the direct two-stage loader.
+     */
+    private static boolean bigCannonUsesNativeQuickfiring(MountedBigCannonContraption big) {
+        BlockPos startPos = big.getStartPos();
+        Direction orientation = big.initialOrientation();
+        if (startPos == null || orientation == null) {
+            return false;
+        }
+        BlockPos breechPos = startPos.relative(orientation.getOpposite());
+        if (big.presentBlockEntities.get(breechPos) instanceof QuickfiringBreechBlockEntity) {
+            return true;
+        }
+        StructureTemplate.StructureBlockInfo info = big.getBlocks().get(breechPos);
+        return info != null && info.state().getBlock() instanceof QuickfiringBreechBlock;
     }
 
     private static int attemptBigCannonLoad(ServerLevel level, BlockPos proxyPos, MountedBigCannonContraption big,
@@ -563,6 +594,7 @@ public final class CbcOrdnanceSupply {
         } catch (RuntimeException ex) {
             return BIG_NOT_LOADED;
         }
+        boolean nativeQuickfiring = bigCannonUsesNativeQuickfiring(big);
         for (int slot = 0; slot < slots; slot++) {
             ItemStack candidate;
             try {
@@ -585,19 +617,23 @@ public final class CbcOrdnanceSupply {
                 continue;
             }
             ItemStack one = candidate.copyWithCount(1);
-            // 1) Native simulation first. A same-components non-empty return
-            // (cooling breech, no chamber space, projectile missing for a
-            // cartridge, wrong type, ...) skips this candidate before any source
-            // item is touched. An empty return or a different-stack return (the
-            // displaced old cartridge) means CBC accepts the input; simulation
-            // of a by-product is inspected only and never stored or spawned.
-            ItemStack simulated;
+            // 1) Target acceptance first, before any source item is touched.
+            // Quick-firing breeches ask CBC's native simulation (cooling/open
+            // gates, occupied chamber, displaced by-product). Other breeches
+            // validate CBC's two hand-loading stages directly on the live
+            // chamber and forward block.
+            boolean accepted;
             try {
-                simulated = CannonMountPoint.bigCannonInsert(one.copy(), true, big, entity);
+                if (nativeQuickfiring) {
+                    ItemStack simulated = CannonMountPoint.bigCannonInsert(one.copy(), true, big, entity);
+                    accepted = bigCannonInsertAccepted(simulated, one);
+                } else {
+                    accepted = directBigCannonCanLoad(big, entity, one, cartridge);
+                }
             } catch (RuntimeException ex) {
                 continue;
             }
-            if (!bigCannonInsertAccepted(simulated, one)) {
+            if (!accepted) {
                 continue;
             }
             // 2) Single-item source extraction simulation.
@@ -628,11 +664,28 @@ public final class CbcOrdnanceSupply {
                 returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
                 return BIG_ABORTED;
             }
-            // 4) Commit through CBC's native entry point. `extracted` is passed
-            // as-is so any in-place mutation CBC performed before throwing is what
-            // gets rolled back. The return is not a pure remainder: empty means
-            // plain success, the same item+components is a refusal of our input,
-            // and a different stack is a by-product CBC pushed out (old casing).
+            if (!nativeQuickfiring) {
+                // 4a) Non-quick-firing breech: use CBC's public hand-loading
+                // stage routines. Projectile stage fills the empty chamber;
+                // cartridge stage pushes that projectile forward by one block
+                // and seats the cartridge behind it, matching manual loading.
+                try {
+                    if (!directBigCannonLoad(big, entity, extracted, cartridge)) {
+                        returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                        return BIG_ABORTED;
+                    }
+                    return BIG_LOADED;
+                } catch (RuntimeException ex) {
+                    returnToSourceOrDrop(level, proxyPos, source, slot, extracted);
+                    return BIG_ABORTED;
+                }
+            }
+            // 4b) Commit through CBC's native quick-firing entry point.
+            // `extracted` is passed as-is so any in-place mutation CBC performed
+            // before throwing is what gets rolled back. The return is not a pure
+            // remainder: empty means plain success, the same item+components is
+            // a refusal of our input, and a different stack is a by-product CBC
+            // pushed out (old casing).
             ItemStack remainder;
             try {
                 remainder = CannonMountPoint.bigCannonInsert(extracted, false, big, entity);
@@ -669,6 +722,72 @@ public final class CbcOrdnanceSupply {
             return BIG_LOADED;
         }
         return BIG_NOT_LOADED;
+    }
+
+    /**
+     * Target-side validation for CBC's public two-stage hand-loading routines
+     * on non-quick-firing big cannons. Stage one requires an empty chamber
+     * ({@code startPos}) and an empty forward cannon block able to receive the
+     * projectile next tick. Stage two requires the projectile already seated in
+     * the chamber and an empty forward block that can receive it when the
+     * cartridge pushes it forward. The munition's own CBC hand-loading state is
+     * validated against the cannon axis, so wrong-axis or non-munition items
+     * are refused before the source container is touched.
+     */
+    private static boolean directBigCannonCanLoad(MountedBigCannonContraption big,
+                                                  PitchOrientedContraptionEntity entity,
+                                                  ItemStack one, boolean cartridge) {
+        BlockPos startPos = big.getStartPos();
+        Direction direction = big.initialOrientation();
+        if (startPos == null || direction == null || one.isEmpty()) {
+            return false;
+        }
+        BlockEntity startBe = big.presentBlockEntities.get(startPos);
+        BlockEntity forwardBe = big.presentBlockEntities.get(startPos.relative(direction));
+        if (!(startBe instanceof IBigCannonBlockEntity start)
+                || !(forwardBe instanceof IBigCannonBlockEntity forward)
+                || !(startBe.getBlockState().getBlock() instanceof BigCannonBlock cannonBlock)
+                || !(Block.byItem(one.getItem()) instanceof BigCannonMunitionBlock munition)) {
+            return false;
+        }
+        Axis axis = cannonBlock.getFacing(startBe.getBlockState()).getAxis();
+        StructureTemplate.StructureBlockInfo loadInfo;
+        try {
+            loadInfo = munition.getHandloadingInfo(one, startPos, direction, entity.level().registryAccess());
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        if (loadInfo == null || loadInfo.state().isAir()
+                || !IBigCannonBlockEntity.isValidMunitionState(axis, loadInfo)) {
+            return false;
+        }
+        StructureTemplate.StructureBlockInfo seated = start.cannonBehavior().block();
+        if (cartridge) {
+            return seated.state().getBlock() instanceof ProjectileBlock<?>
+                    && forward.cannonBehavior().canLoadBlock(seated);
+        }
+        return seated.state().isAir() && forward.cannonBehavior().canLoadBlock(loadInfo);
+    }
+
+    /**
+     * Commits one validated stage through CBC's public loading routines. These
+     * are the same routines CBC uses for hand-loaded big cannons: they update
+     * the chamber/forward block behaviors and synchronize the changed
+     * structure blocks to clients. No NBT is written directly here.
+     */
+    private static boolean directBigCannonLoad(MountedBigCannonContraption big,
+                                               PitchOrientedContraptionEntity entity,
+                                               ItemStack one, boolean cartridge) {
+        if (!directBigCannonCanLoad(big, entity, one, cartridge)
+                || !(Block.byItem(one.getItem()) instanceof BigCannonMunitionBlock munition)) {
+            return false;
+        }
+        if (cartridge) {
+            CannonMountPoint.loadCartridge(one, munition, entity, big);
+        } else {
+            CannonMountPoint.loadProjectile(one, munition, entity, big);
+        }
+        return true;
     }
 
     /**

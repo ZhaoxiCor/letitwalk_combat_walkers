@@ -72,8 +72,8 @@ import java.util.Locale;
  * placed next to an explicit supply endpoint. They cover the projectile
  * filter (empty / exact components, count ignored), positive-propellant
  * cartridge selection independent of the projectile filter, empty cartridges
- * and unmatched projectiles, CBC's loading cooldown, non-quick-firing
- * breeches, the rollback/drop path through a controlled source handler,
+ * and unmatched projectiles, CBC's loading cooldown, two-stage proxy loading
+ * for sliding and screw breeches, the rollback/drop path through a controlled source handler,
  * CBC's native {@code bigCannonInsert} return semantics, and the full
  * by-product cycle: after a real shot the next projectile pushes the spent
  * cartridge out of the chamber, CBC returns that old casing, our transaction
@@ -426,46 +426,76 @@ public final class CbcCannonAutoLoadGameTests {
     }
 
     // ------------------------------------------------------------------
-    // Test 4: non-quick-firing (sliding) breech is never auto-loaded
+    // Test 4: sliding and screw breeches are fed by the proxy in two CBC stages
     // ------------------------------------------------------------------
 
     @GameTest(template = "chair_test", batch = "cbc_big_cannon_load")
-    public static void slidingBreechBigCannonIsRefusedByAutoLoadWithZeroDeduction(GameTestHelper h) {
+    public static void slidingBreechBigCannonAutoLoadsFromProxyInTwoStages(GameTestHelper h) {
+        assertNonQuickFiringBreechAutoLoads(h, "cast_iron", "cast_iron_sliding_breech",
+                CannonMountInfo.BreechKind.SLIDING);
+    }
+
+    @GameTest(template = "chair_test", batch = "cbc_big_cannon_load")
+    public static void screwBreechBigCannonAutoLoadsFromProxyInTwoStages(GameTestHelper h) {
+        assertNonQuickFiringBreechAutoLoads(h, "steel", "steel_screw_breech", CannonMountInfo.BreechKind.SCREW);
+    }
+
+    private static void assertNonQuickFiringBreechAutoLoads(GameTestHelper h, String material, String breechPath,
+                                                            CannonMountInfo.BreechKind expectedKind) {
         ServerLevel level = h.getLevel();
-        Rig rig = assembleRig(h, "cast_iron", "cast_iron_sliding_breech");
+        Rig rig = assembleRig(h, material, breechPath);
         if (rig == null) {
             return;
         }
-        if (rig.head().breechKind() != CannonMountInfo.BreechKind.SLIDING || rig.head().autoLoadable()
-                || rig.breech() != null) {
-            h.fail("sliding-breech big cannon fixture must be classified as non-auto-loadable without a quick-firing breech: "
-                    + rig.head());
+        if (rig.head().breechKind() != expectedKind || rig.head().autoLoadable() || rig.breech() != null) {
+            h.fail("non-quick-firing fixture must stay outside CBC's quick-firing native loader: " + rig.head());
             return;
         }
         BlockPos proxyPos = rig.mountPos().offset(3, 0, 6);
         ChestBlockEntity chest = placeChest(level, proxyPos.east());
         if (chest == null) {
-            h.fail("could not place the sliding-breech supply chest at " + proxyPos.east());
+            h.fail("could not place the supply chest at " + proxyPos.east());
             return;
         }
         Item solidShot = cbcItem("solid_shot");
         Item apShot = cbcItem("ap_shot");
         ItemStack positive = BigCartridgeBlockItem.getWithPower(2);
-        ItemStack plainSolid = new ItemStack(solidShot, 1);
         chest.setItem(0, new ItemStack(solidShot, 3));
         chest.setItem(1, positive.copyWithCount(3));
         chest.setItem(2, new ItemStack(apShot, 2));
         chest.setChanged();
-        ItemStack nativeSim = CannonMountPoint.bigCannonInsert(new ItemStack(solidShot, 1), true, rig.big(), rig.entity());
-        int loaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), ItemStack.EMPTY);
-        int loadedWithProjectileFilter = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), plainSolid);
-        if (nativeSim.isEmpty() || loaded != 0 || loadedWithProjectileFilter != 0
-                || countMatching(chest, plainSolid) != 3 || countMatching(chest, positive) != 3
-                || countItem(chest, apShot) != 2 || !isAir(chamberInfo(rig.big())) || !isAir(forwardInfo(rig.big()))) {
-            h.fail("a sliding-breech big cannon must never be auto-loaded or deducted: nativeSimEmpty=" + nativeSim.isEmpty()
-                    + " loaded=" + loaded + "/" + loadedWithProjectileFilter + " solid=" + countMatching(chest, plainSolid)
-                    + " positive=" + countMatching(chest, positive) + " ap=" + countItem(chest, apShot)
-                    + " chamber=" + blockName(chamberInfo(rig.big())));
+        ItemStack apFilter = new ItemStack(apShot, 1);
+        int projectileLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter);
+        if (projectileLoaded != 1
+                || blockOf(chamberInfo(rig.big())) != Block.byItem(apShot)
+                || !isAir(forwardInfo(rig.big()))
+                || countMatching(chest, new ItemStack(solidShot, 1)) != 3 || countItem(chest, apShot) != 1
+                || countMatching(chest, positive) != 3) {
+            h.fail("first proxy stage must load only the filtered projectile into the empty chamber: loaded="
+                    + projectileLoaded + " solid=" + countMatching(chest, new ItemStack(solidShot, 1))
+                    + " ap=" + countItem(chest, apShot) + " positive=" + countMatching(chest, positive)
+                    + " chamber=" + blockName(chamberInfo(rig.big())) + " forward=" + blockName(forwardInfo(rig.big())));
+            return;
+        }
+        int cartridgeLoaded = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(), apFilter);
+        if (cartridgeLoaded != 1
+                || blockOf(chamberInfo(rig.big())) != Block.byItem(positive.getItem())
+                || blockOf(forwardInfo(rig.big())) != Block.byItem(apShot)
+                || countMatching(chest, new ItemStack(solidShot, 1)) != 3 || countItem(chest, apShot) != 1
+                || countMatching(chest, positive) != 2) {
+            h.fail("second proxy stage must seat one positive cartridge behind the projectile: loaded="
+                    + cartridgeLoaded + " solid=" + countMatching(chest, new ItemStack(solidShot, 1))
+                    + " ap=" + countItem(chest, apShot) + " positive=" + countMatching(chest, positive)
+                    + " chamber=" + blockName(chamberInfo(rig.big())) + " forward=" + blockName(forwardInfo(rig.big())));
+            return;
+        }
+        int extra = CbcOrdnanceSupply.loadBigCannonOnce(level, proxyPos, rig.big(), rig.entity(),
+                new ItemStack(solidShot, 1));
+        if (extra != 0 || countMatching(chest, new ItemStack(solidShot, 1)) != 3 || countItem(chest, apShot) != 1
+                || countMatching(chest, positive) != 2) {
+            h.fail("a fully loaded non-quick-firing cannon must not consume extra rounds: loaded=" + extra
+                    + " solid=" + countMatching(chest, new ItemStack(solidShot, 1))
+                    + " ap=" + countItem(chest, apShot) + " positive=" + countMatching(chest, positive));
             return;
         }
         h.succeed();

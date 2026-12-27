@@ -567,16 +567,11 @@ public final class WalkerWeaponProxyGameTests {
         BlockPos bigMount = h.absolutePos(new BlockPos(2, 2, 2));
         CannonMountInfo autoRow = syntheticAutocannon(autoMount, FireAssignment.FOLLOW_LEFT);
         CannonMountInfo bigRow = syntheticBigCannon(bigMount, FireAssignment.FOLLOW_RIGHT);
-        CannonMountInfo manualBigRow = new CannonMountInfo(bigMount, CannonMountInfo.Family.BIG_CANNON,
-                cbcId("bronze"), 5, 2, 1, 1, 0, CannonMountInfo.BreechKind.SLIDING, false,
-                FireAssignment.FOLLOW_RIGHT, ItemStack.EMPTY);
-        // Autocannon names count barrels + breech for display only; the
-        // functional barrel count and auto-load capability stay independent.
-        if (autoRow.barrelCount() != 4 || autoRow.displayLength() != 5 || bigRow.displayLength() != 5
-                || !autoRow.supportsProxyAutoLoad() || !bigRow.supportsProxyAutoLoad()
-                || manualBigRow.displayLength() != 5 || manualBigRow.supportsProxyAutoLoad()) {
-            h.fail("cannon display length or proxy auto-load capability mismatch: auto=" + autoRow
-                    + " big=" + bigRow + " manual=" + manualBigRow);
+        // Autocannon names count barrels + breech + recoil springs for display
+        // only; the functional barrel count stays independent.
+        if (autoRow.barrelCount() != 4 || autoRow.breechCount() != 1 || autoRow.recoilSpringCount() != 1
+                || autoRow.displayLength() != 6 || bigRow.displayLength() != 5) {
+            h.fail("cannon display length mismatch: auto=" + autoRow + " big=" + bigRow);
             return;
         }
 

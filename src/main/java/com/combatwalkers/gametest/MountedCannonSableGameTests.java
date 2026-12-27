@@ -257,8 +257,8 @@ public final class MountedCannonSableGameTests {
             if (!info.mountPos().equals(mountPos) || info.family() != CannonMountInfo.Family.AUTOCANNON
                     || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron")
                     .equals(info.materialId())
-                    || info.barrelCount() != 2 || info.displayLength() != 3
-                    || !info.supportsProxyAutoLoad() || info.chamberCount() != 0 || info.muzzleCount() != 0
+                    || info.barrelCount() != 2 || info.displayLength() != 4
+                    || info.chamberCount() != 0 || info.muzzleCount() != 0
                     || info.breechCount() != 1 || info.recoilSpringCount() != 1
                     || info.breechKind() != CannonMountInfo.BreechKind.AUTOCANNON || info.autoLoadable()
                     || info.effectiveAssignment() != FireAssignment.FOLLOW_LEFT || !info.ammoFilter().isEmpty()) {

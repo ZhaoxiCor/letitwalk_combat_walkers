@@ -601,7 +601,7 @@ public final class CbcBindingAimGameTests {
         for (String material : List.of("cast_iron", "bronze", "steel")) {
             CbcCannonMountStation station = new CbcCannonMountStation(new StationId("auto_" + material),
                     FireAssignment.FOLLOW_LEFT, mount, autoHead(cbc(material), 4));
-            expectReadout(h, station, HUD + "autocannon." + material, List.of("5"),
+            expectReadout(h, station, HUD + "autocannon." + material, List.of("6"),
                     TriggerGroup.PRIMARY, ActivationMode.HOLD, true);
         }
         for (String material : List.of("log", "wrought_iron", "cast_iron", "bronze", "steel", "nethersteel")) {
@@ -613,7 +613,7 @@ public final class CbcBindingAimGameTests {
         ResourceLocation addonMaterial = ResourceLocation.fromNamespaceAndPath("addon_guns", "plasma");
         CbcCannonMountStation unknownAuto = new CbcCannonMountStation(new StationId("auto_other"),
                 FireAssignment.AUTONOMOUS_2, mount, autoHead(addonMaterial, 3));
-        expectReadout(h, unknownAuto, HUD + "autocannon.other", List.of("4", addonMaterial.toString()),
+        expectReadout(h, unknownAuto, HUD + "autocannon.other", List.of("5", addonMaterial.toString()),
                 TriggerGroup.AUTONOMOUS_2, ActivationMode.TOGGLE, false);
         ResourceLocation unknownCbcMaterial = cbc("unobtainium");
         CbcCannonMountStation unknownBig = new CbcCannonMountStation(new StationId("big_other"),
@@ -628,7 +628,7 @@ public final class CbcBindingAimGameTests {
         // Legacy trigger-group constructor still yields the matching legal binding.
         CbcCannonMountStation legacy = new CbcCannonMountStation(new StationId("legacy_auto"),
                 TriggerGroup.AUTONOMOUS_4, mount, autoHead(cbc("bronze"), 2));
-        expectReadout(h, legacy, HUD + "autocannon.bronze", List.of("3"),
+        expectReadout(h, legacy, HUD + "autocannon.bronze", List.of("4"),
                 TriggerGroup.AUTONOMOUS_4, ActivationMode.TOGGLE, false);
         if (legacy.assignment() != FireAssignment.AUTONOMOUS_4) {
             h.fail("legacy AUTONOMOUS_4 constructor must resolve to FireAssignment.AUTONOMOUS_4");
