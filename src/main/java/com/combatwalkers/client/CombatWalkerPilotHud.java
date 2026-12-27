@@ -95,13 +95,15 @@ public final class CombatWalkerPilotHud {
 
     private static final int HAND_PANEL_W = 108;
     private static final int HAND_PANEL_H = 26;
-    private static final int HAND_PANEL_GAP = 4;
     private static final int HAND_ICON_X = 3;
     private static final int HAND_ICON_Y = 5;
     private static final int HAND_TEXT_X = 22;
     private static final int HAND_TEXT_W = HAND_PANEL_W - HAND_TEXT_X - 3;
     private static final int HAND_STATUS_Y = 11;
+    private static final float HAND_NAME_SCALE = 0.85F;
     private static final float HAND_STATUS_SCALE = 0.72F;
+    private static final int HAND_PANEL_BG_COLOR = 0x4D263241;
+    private static final int HAND_PANEL_BORDER_COLOR = 0x8099ADC4;
     private static final int HAND_LINE1_COLOR = 0xFFE4EDF8;
     private static final int HAND_MUTED_COLOR = 0xFF9AA5B1;
     private static final int AMMO_OK_COLOR = 0xFFB7F0C4;
@@ -377,7 +379,8 @@ public final class CombatWalkerPilotHud {
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
-        int y = height - 30 - HAND_PANEL_GAP - HAND_PANEL_H;
+        // Both hand panels sit flush against the bottom edge of the screen.
+        int y = height - HAND_PANEL_H;
         int leftX = 6;
         int rightX = width - 6 - HAND_PANEL_W;
         // Follower lists are rendered before (and above) the hand panels so the
@@ -391,11 +394,9 @@ public final class CombatWalkerPilotHud {
             renderFireControlPanel(graphics, font, width, height);
         }
         renderHandWeaponPanel(graphics, font, leftX, y,
-                "hud.letitwalk_combat_walkers.hand_left",
                 leftWeaponId, leftAmmo, leftMaxAmmo, leftReloadTicks,
                 showArmament, leftAmmoKindId, leftAmmoKindState);
         renderHandWeaponPanel(graphics, font, rightX, y,
-                "hud.letitwalk_combat_walkers.hand_right",
                 rightWeaponId, rightAmmo, rightMaxAmmo, rightReloadTicks,
                 showArmament, rightAmmoKindId, rightAmmoKindState);
     }
@@ -549,18 +550,16 @@ public final class CombatWalkerPilotHud {
     }
 
     private static void renderHandWeaponPanel(GuiGraphics graphics, Font font, int x, int y,
-                                              String handLabelKey, String weaponId,
-                                              int ammo, int maxAmmo, int reloadTicks,
+                                              String weaponId, int ammo, int maxAmmo, int reloadTicks,
                                               boolean kindKnown, String ammoKindId,
                                               @Nullable HandAmmoState ammoKindState) {
-        graphics.fill(x, y, x + HAND_PANEL_W, y + HAND_PANEL_H, 0xA610151C);
-        int border = 0xCC6B7C93;
+        graphics.fill(x, y, x + HAND_PANEL_W, y + HAND_PANEL_H, HAND_PANEL_BG_COLOR);
+        int border = HAND_PANEL_BORDER_COLOR;
         graphics.fill(x, y, x + HAND_PANEL_W, y + 1, border);
         graphics.fill(x, y + HAND_PANEL_H - 1, x + HAND_PANEL_W, y + HAND_PANEL_H, border);
         graphics.fill(x, y, x + 1, y + HAND_PANEL_H, border);
         graphics.fill(x + HAND_PANEL_W - 1, y, x + HAND_PANEL_W, y + HAND_PANEL_H, border);
 
-        String handLabel = Component.translatable(handLabelKey).getString();
         int textX = x + HAND_TEXT_X;
         int barX = x + 3;
         int barW = HAND_PANEL_W - 6;
@@ -571,18 +570,16 @@ public final class CombatWalkerPilotHud {
 
         Item item = resolveWeaponItem(weaponId);
         if (item == null) {
-            graphics.drawString(font, font.plainSubstrByWidth(handLabel, HAND_TEXT_W), textX, y + 2,
-                    HAND_MUTED_COLOR, true);
             String empty = Component.translatable("hud.letitwalk_combat_walkers.hand.empty").getString();
-            drawScaledClipped(graphics, font, empty, textX, y + HAND_STATUS_Y, HAND_STATUS_SCALE,
+            drawScaledClipped(graphics, font, empty, textX, y + 2, HAND_NAME_SCALE,
                     HAND_TEXT_W, HAND_MUTED_COLOR, ELLIPSIS);
             return;
         }
         ItemStack stack = new ItemStack(item);
         graphics.renderItem(stack, x + HAND_ICON_X, y + HAND_ICON_Y);
         String weaponName = stack.getHoverName().getString();
-        String line1 = font.plainSubstrByWidth(handLabel + " " + weaponName, HAND_TEXT_W);
-        graphics.drawString(font, line1, textX, y + 2, HAND_LINE1_COLOR, true);
+        drawScaledClipped(graphics, font, weaponName, textX, y + 2, HAND_NAME_SCALE,
+                HAND_TEXT_W, HAND_LINE1_COLOR, ELLIPSIS);
 
         boolean reloading = reloadTicks > 0;
         String reloadText = Component.translatable("hud.letitwalk_combat_walkers.hand.reloading",

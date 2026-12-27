@@ -256,8 +256,6 @@
   "tooltip.letitwalk_combat_walkers.training_weapon.recoil": "Recoil: upward +%s°/shot, cap %s°; after %s ticks idle, recovers %s°/tick",
   "tooltip.letitwalk_combat_walkers.training_weapon.power": "Per shot: energy %s | heat %s",
   "tooltip.letitwalk_combat_walkers.training_weapon.direction": "Blocked while fire-control insurance is ON; shots follow the muzzle's current direction and never home to the crosshair target",
-  "hud.letitwalk_combat_walkers.hand_left": "Mech Left",
-  "hud.letitwalk_combat_walkers.hand_right": "Mech Right",
   "hud.letitwalk_combat_walkers.weapon_empty": "No weapon",
   "hud.letitwalk_combat_walkers.reloading": "Reloading",
   "hud.letitwalk_combat_walkers.hand.empty": "Empty",
