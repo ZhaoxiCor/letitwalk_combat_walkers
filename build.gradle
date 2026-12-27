@@ -16,6 +16,10 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
+repositories {
+    mavenCentral()
+}
+
 dependencies {
     compileOnly files(
             "libs/let_it_walk-1.0.0.jar",
@@ -30,7 +34,15 @@ dependencies {
             "libs/sablelife-neoforge-1.21.1-v0.1.518.jar"
     )
     localRuntime fileTree(dir: "testlibs", include: ["*.jar"])
+    testImplementation platform("org.junit:junit-bom:5.11.4")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testImplementation sourceSets.main.output
+    testRuntimeOnly sourceSets.main.output
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
+
+sourceSets.test.compileClasspath += configurations.compileClasspath
+sourceSets.test.runtimeClasspath += configurations.runtimeClasspath
 
 apply from: "gradle/dependency-lock.gradle"
 
@@ -88,4 +100,8 @@ tasks.register("cleanGameTestWorld", Delete) {
 tasks.named("runGameTestServer").configure {
     dependsOn tasks.named("cleanGameTestWorld")
     outputs.upToDateWhen { false }
+}
+
+tasks.named("test").configure {
+    useJUnitPlatform()
 }
