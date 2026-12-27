@@ -1203,6 +1203,57 @@ public final class WalkerWeaponProxyGameTests {
                 return;
             }
         }
+        // Unified column viewport: hands, mounted filters and cannon filters are
+        // all client-relocatable. Visible filters share one right-hand column,
+        // hidden rows sit at the sentinel, and every replacement keeps its
+        // absolute slot index and original container.
+        int hidden = CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD;
+        int[] handWeaponYs = {55, hidden};
+        int[] handFilterYs = {55, hidden};
+        int[] mountedYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
+        int[] cannonYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        java.util.Arrays.fill(mountedYs, hidden);
+        java.util.Arrays.fill(cannonYs, hidden);
+        mountedYs[0] = 88;
+        cannonYs[0] = 120;
+        cannonYs[1] = 150;
+        Slot handWeaponBefore = opened.slots.get(0);
+        Slot handFilterBefore = opened.slots.get(1);
+        Slot missingHandBefore = opened.slots.get(2);
+        Slot mountedBefore = opened.slots.get(CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START);
+        Slot cannonBefore = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START);
+        opened.layoutClientSlots(handWeaponYs, handFilterYs, mountedYs, cannonYs);
+        Slot handWeapon = opened.slots.get(0);
+        Slot handFilter = opened.slots.get(1);
+        Slot missingHand = opened.slots.get(2);
+        Slot mounted = opened.slots.get(CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START);
+        Slot cannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START);
+        Slot secondCannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 1);
+        Slot hiddenCannon = opened.slots.get(CombatWalkerWeaponProxyMenu.CANNON_SLOT_START + 2);
+        if (handWeapon == handWeaponBefore || handFilter == handFilterBefore || missingHand == missingHandBefore
+                || mounted == mountedBefore || cannon == cannonBefore
+                || handWeapon.index != 0 || handWeapon.container != handWeaponBefore.container
+                || handFilter.index != 1 || handFilter.container != handFilterBefore.container
+                || missingHand.index != 2 || missingHand.container != missingHandBefore.container
+                || mounted.index != CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START
+                || mounted.container != mountedBefore.container
+                || cannon.index != CombatWalkerWeaponProxyMenu.CANNON_SLOT_START
+                || cannon.container != cannonBefore.container) {
+            h.fail("unified column layout replaced a slot with a different index or container");
+            return;
+        }
+        if (handWeapon.x != CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X || handWeapon.y != 55
+                || handFilter.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || handFilter.y != 55
+                || missingHand.x != hidden || missingHand.y != hidden
+                || mounted.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || mounted.y != 88
+                || cannon.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || cannon.y != 120
+                || secondCannon.x != CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X || secondCannon.y != 150
+                || hiddenCannon.x != hidden || hiddenCannon.y != hidden
+                || !handWeapon.isActive() || !mounted.isActive() || !cannon.isActive() || !secondCannon.isActive()
+                || !hiddenCannon.isActive()) {
+            h.fail("unified column viewport geometry or activity mismatch");
+            return;
+        }
 
         // Legacy WeaponProxyLayoutPayload stays byte-compatible.
         WeaponProxyLayoutPayload legacy = new WeaponProxyLayoutPayload(proxyPos, handLeft, null, List.of(mountedPos));

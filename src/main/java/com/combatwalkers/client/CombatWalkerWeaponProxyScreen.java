@@ -6,7 +6,6 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
@@ -28,13 +27,14 @@ import java.util.Set;
 /**
  * Weapon Proxy GUI.
  *
- * <p>Single unified page: the left panel always keeps the two hand rows
- * (mech left / right, each with a weapon slot and an ammo mark slot) at the
- * top, followed by one scrollable list that contains the mounted weapon
- * section and the cannon mount section. The mouse wheel pages through that
- * list one screen at a time. The right column holds the player inventory and a
- * compact help block. The whole logical canvas is uniformly scaled to fit the
- * current window, so the GUI stays usable at any GUI scale.</p>
+ * <p>Single unified page: the left panel is one scrollable column containing
+ * the two hand rows (mech left / right, each with a weapon slot and an ammo
+ * filter slot), the mounted weapon section and the cannon mount section. The
+ * mouse wheel pages through that column one screen at a time. All ammo filter
+ * slots line up in the same right-hand column. The right column holds the
+ * player inventory and a compact help block. The whole logical canvas is
+ * uniformly scaled to fit the current window, so the GUI stays usable at any
+ * GUI scale.</p>
  *
  * <p>Cannon rows show type, part counts, breech kind, auto/manual loading
  * status, clickable trigger/aim binding buttons and the ghost ammo filter
@@ -49,9 +49,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     public static final int GUI_H = 248;
     private static final int SCREEN_MARGIN = 4;
     private static final int BOTTOM_MARGIN = 8;
-    /** Clearance kept between a docked external sidebar (e.g. FTB Library) and this canvas. */
-    private static final int OVERLAY_GAP = 4;
-    private static final int OVERLAY_EDGE_TOLERANCE = 4;
+    /** FTB Library's docked sidebar button group, hidden while this screen is open. */
     private static final String FTB_SIDEBAR_CLASS =
             "dev.ftb.mods.ftblibrary.sidebar.SidebarGroupGuiButton";
     private static final int LEFT_PANEL_X = 8;
@@ -59,13 +57,18 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     private static final int LEFT_PANEL_W = 268;
     private static final int LEFT_PANEL_H = GUI_H - LEFT_PANEL_Y - BOTTOM_MARGIN;
 
-    // Scrollable lower list (mounted weapons + cannon mounts), UI coordinates relative to topLeft.
-    private static final int LIST_TOP = 102;
+    // Single scrollable column (hands + mounted weapons + cannon mounts), UI coordinates relative to topLeft.
+    private static final int LIST_TOP = 40;
     private static final int LIST_BOTTOM = LEFT_PANEL_Y + LEFT_PANEL_H - BOTTOM_MARGIN;
     private static final int LIST_VIEW_H = LIST_BOTTOM - LIST_TOP;
     private static final int LIST_HEADER_H = 18;
     private static final int LIST_NOTE_H = 18;
-    private static final int LIST_TEXT_W = LEFT_PANEL_W - 24;
+    /** All ammo filter slots (hands, mounted weapons, cannons) share this column. */
+    private static final int FILTER_SLOT_X = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
+    private static final int LIST_TEXT_W = FILTER_SLOT_X - (LEFT_PANEL_X + 12) - 6;
+    /** Vertical inset of a hand slot inside its 30 px row. */
+    private static final int HAND_SLOT_VISIBLE_Y_OFFSET = 7;
+    private static final int COLUMN_HEADER_Y = 29;
 
     // Cannon row geometry (UI coordinates relative to topLeft).
     private static final int CONTENT_X = LEFT_PANEL_X + 12;
@@ -100,7 +103,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     /** Auto-load / manual-only indicator to the right of the binding button. */
     private static final int STATUS_X = BIND_BUTTON_X + BIND_BUTTON_WIDTH + 6;
     /** Filter label is right-aligned against the left side of the filter slot. */
-    private static final int FILTER_LABEL_RIGHT = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X - 5;
+    private static final int FILTER_LABEL_RIGHT = FILTER_SLOT_X - 5;
     private static final int FILTER_LABEL_MAX_W = 34;
 
     private static final int COLOR_TEXT = 0xFFE4EDF8;
@@ -121,6 +124,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     private static final String CBC_NAMESPACE = "createbigcannons";
 
     private enum LowerKind {
+        HAND_ROW,
         MOUNTED_HEADER,
         MOUNTED_ROW,
         MOUNTED_EMPTY,
@@ -178,8 +182,11 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
      * by name because FTB Library is an optional runtime mod, not a build
      * dependency. Its widget is anchored to the real screen edges.
      */
-    private static boolean isFtbSidebar(Renderable renderable) {
-        for (Class<?> type = renderable.getClass(); type != null; type = type.getSuperclass()) {
+    private static boolean isFtbSidebar(Object candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        for (Class<?> type = candidate.getClass(); type != null; type = type.getSuperclass()) {
             if (FTB_SIDEBAR_CLASS.equals(type.getName())) {
                 return true;
             }
@@ -188,32 +195,21 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     }
 
     /**
-     * Width of the screen-edge column occupied by a visible docked FTB sidebar
-     * on the requested side, including a small clearance gap. Zero when no
-     * sidebar is docked there.
+     * Removes FTB Library's docked sidebar widgets from this screen's render
+     * and input lists. The controller screen never renders external screen
+     * widgets either; this screen needs the explicit removal because it still
+     * delegates drawing and input to {@code AbstractContainerScreen}. The
+     * sidebar belongs to the global FTB overlay, so only this screen's lists
+     * are touched and the widget reappears on other screens.
      */
-    private int sidebarInset(boolean left) {
-        int inset = 0;
-        for (Renderable renderable : this.renderables) {
-            if (!(renderable instanceof AbstractWidget widget) || !widget.visible || !isFtbSidebar(renderable)) {
-                continue;
-            }
-            int widgetX = widget.getX();
-            int widgetRight = widgetX + widget.getWidth();
-            if (left && widgetX <= OVERLAY_EDGE_TOLERANCE) {
-                inset = Math.max(inset, widgetRight + OVERLAY_GAP);
-            } else if (!left && widgetRight >= this.width - OVERLAY_EDGE_TOLERANCE) {
-                inset = Math.max(inset, this.width - widgetX + OVERLAY_GAP);
-            }
-        }
-        return inset;
+    private void suppressFtbSidebarWidgets() {
+        this.renderables.removeIf(CombatWalkerWeaponProxyScreen::isFtbSidebar);
+        mutableChildren().removeIf(CombatWalkerWeaponProxyScreen::isFtbSidebar);
     }
 
     /**
-     * Computes the logical-canvas fit for the current window. Normally the
-     * canvas is centred and scaled to fit the whole screen. If that placement
-     * would reach into a docked FTB sidebar column, the canvas is instead
-     * fitted and centred inside the remaining space between the sidebars.
+     * Computes the logical-canvas fit for the current window: uniformly
+     * scaled and centred on the whole screen.
      */
     private UiFrame uiFrame() {
         float availableW = Math.max(1.0F, this.width - SCREEN_MARGIN * 2.0F);
@@ -221,17 +217,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         float scale = Math.max(0.05F, Math.min(1.0F, Math.min(availableW / GUI_W, availableH / GUI_H)));
         float originX = (this.width - GUI_W * scale) / 2.0F;
         float originY = (this.height - GUI_H * scale) / 2.0F;
-        int leftInset = sidebarInset(true);
-        int rightInset = sidebarInset(false);
-        boolean overlapsSidebar = (leftInset > 0 && originX < leftInset)
-                || (rightInset > 0 && originX + GUI_W * scale > this.width - rightInset);
-        if (overlapsSidebar) {
-            float usableW = Math.max(1.0F, this.width - leftInset - rightInset);
-            float insetAvailableW = Math.max(1.0F, usableW - SCREEN_MARGIN * 2.0F);
-            scale = Math.max(0.05F, Math.min(1.0F, Math.min(insetAvailableW / GUI_W, availableH / GUI_H)));
-            originX = leftInset + (usableW - GUI_W * scale) / 2.0F;
-            originY = (this.height - GUI_H * scale) / 2.0F;
-        }
         return new UiFrame(scale, originX, originY);
     }
 
@@ -259,6 +244,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         int uiMouseX = (int) Math.floor(logicalX(mouseX, frame));
         int uiMouseY = (int) Math.floor(logicalY(mouseY, frame));
@@ -270,9 +256,10 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         graphics.pose().translate(frame.originX(), frame.originY(), 0.0F);
         graphics.pose().scale(frame.scale(), frame.scale(), 1.0F);
         this.updateLowerListLayout();
-        // External screen widgets (notably FTB Library's docked sidebars) are
-        // positioned in raw screen coordinates. Keep them out of the scaled
-        // canvas pass and render them unscaled at their real positions instead.
+        // Any remaining external screen widget is positioned in raw screen
+        // coordinates. Keep such widgets out of the scaled canvas pass and
+        // render them unscaled at their real positions instead. FTB's docked
+        // sidebar has already been removed from this screen entirely.
         List<Renderable> externalWidgets = new ArrayList<>(this.renderables);
         this.renderables.removeAll(externalWidgets);
         try {
@@ -306,10 +293,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 x + LEFT_PANEL_X + LEFT_PANEL_W, y + LEFT_PANEL_Y + LEFT_PANEL_H, 0xF0161B23);
         border(graphics, x + LEFT_PANEL_X, y + LEFT_PANEL_Y, LEFT_PANEL_W, LEFT_PANEL_H, 0xFF3C4758);
 
-        renderHandsBackground(graphics, x, y);
-        // Thin separator between the pinned hand rows and the scrollable list.
-        graphics.fill(x + LEFT_PANEL_X + 10, y + LIST_TOP - 3,
-                x + LEFT_PANEL_X + LEFT_PANEL_W - 10, y + LIST_TOP - 2, 0xFF2A3442);
         renderLowerListBackground(graphics, x, y);
 
         // Player inventory is always visible and usable.
@@ -327,34 +310,30 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         }
     }
 
-    private void renderHandsBackground(GuiGraphics graphics, int x, int y) {
-        for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_HANDS; i++) {
-            int rowY = y + CombatWalkerWeaponProxyMenu.HAND_ROW_START_Y
-                    + i * CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT;
-            boolean active = this.menu.isActiveHand(i);
-            graphics.fill(x + LEFT_PANEL_X + 4, rowY,
-                    x + LEFT_PANEL_X + LEFT_PANEL_W - 4, rowY + CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT - 2,
-                    active ? 0xFF1B222C : 0xFF12161B);
-            int slotY = rowY + CombatWalkerWeaponProxyMenu.HAND_SLOT_Y_OFFSET;
-            drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X, slotY, active);
-            drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.HAND_AMMO_SLOT_X, slotY, active);
-        }
-    }
-
     private void renderLowerListBackground(GuiGraphics graphics, int x, int y) {
         for (VisibleItem visible : visibleItems) {
             LowerItem item = visible.item;
             int top = y + visible.top;
-            if (item.kind == LowerKind.MOUNTED_ROW) {
+            if (item.kind == LowerKind.HAND_ROW) {
+                boolean active = this.menu.isActiveHand(item.index);
+                graphics.fill(x + LEFT_PANEL_X + 4, top,
+                        x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT - 2,
+                        active ? 0xFF1B222C : 0xFF12161B);
+                int slotY = top + HAND_SLOT_VISIBLE_Y_OFFSET;
+                drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X, slotY, active);
+                drawSlotBox(graphics, x + FILTER_SLOT_X, slotY, active);
+            } else if (item.kind == LowerKind.MOUNTED_ROW) {
                 graphics.fill(x + LEFT_PANEL_X + 4, top,
                         x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.MOUNTED_ROW_HEIGHT - 1,
                         0xFF1B222C);
+                drawSlotBox(graphics, x + FILTER_SLOT_X, top + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET, true);
             } else if (item.kind == LowerKind.CANNON_ROW) {
                 graphics.fill(x + LEFT_PANEL_X + 4, top,
                         x + LEFT_PANEL_X + LEFT_PANEL_W - 4, top + CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT,
                         0xFF1B222C);
                 border(graphics, x + LEFT_PANEL_X + 4, top,
                         LEFT_PANEL_W - 8, CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT, 0xFF2A3442);
+                drawSlotBox(graphics, x + FILTER_SLOT_X, top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET, true);
             }
         }
     }
@@ -374,8 +353,8 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         graphics.drawString(this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.title.weapon_proxy"),
                 12, 8, 0xFFE8F1FF, false);
-        renderHandsLabels(graphics);
-        renderLowerListLabels(graphics, mouseX, mouseY);
+        renderColumnHeaders(graphics);
+        renderListLabels(graphics, mouseX, mouseY);
         renderHelp(graphics);
         graphics.drawString(this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.inventory"),
@@ -383,41 +362,39 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 CombatWalkerWeaponProxyMenu.PLAYER_MAIN_Y - 11, 0xFFCFE0F3, false);
     }
 
-    private void renderHandsLabels(GuiGraphics graphics) {
+    private void renderColumnHeaders(GuiGraphics graphics) {
         drawScaled(graphics, this.font,
                 Component.translatable(KEY_PREFIX + "col.weapon"),
-                CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X + 3, 28, 0.55F, COLOR_DIM);
-        drawScaled(graphics, this.font,
-                Component.translatable(KEY_PREFIX + "col.ammo_mark"),
-                CombatWalkerWeaponProxyMenu.HAND_AMMO_SLOT_X - 6, 28, 0.55F, COLOR_DIM);
-
-        for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_HANDS; i++) {
-            int rowY = CombatWalkerWeaponProxyMenu.HAND_ROW_START_Y
-                    + i * CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT;
-            boolean active = this.menu.isActiveHand(i);
-            Component label = Component.translatable(i == 0
-                    ? KEY_PREFIX + "hand_left"
-                    : KEY_PREFIX + "hand_right");
-            if (!active) {
-                label = label.copy().append(Component.translatable(KEY_PREFIX + "hand_missing"));
-            }
-            drawScaled(graphics, this.font, label,
-                    LEFT_PANEL_X + 12, rowY + 1, 0.66F, active ? COLOR_TEXT : COLOR_MUTED);
-        }
+                CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X + 3, COLUMN_HEADER_Y, 0.55F, COLOR_DIM);
+        drawRightAlignedClipped(graphics, this.font,
+                Component.translatable(KEY_PREFIX + "col.ammo_filter"),
+                FILTER_SLOT_X + 16, COLUMN_HEADER_Y, 0.55F, 72, COLOR_DIM);
     }
 
-    private void renderLowerListLabels(GuiGraphics graphics, int mouseX, int mouseY) {
+    private void renderListLabels(GuiGraphics graphics, int mouseX, int mouseY) {
         for (VisibleItem visible : visibleItems) {
             LowerItem item = visible.item;
             int top = visible.top;
             switch (item.kind) {
+                case HAND_ROW -> {
+                    boolean active = this.menu.isActiveHand(item.index);
+                    Component label = Component.translatable(item.index == 0
+                            ? KEY_PREFIX + "hand_left"
+                            : KEY_PREFIX + "hand_right");
+                    if (!active) {
+                        label = label.copy().append(Component.translatable(KEY_PREFIX + "hand_missing"));
+                    }
+                    drawScaledClipped(graphics, this.font, label,
+                            CombatWalkerWeaponProxyMenu.WEAPON_SLOT_X + 27, top + 11, 0.66F,
+                            LIST_TEXT_W - 27, active ? COLOR_TEXT : COLOR_MUTED);
+                }
                 case MOUNTED_HEADER -> drawScaled(graphics, this.font,
                         Component.translatable(KEY_PREFIX + "mounted_header"),
                         LEFT_PANEL_X + 12, top + 5, 0.68F, COLOR_TEXT);
                 case MOUNTED_ROW -> {
                     BlockPos pos = this.menu.mountedAt(item.index);
-                    drawScaled(graphics, this.font, mountedName(pos, item.index),
-                            LEFT_PANEL_X + 12, top + 5, 0.62F, COLOR_NAME);
+                    drawScaledClipped(graphics, this.font, mountedName(pos, item.index),
+                            LEFT_PANEL_X + 12, top + 5, 0.62F, LIST_TEXT_W, COLOR_NAME);
                 }
                 case MOUNTED_EMPTY -> drawScaled(graphics, this.font,
                         Component.translatable(KEY_PREFIX + "mounted_empty"),
@@ -587,17 +564,20 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     }
 
     // ------------------------------------------------------------------
-    // Scrollable lower-list layout and pagination
+    // Unified scrollable-column layout and pagination
     // ------------------------------------------------------------------
 
     /**
-     * Rebuilds the flattened mounted + cannon list, snaps the current page to
-     * item boundaries, places the visible lower-list slots and parks every
-     * other lower-list slot outside the GUI. Slot indices and menu activity do
+     * Rebuilds the flattened hand + mounted + cannon list, snaps the current
+     * page to item boundaries, places the visible slots and parks every other
+     * list slot outside the GUI. Slot indices, containers and menu activity do
      * not change; only the client viewport moves.
      */
     private void updateLowerListLayout() {
         lowerItems.clear();
+        for (int i = 0; i < CombatWalkerWeaponProxyMenu.MAX_HANDS; i++) {
+            lowerItems.add(new LowerItem(LowerKind.HAND_ROW, i, CombatWalkerWeaponProxyMenu.HAND_ROW_HEIGHT));
+        }
         lowerItems.add(new LowerItem(LowerKind.MOUNTED_HEADER, -1, LIST_HEADER_H));
         int mounted = this.menu.mountedCount();
         if (mounted == 0) {
@@ -635,6 +615,12 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 used += height;
                 cursor++;
             }
+            // Never strand a section heading alone at the bottom of a page:
+            // carry it over so the heading stays with at least its first row.
+            if (cursor - pageStarts.get(pageStarts.size() - 1) > 1
+                    && isSectionHeader(lowerItems.get(cursor - 1).kind())) {
+                cursor--;
+            }
         }
         if (pageStarts.isEmpty()) {
             pageStarts.add(0);
@@ -646,12 +632,16 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         }
 
         visibleItems.clear();
+        int[] handWeaponYs = new int[CombatWalkerWeaponProxyMenu.MAX_HANDS];
+        int[] handFilterYs = new int[CombatWalkerWeaponProxyMenu.MAX_HANDS];
         int[] mountedSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
         int[] cannonSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        Arrays.fill(handWeaponYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
+        Arrays.fill(handFilterYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(mountedSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(cannonSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         if (lowerItems.isEmpty()) {
-            this.menu.layoutClientLowerSlots(mountedSlotYs, cannonSlotYs);
+            this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs);
             return;
         }
         int used = 0;
@@ -662,14 +652,22 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
             }
             int top = LIST_TOP + used;
             visibleItems.add(new VisibleItem(item, top));
-            if (item.kind() == LowerKind.MOUNTED_ROW) {
+            if (item.kind() == LowerKind.HAND_ROW) {
+                int slotY = top + HAND_SLOT_VISIBLE_Y_OFFSET;
+                handWeaponYs[item.index()] = slotY;
+                handFilterYs[item.index()] = slotY;
+            } else if (item.kind() == LowerKind.MOUNTED_ROW) {
                 mountedSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_Y_OFFSET;
             } else if (item.kind() == LowerKind.CANNON_ROW) {
                 cannonSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
             }
             used += item.height();
         }
-        this.menu.layoutClientLowerSlots(mountedSlotYs, cannonSlotYs);
+        this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs);
+    }
+
+    private static boolean isSectionHeader(LowerKind kind) {
+        return kind == LowerKind.MOUNTED_HEADER || kind == LowerKind.CANNON_HEADER;
     }
 
     private int visibleCannonRowTop(int row) {
@@ -692,6 +690,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         double uiX = logicalX(mouseX, frame);
         double uiY = logicalY(mouseY, frame);
@@ -718,11 +717,10 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 }
             }
         }
-        // External widgets live in raw screen coordinates. Let them consume
-        // the click first (for example FTB's docked sidebar buttons), then run
-        // the container slot path in the scaled logical canvas with the
-        // external listeners temporarily detached so they are not fed logical
-        // coordinates a second time.
+        // Any remaining external widget lives in raw screen coordinates. Let
+        // it consume the click first, then run the container slot path in the
+        // scaled logical canvas with external listeners temporarily detached
+        // so they are not fed logical coordinates a second time.
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
         for (GuiEventListener listener : external) {
@@ -741,6 +739,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
@@ -759,6 +758,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         List<GuiEventListener> children = mutableChildren();
         List<GuiEventListener> external = new ArrayList<>(children);
@@ -778,6 +778,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        this.suppressFtbSidebarWidgets();
         UiFrame frame = uiFrame();
         double uiX = logicalX(mouseX, frame);
         double uiY = logicalY(mouseY, frame);

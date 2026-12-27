@@ -475,31 +475,48 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     }
 
     /**
-     * Client-only viewport placement for the scrollable lower list. Vanilla
-     * {@code Slot.x}/{@code Slot.y} are final, so the client menu swaps the
-     * mounted and cannon slot objects for equivalents carrying the new
-     * coordinates. Each replacement reuses the original slot's container and
-     * index, and a slot is only rebuilt when its position actually changes.
-     * Server-side menus keep their construction geometry and are untouched.
+     * Client-only viewport placement for the single scrollable list that holds
+     * hands, mounted weapons and cannon mounts. Vanilla {@code Slot.x}/{@code
+     * Slot.y} are final, so the client menu swaps slot objects for equivalents
+     * carrying the new coordinates. Each replacement reuses the original
+     * slot's container and absolute index, and a slot is only rebuilt when its
+     * position actually changes. Server-side menus keep their construction
+     * geometry and are untouched.
      *
-     * @param mountedSlotYs desired y for each mounted mark slot, or
+     * <p>All visible ammo filter slots (hands, mounted weapons and cannons)
+     * share one right-hand column; hand weapon slots stay in the left column.</p>
+     *
+     * @param handWeaponYs desired y for each hand weapon slot, or
+     *                     {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param handFilterYs desired y for each hand ammo filter slot, or
+     *                     {@link #HIDDEN_SLOT_COORD} when it is off-page
+     * @param mountedSlotYs desired y for each mounted filter slot, or
      *                      {@link #HIDDEN_SLOT_COORD} when it is off-page
      * @param cannonSlotYs  desired y for each cannon filter slot, or
      *                      {@link #HIDDEN_SLOT_COORD} when it is off-page
      */
-    public void layoutClientLowerSlots(int[] mountedSlotYs, int[] cannonSlotYs) {
+    public void layoutClientSlots(int[] handWeaponYs, int[] handFilterYs,
+                                  int[] mountedSlotYs, int[] cannonSlotYs) {
         if (serverSide) {
             return;
         }
+        Objects.requireNonNull(handWeaponYs, "handWeaponYs");
+        Objects.requireNonNull(handFilterYs, "handFilterYs");
         Objects.requireNonNull(mountedSlotYs, "mountedSlotYs");
         Objects.requireNonNull(cannonSlotYs, "cannonSlotYs");
-        if (mountedSlotYs.length != MAX_MOUNTED_WEAPONS || cannonSlotYs.length != MAX_CANNONS) {
-            throw new IllegalArgumentException("lower-list layout length mismatch");
+        if (handWeaponYs.length != MAX_HANDS || handFilterYs.length != MAX_HANDS
+                || mountedSlotYs.length != MAX_MOUNTED_WEAPONS || cannonSlotYs.length != MAX_CANNONS) {
+            throw new IllegalArgumentException("unified-list layout length mismatch");
+        }
+        for (int i = 0; i < MAX_HANDS; i++) {
+            int weaponIndex = i * SLOTS_PER_HAND;
+            relocateHandSlot(weaponIndex, i, HandField.WEAPON, handWeaponYs[i]);
+            relocateHandSlot(weaponIndex + 1, i, HandField.AMMO_MARK, handFilterYs[i]);
         }
         for (int i = 0; i < MAX_MOUNTED_WEAPONS; i++) {
             int slotIndex = MOUNTED_SLOT_START + i;
             int y = mountedSlotYs[i];
-            int x = y < 0 ? HIDDEN_SLOT_COORD : MOUNTED_AMMO_SLOT_X;
+            int x = y < 0 ? HIDDEN_SLOT_COORD : CANNON_AMMO_SLOT_X;
             Slot current = this.slots.get(slotIndex);
             if (current.x == x && current.y == y) {
                 continue;
@@ -520,6 +537,21 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             replacement.index = current.index;
             this.slots.set(slotIndex, replacement);
         }
+    }
+
+    private void relocateHandSlot(int slotIndex, int handIndex, HandField field, int y) {
+        int x = y < 0 ? HIDDEN_SLOT_COORD
+                : field == HandField.WEAPON ? WEAPON_SLOT_X : CANNON_AMMO_SLOT_X;
+        Slot current = this.slots.get(slotIndex);
+        if (current.x == x && current.y == y) {
+            return;
+        }
+        Slot replacement = switch (field) {
+            case WEAPON -> new HandWeaponSlot(current.container, handIndex, x, y);
+            case AMMO_MARK -> new HandAmmoMarkSlot(current.container, handIndex, x, y);
+        };
+        replacement.index = current.index;
+        this.slots.set(slotIndex, replacement);
     }
 
     /** Number of cannon rows currently displayed (at most {@link #MAX_CANNONS}). */
