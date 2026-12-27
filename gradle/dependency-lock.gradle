@@ -1,0 +1,205 @@
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+// Pinned third-party artifacts are verified by size and SHA-256 before Gradle
+// compiles anything. Public artifacts are fetched from the immutable URL in
+// dependencies.lock.json. Artifacts whose upstream is private or not directly
+// addressable are read from the controlled repository selected with
+// -PcbwArtifactRepository=/absolute/path or CBW_ARTIFACT_REPOSITORY.
+
+def projectDirectory = project.projectDir
+def lockFile = new File(projectDirectory, "dependencies.lock.json")
+def configuredRepository = providers.gradleProperty("cbwArtifactRepository")
+        .orElse(providers.environmentVariable("CBW_ARTIFACT_REPOSITORY"))
+        .getOrNull()
+def artifactRepository = configuredRepository == null || configuredRepository.trim().isEmpty()
+        ? null : new File(configuredRepository.trim())
+
+tasks.register("fetchDependencies") {
+    group = "verification"
+    description = "Fetches pinned dependencies if needed and verifies their SHA-256."
+    outputs.upToDateWhen { false }
+    doLast {
+        def root = projectDirectory.toPath()
+        def digest = { File file ->
+            def md = MessageDigest.getInstance("SHA-256")
+            file.withInputStream { input ->
+                byte[] buffer = new byte[65536]
+                int read
+                while ((read = input.read(buffer)) >= 0) {
+                    md.update(buffer, 0, read)
+                }
+            }
+            return md.digest().encodeHex().toString()
+        }
+        def valid = { File file, Map entry ->
+            file.isFile() && file.length() == ((Number) entry.size).longValue()
+                    && digest(file) == entry.sha256
+        }
+        def download = { String url, File target, Map entry ->
+            File part = new File(target.parentFile, target.name + ".part")
+            try {
+                target.parentFile.mkdirs()
+                def connection = new URI(url).toURL().openConnection()
+                connection.connectTimeout = 30000
+                connection.readTimeout = 120000
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("User-Agent", "CombatWalkers-build-lock/1.0")
+                connection.inputStream.withCloseable { input ->
+                    part.withOutputStream { output -> output << input }
+                }
+                if (!valid(part, entry)) {
+                    part.delete()
+                    return false
+                }
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                return valid(target, entry)
+            } catch (Exception ignored) {
+                part.delete()
+                return false
+            }
+        }
+        def copyVerified = { File source, File target, Map entry ->
+            if (!valid(source, entry)) {
+                return false
+            }
+            target.parentFile.mkdirs()
+            Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            return valid(target, entry)
+        }
+        def extractVerified = { File archive, String entryName, File target, Map entry ->
+            if (!archive.isFile()) {
+                return false
+            }
+            try {
+                new ZipFile(archive).withCloseable { zip ->
+                    def nested = zip.getEntry(entryName)
+                    if (nested == null) {
+                        return false
+                    }
+                    target.parentFile.mkdirs()
+                    zip.getInputStream(nested).withCloseable { input ->
+                        target.withOutputStream { output -> output << input }
+                    }
+                }
+                if (!valid(target, entry)) {
+                    target.delete()
+                    return false
+                }
+                return true
+            } catch (Exception ignored) {
+                target.delete()
+                return false
+            }
+        }
+
+        def lock = new JsonSlurper().parse(lockFile)
+        Map<String, Map> pending = new LinkedHashMap<>()
+        lock.artifacts.each { artifact -> pending.put(artifact.path as String, artifact as Map) }
+        int passes = 0
+        while (!pending.isEmpty() && passes <= pending.size()) {
+            passes++
+            boolean progressed = false
+            def iterator = pending.entrySet().iterator()
+            while (iterator.hasNext()) {
+                def item = iterator.next()
+                Map artifact = item.value
+                File target = root.resolve(artifact.path as String).toFile()
+                if (valid(target, artifact)) {
+                    iterator.remove()
+                    progressed = true
+                    continue
+                }
+                Map source = artifact.source as Map
+                boolean resolved = false
+                switch (source.type) {
+                    case "modrinth":
+                    case "maven":
+                        resolved = download(source.url as String, target, artifact)
+                        break
+                    case "artifact-repository":
+                        if (artifactRepository != null) {
+                            String relative = (source.repositoryPath ?: artifact.path) as String
+                            resolved = copyVerified(new File(artifactRepository, relative), target, artifact)
+                        }
+                        break
+                    case "copy-of":
+                        resolved = copyVerified(root.resolve(source.from as String).toFile(), target, artifact)
+                        break
+                    case "nested-jar":
+                        resolved = extractVerified(root.resolve(source.archive as String).toFile(),
+                                source.entry as String, target, artifact)
+                        break
+                    default:
+                        throw new GradleException("Unknown dependency source type '${source.type}' for ${artifact.path}")
+                }
+                if (resolved) {
+                    iterator.remove()
+                    progressed = true
+                }
+            }
+            if (!progressed) {
+                break
+            }
+        }
+        if (!pending.isEmpty()) {
+            def details = pending.values().collect { artifact ->
+                Map source = artifact.source as Map
+                String hint
+                if (source.type == "artifact-repository") {
+                    hint = artifactRepository == null
+                            ? "set -PcbwArtifactRepository=/path or CBW_ARTIFACT_REPOSITORY"
+                            : "not found or hash mismatch in ${artifactRepository}"
+                } else {
+                    hint = "source ${source.type} unavailable or hash mismatch"
+                }
+                "  ${artifact.path} (${hint})"
+            }.join("\n")
+            throw new GradleException("Pinned dependencies are missing or invalid:\n${details}\n"
+                    + "Run ./gradlew fetchDependencies after configuring the controlled artifact repository.")
+        }
+        logger.lifecycle("Verified ${lock.artifacts.size()} pinned dependencies (size + SHA-256).")
+    }
+}
+
+tasks.register("verifyDependencies") {
+    group = "verification"
+    description = "Read-only verification of all pinned dependency sizes and SHA-256 hashes."
+    inputs.file(lockFile)
+    doLast {
+        def md = MessageDigest.getInstance("SHA-256")
+        def bad = []
+        new JsonSlurper().parse(lockFile).artifacts.each { artifact ->
+            File file = new File(projectDirectory, artifact.path as String)
+            if (!file.isFile() || file.length() != ((Number) artifact.size).longValue()) {
+                bad << "${artifact.path}: missing or wrong size"
+                return
+            }
+            def digest = MessageDigest.getInstance("SHA-256")
+            file.withInputStream { input ->
+                byte[] buffer = new byte[65536]
+                int read
+                while ((read = input.read(buffer)) >= 0) {
+                    digest.update(buffer, 0, read)
+                }
+            }
+            if (digest.digest().encodeHex().toString() != artifact.sha256) {
+                bad << "${artifact.path}: SHA-256 mismatch"
+            }
+        }
+        if (!bad.isEmpty()) {
+            throw new GradleException("Dependency verification failed:\n  " + bad.join("\n  "))
+        }
+        logger.lifecycle("Verified ${new JsonSlurper().parse(lockFile).artifacts.size()} pinned dependencies.")
+    }
+}
+
+tasks.named("compileJava").configure {
+    dependsOn tasks.named("fetchDependencies")
+}
+tasks.named("check").configure {
+    dependsOn tasks.named("verifyDependencies")
+}

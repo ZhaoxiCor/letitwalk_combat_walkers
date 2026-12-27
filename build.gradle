@@ -32,6 +32,8 @@ dependencies {
     localRuntime fileTree(dir: "testlibs", include: ["*.jar"])
 }
 
+apply from: "gradle/dependency-lock.gradle"
+
 neoForge {
     version = project.neo_version
 
