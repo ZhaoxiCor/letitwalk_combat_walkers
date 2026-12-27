@@ -254,8 +254,6 @@
   "tooltip.letitwalk_combat_walkers.training_weapon.recoil": "后坐：上跳 +%s°/发，上限 %s°；停火 %s tick 后按 %s°/tick 回落",
   "tooltip.letitwalk_combat_walkers.training_weapon.power": "每次开火：耗电 %s | 产热 %s",
   "tooltip.letitwalk_combat_walkers.training_weapon.direction": "火控保险开启时禁止开火；弹道沿枪口当前朝向，不追踪准星目标",
-  "hud.letitwalk_combat_walkers.hand_left": "机体左手",
-  "hud.letitwalk_combat_walkers.hand_right": "机体右手",
   "hud.letitwalk_combat_walkers.weapon_empty": "未装备",
   "hud.letitwalk_combat_walkers.reloading": "装填中",
   "hud.letitwalk_combat_walkers.hand.empty": "空",
