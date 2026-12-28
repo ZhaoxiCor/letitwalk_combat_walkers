@@ -35,7 +35,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int FUNC_ROW_H = 7;
     // Two-column function grid inside the right panel (PLAN 7.1). Left column
     // px+4..px+96, right column px+100..px+192, at most 18 rows per column so
-    // all 35 functions stay above CONFIG_Y (list ends at PANEL_Y+20+18*7=170,
+    // all 36 functions stay above CONFIG_Y (list ends at PANEL_Y+20+18*7=170,
     // well clear of CONFIG_Y=PANEL_Y+222).
     private static final int FUNC_COL_LEFT_X = 4;
     private static final int FUNC_COL_RIGHT_X = 100;
@@ -529,7 +529,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         return null;
     }
 
-    /** Number of rows per column in the two-column function grid (18 for 35 functions). */
+    /** Number of rows per column in the two-column function grid (18 for 36 functions). */
     private static int functionRows() {
         return Math.max(1, (PilotFunction.values().length + 1) / 2);
     }

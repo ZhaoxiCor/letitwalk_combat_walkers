@@ -20,6 +20,7 @@ import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
+import com.combatwalkers.firecontrol.sensor.RadarMode;
 import com.combatwalkers.firecontrol.sensor.RadarScan;
 import com.combatwalkers.firecontrol.sensor.RadarSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
@@ -30,6 +31,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
@@ -217,6 +219,76 @@ public final class RadarRuntimeGameTests {
                 || !crosshairView.observable(5L)) {
             h.fail("radar observation marked an unrelated crosshair track as lost: " + crosshairView);
             return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
+    public static void radarModeCyclesWidthAgainstRadiusAndPersistsOnWeaponState(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos, Direction.SOUTH);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            h.fail("could not prepare combat walker core for radar mode test");
+            return;
+        }
+        WalkerWeaponState weapon = access.getWeaponState();
+        Pillager target = spawnPillager(level, Vec3.atCenterOf(corePos).add(0.0D, 0.0D, 2.0D));
+        if (target == null) {
+            h.fail("could not spawn radar mode test target");
+            return;
+        }
+        RecordingAutonomousStation station = new RecordingAutonomousStation();
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(
+                ignored -> 1L, context -> List.of(station));
+        ArmamentCoordinator.installRuntimeForTest(core, runtime);
+        Runnable tick = () -> {
+            long now = level.getGameTime();
+            access.setFireControlArmed(true);
+            access.setPilotTriggerMask(MASK, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        };
+        try {
+            tick.run();
+            RadarHudSnapshot first = ArmamentCoordinator.radarSnapshot(core);
+            if (first == null || first.fovDegrees() != 120.0F || first.range() != 64.0D
+                    || runtime.scanCount() != 1 || station.current == null) {
+                h.fail("default 120-degree radar snapshot mismatch: " + first);
+                return;
+            }
+            weapon.setRadarMode(RadarMode.FOV_180);
+            tick.run();
+            RadarHudSnapshot wide = ArmamentCoordinator.radarSnapshot(core);
+            if (wide == null || wide.fovDegrees() != 180.0F || wide.range() != 48.0D
+                    || runtime.scanCount() != 2 || station.current == null) {
+                h.fail("180-degree mode must scan immediately at 48-block radius: " + wide
+                        + " scans=" + runtime.scanCount());
+                return;
+            }
+            weapon.setRadarMode(RadarMode.FOV_360);
+            tick.run();
+            RadarHudSnapshot full = ArmamentCoordinator.radarSnapshot(core);
+            if (full == null || full.fovDegrees() != 360.0F || full.range() != 32.0D
+                    || runtime.scanCount() != 3 || station.current == null) {
+                h.fail("360-degree mode must scan immediately at 32-block radius: " + full
+                        + " scans=" + runtime.scanCount());
+                return;
+            }
+            CompoundTag saved = weapon.save(level.registryAccess());
+            WalkerWeaponState reloaded = WalkerWeaponState.load(saved, level.registryAccess());
+            WalkerWeaponState legacy = WalkerWeaponState.load(new CompoundTag(), level.registryAccess());
+            if (reloaded.radarMode() != RadarMode.FOV_360 || reloaded.isEmpty()
+                    || legacy.radarMode() != RadarMode.DEFAULT_MODE) {
+                h.fail("radar mode persistence/default mismatch: loaded=" + reloaded.radarMode()
+                        + " legacy=" + legacy.radarMode());
+                return;
+            }
+        } finally {
+            ArmamentCoordinator.release(core);
+            target.discard();
         }
         h.succeed();
     }

@@ -13,7 +13,8 @@ import java.util.List;
  * between scans using {@link WalkerPilotHeading#yaw()}.
  */
 public final class WalkerRadarHud {
-    private static final int SIZE = 48;
+    /** 1/3 larger than the original 48 px scope (48 * 4/3 = 64). */
+    private static final int SIZE = 64;
     private static final int GAP = 4;
     private static final int BACKGROUND_COLOR = 0x99101A14;
     private static final int RING_COLOR = 0xE64BD67A;
@@ -75,9 +76,11 @@ public final class WalkerRadarHud {
         if (!active) {
             return;
         }
-        int size = Math.min(SIZE, Math.max(32, verticalH - 6));
+        // Target 64 px, but never run off the left edge or overlap the
+        // unchanged capacitance bar on very narrow HUD canvases.
+        int size = Math.min(SIZE, Math.max(32, capacityX - GAP));
         int x = capacityX - GAP - size;
-        int y = verticalY + (verticalH - size) / 2;
+        int y = verticalY + verticalH - size;
         int cx = x + size / 2;
         int cy = y + size / 2;
         double radius = size * 0.5D - 1.5D;

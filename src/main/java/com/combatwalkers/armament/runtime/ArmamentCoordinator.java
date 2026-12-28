@@ -35,6 +35,7 @@ import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
+import com.combatwalkers.firecontrol.sensor.RadarMode;
 import com.combatwalkers.firecontrol.sensor.RadarScan;
 import com.combatwalkers.firecontrol.sensor.RadarSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
@@ -254,7 +255,7 @@ public final class ArmamentCoordinator {
         private final AssistAimTracker assistAim = new AssistAimTracker();
         /** Shared, in-memory track table of this walker (§14.5). */
         private final SharedTrackTable tracks = new SharedTrackTable();
-        private final RadarCapability radarCapability = RadarCapability.DEFAULT;
+        private RadarMode radarModeSeen = RadarMode.DEFAULT_MODE;
         private final Map<AssistTargetKey, RadarKnown> radarKnown = new LinkedHashMap<>();
         @Nullable
         private RadarScan radarScan;
@@ -420,6 +421,12 @@ public final class ArmamentCoordinator {
             // and feeds autonomous stations only while they are authorized and
             // trigger-active. IFF uses actual seat occupancy with the recent
             // authenticated input as fallback.
+            RadarMode radarMode = state.radarMode();
+            if (radarMode != radarModeSeen) {
+                radarModeSeen = radarMode;
+                clearRadar();
+            }
+            RadarCapability radarCapability = radarMode.capability();
             var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
             UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
             String ownTeam = teamOf(server, iffPilotId);
@@ -430,7 +437,7 @@ public final class ArmamentCoordinator {
                     || gameTime < lastScanTick
                     || gameTime - lastScanTick >= radarCapability.scanIntervalTicks()) {
                 lastScanTick = gameTime;
-                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy);
+                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy, radarCapability);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -602,8 +609,8 @@ public final class ArmamentCoordinator {
          */
         private void scanRadarTargets(ServerLevel server, WalkerCoreBlockEntity core,
                                       @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
-                                      EngagementPolicy policy) {
-            RadarScan scan = RadarSensor.scan(server, core, radarCapability, pilotId, ownTeam,
+                                      EngagementPolicy policy, RadarCapability capability) {
+            RadarScan scan = RadarSensor.scan(server, core, capability, pilotId, ownTeam,
                     policy, gameTime);
             for (TargetObservation observation : scan.observations().values()) {
                 tracks.observe(gameTime, observation);
@@ -627,16 +634,17 @@ public final class ArmamentCoordinator {
                     contacts.add(contact);
                 }
             }
-            if (contacts.size() < radarCapability.maxTracks()) {
+            int maxTracks = scan.capability().maxTracks();
+            if (contacts.size() < maxTracks) {
                 for (Map.Entry<AssistTargetKey, RadarKnown> entry : radarKnown.entrySet()) {
-                    if (contacts.size() >= radarCapability.maxTracks()) {
+                    if (contacts.size() >= maxTracks) {
                         break;
                     }
                     if (scan.observes(entry.getKey())) {
                         continue;
                     }
                     TargetObservation observation = entry.getValue().observation();
-                    if (!radarCapability.inEnvelope(scan.origin(), scan.forward(), observation.center())) {
+                    if (!scan.capability().inEnvelope(scan.origin(), scan.forward(), observation.center())) {
                         continue;
                     }
                     RadarHudContact contact = hudContact(scan, observation, false);
@@ -705,6 +713,7 @@ public final class ArmamentCoordinator {
             assistAim.reset();
             tracks.clear();
             clearRadar();
+            radarModeSeen = RadarMode.DEFAULT_MODE;
             allocator.clear();
             fireReceipts.clear();
             mountedRevisionSeen = Long.MIN_VALUE;
