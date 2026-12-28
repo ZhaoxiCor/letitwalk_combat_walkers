@@ -17,6 +17,7 @@ import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
@@ -26,6 +27,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.jetbrains.annotations.Nullable;
@@ -105,7 +107,9 @@ public final class AutonomousRuntimeReadoutGameTests {
         core.setLevel(level);
         CombatWalkerAccess access = (CombatWalkerAccess) core;
         if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
-                || access.getCombatWalkerState() == null) {
+                || access.getCombatWalkerState() == null
+                || !access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
+                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
             h.fail("could not prepare combat walker core for autonomous runtime readout test");
             return;
         }

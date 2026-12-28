@@ -3,6 +3,7 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.WalkerEquipmentRules;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
@@ -66,7 +67,11 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
         if (access == null) {
             return;
         }
-        access.setAssistAimEnabled(chair != null && chair.isAimAssistEnabled());
+        boolean assistAvailable = WalkerEquipmentRules.hasAuxiliaryLock(access);
+        if (chair != null && chair.isAimAssistEnabled() && !assistAvailable) {
+            chair.setAimAssistEnabled(false);
+        }
+        access.setAssistAimEnabled(chair != null && chair.isAimAssistEnabled() && assistAvailable);
         boolean armed = chair != null && chair.isFireControlUnlocked();
         access.setFireControlArmed(armed);
         if (!armed) {

@@ -11,6 +11,7 @@ import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.entity.ControlChairSeatEntity;
@@ -219,12 +220,27 @@ public final class PilotAuthority {
         if (chair == null) {
             return false;
         }
-        chair.setAimAssistEnabled(aimAssistEnabled);
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
-        if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+        CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
+                && combatAccess.isCombatWalker() ? combatAccess : null;
+        if (aimAssistEnabled && !WalkerEquipmentRules.hasAuxiliaryLock(access)) {
+            chair.setAimAssistEnabled(false);
+            if (access != null) {
+                access.setAssistAimEnabled(false);
+                access.clearAssistAim();
+            }
+            sendActionBar(player, Component.translatable(
+                    "message.letitwalk_combat_walkers.aim_assist.requires_controller"));
+            return false;
+        }
+        chair.setAimAssistEnabled(aimAssistEnabled);
+        if (access != null) {
             access.setAssistAimEnabled(aimAssistEnabled);
             access.clearAssistAim();
         }
+        sendActionBar(player, Component.translatable(aimAssistEnabled
+                ? "message.letitwalk_combat_walkers.aim_assist.on"
+                : "message.letitwalk_combat_walkers.aim_assist.off"));
         return true;
     }
 
@@ -242,6 +258,11 @@ public final class PilotAuthority {
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
             return false;
         }
+        if (!WalkerEquipmentRules.hasRadar(access)) {
+            sendActionBar(player, Component.translatable(
+                    "message.letitwalk_combat_walkers.radar.requires_controller"));
+            return false;
+        }
         WalkerWeaponState state = access.getOrCreateWeaponState();
         if (state == null) {
             return false;
@@ -251,9 +272,15 @@ public final class PilotAuthority {
             return false;
         }
         core.setChanged();
-        player.displayClientMessage(Component.translatable("message.letitwalk_combat_walkers.radar_mode",
-                (int) next.fovDegrees(), (int) Math.round(next.range())), true);
+        sendActionBar(player, Component.translatable("message.letitwalk_combat_walkers.radar_mode",
+                (int) next.fovDegrees(), (int) Math.round(next.range())));
         return true;
+    }
+
+    private static void sendActionBar(ServerPlayer player, Component message) {
+        if (player.connection != null) {
+            player.displayClientMessage(message, true);
+        }
     }
 
     /**

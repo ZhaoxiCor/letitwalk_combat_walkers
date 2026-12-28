@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.client.CombatWalkerPilotHud;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import io.netty.buffer.ByteBuf;
@@ -94,10 +95,34 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
                 LAST_SENT.remove(player.getUUID());
                 continue;
             }
+            disableAimAssistWithoutController(player.serverLevel(), seat.chairPos());
             CombatWalkerAssistAimPayload payload = forChair(player.serverLevel(), seat.chairPos());
             if (shouldSend(player.getUUID(), epoch, payload)) {
                 PacketDistributor.sendToPlayer(player, payload);
             }
+        }
+    }
+
+    /**
+     * Removing the auxiliary lock controller disables an already-enabled chair
+     * assist setting for the current pilot, so reinstalling the controller
+     * later does not silently resume assisted aiming.
+     */
+    private static void disableAimAssistWithoutController(ServerLevel level, BlockPos chairPos) {
+        if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)
+                || !chair.isAimAssistEnabled()) {
+            return;
+        }
+        WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
+        CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
+                && combatAccess.isCombatWalker() ? combatAccess : null;
+        if (WalkerEquipmentRules.hasAuxiliaryLock(access)) {
+            return;
+        }
+        chair.setAimAssistEnabled(false);
+        if (access != null) {
+            access.setAssistAimEnabled(false);
+            access.clearAssistAim();
         }
     }
 
@@ -120,15 +145,16 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
         if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
             return INACTIVE;
         }
-        if (!chair.isAimAssistEnabled()) {
+        WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
+        CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
+                && combatAccess.isCombatWalker() ? combatAccess : null;
+        if (!chair.isAimAssistEnabled() || !WalkerEquipmentRules.hasAuxiliaryLock(access)) {
             return INACTIVE;
         }
         if (!chair.isFireControlUnlocked()) {
             return new CombatWalkerAssistAimPayload(true, false, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
         }
-        WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
-        if (core instanceof CombatWalkerAccess access && access.isCombatWalker()
-                && access.isAssistAimEnabled()) {
+        if (access != null && access.isAssistAimEnabled()) {
             AssistAimState state = access.getAssistAimState(level.getGameTime());
             if (state != null) {
                 AABB bounds = state.bounds();

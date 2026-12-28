@@ -15,6 +15,7 @@ import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
@@ -299,6 +300,11 @@ public final class MountedCannonSableGameTests {
             weapon.setCannonAssignment(mountPos, null);
             weapon.setCannonAimSource(mountPos, null);
             weapon.setCannonAmmoFilter(mountPos, ItemStack.EMPTY);
+            if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
+                    new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+                h.fail("could not install auxiliary lock controller for Sable assist run");
+                return;
+            }
             access.setFireControlArmed(true);
             access.setAssistAimEnabled(true);
             CbcCannonHeadClassifier.Head head = CbcCannonHeadClassifier.classify(auto);

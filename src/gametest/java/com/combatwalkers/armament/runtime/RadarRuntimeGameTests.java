@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
+import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.StationReadout;
@@ -12,7 +13,9 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
@@ -36,6 +39,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Pillager;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -70,10 +74,16 @@ public final class RadarRuntimeGameTests {
 
     private static final class RecordingAutonomousStation implements AutonomousStation {
         private final StationDescriptor descriptor;
+        private final LoadRequirement load;
         @Nullable
         private AssistTargetKey current;
 
         RecordingAutonomousStation() {
+            this(LoadRequirement.NONE);
+        }
+
+        RecordingAutonomousStation(LoadRequirement load) {
+            this.load = load;
             this.descriptor = new StationDescriptor(new StationId("radar_test_auto"),
                     ResourceLocation.fromNamespaceAndPath(ModRegistry.MOD_ID, "test_radar_autonomous"),
                     GROUP, ActivationMode.HOLD, false, false, AimSource.AUTONOMOUS);
@@ -82,6 +92,11 @@ public final class RadarRuntimeGameTests {
         @Override
         public StationDescriptor descriptor() {
             return descriptor;
+        }
+
+        @Override
+        public LoadRequirement loadRequirement() {
+            return load;
         }
 
         @Override
@@ -151,6 +166,10 @@ public final class RadarRuntimeGameTests {
             return;
         }
         WalkerWeaponState weapon = access.getWeaponState();
+        if (!installRadarController(access)) {
+            h.fail("could not install radar controller on test walker");
+            return;
+        }
         Vec3 origin = Vec3.atCenterOf(corePos);
         Pillager target = spawnPillager(level, origin.add(0.0D, 0.0D, 2.0D));
         if (target == null) {
@@ -236,6 +255,10 @@ public final class RadarRuntimeGameTests {
             return;
         }
         WalkerWeaponState weapon = access.getWeaponState();
+        if (!installRadarController(access)) {
+            h.fail("could not install radar controller for radar mode test");
+            return;
+        }
         Pillager target = spawnPillager(level, Vec3.atCenterOf(corePos).add(0.0D, 0.0D, 2.0D));
         if (target == null) {
             h.fail("could not spawn radar mode test target");
@@ -291,6 +314,144 @@ public final class RadarRuntimeGameTests {
             target.discard();
         }
         h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
+    public static void missingRadarControllerDisablesRadarHudScanAndAutonomousFire(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos, Direction.SOUTH);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            h.fail("could not prepare combat walker core for missing radar controller test");
+            return;
+        }
+        WalkerWeaponState weapon = access.getWeaponState();
+        Pillager target = spawnPillager(level, Vec3.atCenterOf(corePos).add(0.0D, 0.0D, 2.0D));
+        if (target == null) {
+            h.fail("could not spawn missing-radar test target");
+            return;
+        }
+        RecordingAutonomousStation station = new RecordingAutonomousStation();
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(
+                ignored -> 1L, context -> List.of(station));
+        ArmamentCoordinator.installRuntimeForTest(core, runtime);
+        Runnable tick = () -> {
+            long now = level.getGameTime();
+            access.setFireControlArmed(true);
+            access.setPilotTriggerMask(MASK, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        };
+        try {
+            tick.run();
+            if (ArmamentCoordinator.radarSnapshot(core) != null || runtime.scanCount() != 0
+                    || station.current != null || access.getCombatWalkerState().cpu() != 0.0D
+                    || access.getCombatWalkerState().powerGrid() != 0.0D) {
+                h.fail("walker without radar controller must have no radar HUD/scan, no autonomous target, "
+                        + "and no load: snap=" + ArmamentCoordinator.radarSnapshot(core)
+                        + " scans=" + runtime.scanCount() + " target=" + station.current
+                        + " cpu=" + access.getCombatWalkerState().cpu()
+                        + " pg=" + access.getCombatWalkerState().powerGrid());
+                return;
+            }
+            if (!installRadarController(access)) {
+                h.fail("could not install radar controller");
+                return;
+            }
+            tick.run();
+            if (ArmamentCoordinator.radarSnapshot(core) == null || runtime.scanCount() != 1
+                    || station.current == null
+                    || access.getCombatWalkerState().cpu() != 5.0D
+                    || access.getCombatWalkerState().powerGrid() != 2.0D) {
+                h.fail("installed radar controller must scan, refresh HUD, enable autonomous assignment, "
+                        + "and reserve 5 CPU / 2 PG");
+                return;
+            }
+            access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER, ItemStack.EMPTY);
+            tick.run();
+            if (ArmamentCoordinator.radarSnapshot(core) != null || runtime.scanCount() != 1
+                    || station.current != null
+                    || access.getCombatWalkerState().cpu() != 0.0D
+                    || access.getCombatWalkerState().powerGrid() != 0.0D) {
+                h.fail("removing radar controller must clear HUD, stop autonomous fire immediately, "
+                        + "and release its load");
+                return;
+            }
+        } finally {
+            ArmamentCoordinator.release(core);
+            target.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
+    public static void controllersReserveCpuPgBeforeStationAdmission(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos, Direction.SOUTH);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            h.fail("could not prepare combat walker core for equipment load test");
+            return;
+        }
+        WalkerWeaponState weapon = access.getWeaponState();
+        if (!installRadarController(access)
+                || !access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
+                new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+            h.fail("could not install both controllers");
+            return;
+        }
+        Pillager target = spawnPillager(level, Vec3.atCenterOf(corePos).add(0.0D, 0.0D, 2.0D));
+        if (target == null) {
+            h.fail("could not spawn equipment-load test target");
+            return;
+        }
+        RecordingAutonomousStation station = new RecordingAutonomousStation(new LoadRequirement(1.0D, 1.0D));
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(
+                ignored -> 1L, context -> List.of(station));
+        ArmamentCoordinator.installRuntimeForTest(core, runtime);
+        Runnable tick = () -> {
+            long now = level.getGameTime();
+            access.setFireControlArmed(true);
+            access.setPilotTriggerMask(MASK, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        };
+        try {
+            tick.run();
+            CombatWalkerState combat = access.getCombatWalkerState();
+            if (combat.cpu() != 10.0D || combat.powerGrid() != 4.0D
+                    || station.current != null || runtime.scanCount() != 0) {
+                h.fail("two controllers must reserve 10 CPU / 4 PG before stations, "
+                        + "denying a 1/1 station that would overflow the 10 CPU baseline: cpu="
+                        + combat.cpu() + " pg=" + combat.powerGrid() + " target=" + station.current
+                        + " scans=" + runtime.scanCount());
+                return;
+            }
+            access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
+                    ItemStack.EMPTY);
+            tick.run();
+            if (combat.cpu() != 6.0D || combat.powerGrid() != 3.0D
+                    || station.current == null || runtime.scanCount() != 1
+                    || ArmamentCoordinator.radarSnapshot(core) == null) {
+                h.fail("removing auxiliary lock controller must free 5 CPU / 2 PG so the 1/1 station "
+                        + "is admitted beside the 5/2 radar controller");
+                return;
+            }
+        } finally {
+            ArmamentCoordinator.release(core);
+            target.discard();
+        }
+        h.succeed();
+    }
+
+    private static boolean installRadarController(CombatWalkerAccess access) {
+        var equipment = access.getOrCreateEquipmentState();
+        return equipment != null && equipment.set(WalkerEquipmentSlot.RADAR_CONTROLLER,
+                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()));
     }
 
     @Nullable

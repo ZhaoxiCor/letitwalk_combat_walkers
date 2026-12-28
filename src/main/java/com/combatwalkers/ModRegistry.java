@@ -20,6 +20,8 @@ import com.combatwalkers.content.TrainingAutocannonItem;
 import com.combatwalkers.content.TrainingAutocannonProjectile;
 import com.combatwalkers.content.TrainingMachineGunProjectile;
 import com.combatwalkers.content.TrainingSmgItem;
+import com.combatwalkers.content.WalkerEquipmentItem;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.combatwalkers.content.WalkerHandItem;
@@ -146,6 +148,18 @@ public final class ModRegistry {
             "combat_walker_core_experimental",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
                     CombatWalkerCoreProfile.capacities(14.0D, 10.0D, 42.0D, 36.0D, 38.0D, 44.0D, 5)));
+
+    // Dedicated combat-walker controllers. Each reserves 5 CPU / 2 power grid
+    // and enables one capability only while installed in its matching slot.
+    public static final DeferredItem<WalkerEquipmentItem> RADAR_CONTROLLER = ITEMS.register(
+            "radar_controller",
+            () -> new WalkerEquipmentItem(new Item.Properties().stacksTo(1),
+                    WalkerEquipmentSlot.RADAR_CONTROLLER));
+
+    public static final DeferredItem<WalkerEquipmentItem> AUXILIARY_LOCK_CONTROLLER = ITEMS.register(
+            "auxiliary_lock_controller",
+            () -> new WalkerEquipmentItem(new Item.Properties().stacksTo(1),
+                    WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(

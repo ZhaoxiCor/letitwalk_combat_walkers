@@ -47,6 +47,18 @@ public interface CombatWalkerAccess {
      */
     void setInstalledCore(ItemStack stack);
 
+    /** Dedicated equipment installed on this combat walker, or null when none was created. */
+    @Nullable
+    default WalkerEquipmentState getEquipmentState() {
+        return null;
+    }
+
+    /** Returns the equipment state, creating it on first use. */
+    @Nullable
+    default WalkerEquipmentState getOrCreateEquipmentState() {
+        return getEquipmentState();
+    }
+
     /**
      * Stores the latest pilot crosshair target in world space.
      */

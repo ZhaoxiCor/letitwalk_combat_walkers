@@ -7,6 +7,7 @@ import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionResult;
 import com.combatwalkers.armament.contract.ExecutionStatus;
 import com.combatwalkers.armament.contract.FireReceipt;
+import com.combatwalkers.armament.contract.LoadRequirement;
 import com.combatwalkers.armament.contract.StationDescriptor;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.armament.contract.StationId;
@@ -23,6 +24,8 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.combatwalkers.content.WalkerEquipmentRules;
+import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
@@ -108,12 +111,29 @@ public final class ArmamentCoordinator {
         }
         CombatWalkerState combat = access.getCombatWalkerState();
         WalkerWeaponState state = access.getWeaponState();
-        if (combat == null || combat.isDestroyed() || state == null) {
+        if (combat == null || combat.isDestroyed()) {
             if (runtime != null) {
                 runtime.detachAll(core);
                 RUNTIMES.remove(core);
             }
             return;
+        }
+        if (state == null) {
+            WalkerEquipmentState equipment = access.getEquipmentState();
+            if (equipment == null || equipment.isEmpty()) {
+                if (runtime != null) {
+                    runtime.detachAll(core);
+                    RUNTIMES.remove(core);
+                }
+                return;
+            }
+            // Equipment must keep reserving CPU/PG even when no weapon state
+            // was ever created on this walker (for example just-installed
+            // controllers or a reload with equipment only).
+            state = access.getOrCreateWeaponState();
+            if (state == null) {
+                return;
+            }
         }
         runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
         runtime.tick(server, core, access, state, combat);
@@ -343,17 +363,24 @@ public final class ArmamentCoordinator {
             }
 
             boolean authorized = fireControlAllowsFire(access);
-            // Derived, idempotent reservations. A station that does not fit
-            // reserves nothing and receives no authorized trigger; existing
-            // zero-load hand stations are unaffected.
-            LoadAdmission.Result reservation = LoadAdmission.evaluate(stations.values(),
+            // Installed controllers reserve their fixed CPU/PG first; weapon
+            // stations use the remaining budget. A station that does not fit
+            // reserves nothing and receives no authorized trigger.
+            LoadRequirement equipmentLoad = WalkerEquipmentRules.load(access);
+            LoadAdmission.Result reservation = LoadAdmission.evaluateReserving(stations.values(),
+                    equipmentLoad.cpu(), equipmentLoad.powerGrid(),
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
+            boolean radarController = WalkerEquipmentRules.hasRadar(access);
+            boolean auxiliaryLockController = WalkerEquipmentRules.hasAuxiliaryLock(access);
             long gameTime = server.getGameTime();
             EngagementPolicy policy = EngagementPolicy.fromConfig();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
             AssistAimState assistState = null;
-            if (authorized && access.isAssistAimEnabled()) {
+            if (!auxiliaryLockController && access.isAssistAimEnabled()) {
+                access.setAssistAimEnabled(false);
+            }
+            if (authorized && auxiliaryLockController && access.isAssistAimEnabled()) {
                 PilotAimInput input = access.getPilotAimInput(gameTime);
                 if (input != null && input.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS)) {
                     // Crosshair observation source: every tick's sensor pass is
@@ -417,6 +444,11 @@ public final class ArmamentCoordinator {
                     participants.add(autonomous);
                 }
             }
+            if (!radarController) {
+                // Autonomous (and any future radar-lock) station requires the
+                // radar controller. No scan, no target allocation and no fire.
+                participants.clear();
+            }
             // One radar sensor per walker feeds the HUD even without weapons,
             // and feeds autonomous stations only while they are authorized and
             // trigger-active. IFF uses actual seat occupancy with the recent
@@ -430,7 +462,7 @@ public final class ArmamentCoordinator {
             var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
             UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
             String ownTeam = teamOf(server, iffPilotId);
-            boolean radarActive = seatedPilot != null || !participants.isEmpty();
+            boolean radarActive = radarController && (seatedPilot != null || !participants.isEmpty());
             if (!radarActive) {
                 clearRadar();
             } else if (lastScanTick == Long.MIN_VALUE

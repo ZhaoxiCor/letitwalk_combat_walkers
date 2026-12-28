@@ -109,6 +109,8 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.COMBAT_WALKER_CORE_STANDARD.get());
             event.accept(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get());
             event.accept(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get());
+            event.accept(ModRegistry.RADAR_CONTROLLER.get());
+            event.accept(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get());
         }
     }
 
