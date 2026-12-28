@@ -23,6 +23,7 @@ import com.combatwalkers.network.CombatWalkerTracerPayload;
 import com.combatwalkers.network.CannonProxyLayoutPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ControlChairAimModePayload;
+import com.combatwalkers.network.ControlChairRadarModePayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
@@ -70,6 +71,7 @@ public final class CombatWalkersMod {
         modBus.addListener(OpenChairMenuPayload::register);
         modBus.addListener(ControlChairConfigPayload::register);
         modBus.addListener(ControlChairAimModePayload::register);
+        modBus.addListener(ControlChairRadarModePayload::register);
         modBus.addListener(CombatWalkerAssistAimPayload::register);
         modBus.addListener(WeaponProxyLayoutPayload::register);
         modBus.addListener(CannonProxyLayoutPayload::register);

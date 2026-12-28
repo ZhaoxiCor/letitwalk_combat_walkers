@@ -12,11 +12,14 @@ import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.RedstoneChannelPair;
 import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.content.WalkerPoseAccess;
+import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.entity.ControlChairSeatEntity;
+import com.combatwalkers.firecontrol.sensor.RadarMode;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -222,6 +225,34 @@ public final class PilotAuthority {
             access.setAssistAimEnabled(aimAssistEnabled);
             access.clearAssistAim();
         }
+        return true;
+    }
+
+    /** Cycles the seated pilot's walker radar mode (120 -> 180 -> 360 deg). */
+    public static boolean cycleRadarMode(ServerPlayer player, BlockPos chairPos) {
+        ServerLevel level = levelOf(player);
+        if (level == null || !allowRequest(player)) {
+            return false;
+        }
+        ControlChairBlockEntity chair = requireSeatedChair(level, player, chairPos);
+        if (chair == null) {
+            return false;
+        }
+        WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
+        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+            return false;
+        }
+        WalkerWeaponState state = access.getOrCreateWeaponState();
+        if (state == null) {
+            return false;
+        }
+        RadarMode next = state.radarMode().next();
+        if (!state.setRadarMode(next)) {
+            return false;
+        }
+        core.setChanged();
+        player.displayClientMessage(Component.translatable("message.letitwalk_combat_walkers.radar_mode",
+                (int) next.fovDegrees(), (int) Math.round(next.range())), true);
         return true;
     }
 

@@ -1,6 +1,7 @@
 package com.combatwalkers.firecontrol;
 
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.firecontrol.sensor.RadarMode;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -56,5 +57,27 @@ class RadarCapabilityTest {
         assertEquals(0.25D, projection.right(), 1.0E-9D);
         assertEquals(0.5D, projection.forward(), 1.0E-9D);
         assertNull(radar.project(ORIGIN, new Vec3(0.0D, 1.0D, 0.0D), ORIGIN));
+    }
+
+    @Test
+    void modesTradeFieldOfViewForRadiusAndRoundTripByName() {
+        assertEquals(120.0F, RadarMode.FOV_120.fovDegrees());
+        assertEquals(64.0D, RadarMode.FOV_120.range());
+        assertEquals(180.0F, RadarMode.FOV_180.fovDegrees());
+        assertEquals(48.0D, RadarMode.FOV_180.range());
+        assertEquals(360.0F, RadarMode.FOV_360.fovDegrees());
+        assertEquals(32.0D, RadarMode.FOV_360.range());
+        assertEquals(RadarMode.FOV_180, RadarMode.FOV_120.next());
+        assertEquals(RadarMode.FOV_360, RadarMode.FOV_180.next());
+        assertEquals(RadarMode.FOV_120, RadarMode.FOV_360.next());
+        assertEquals(RadarMode.FOV_360, RadarMode.byName("fov_360"));
+        assertNull(RadarMode.byName("unknown"));
+        RadarCapability wide = RadarMode.FOV_180.capability();
+        assertEquals(48.0D, wide.range());
+        assertEquals(180.0F, wide.fovDegrees());
+        assertEquals(5, wide.scanIntervalTicks());
+        assertEquals(16, wide.maxTracks());
+        assertTrue(RadarMode.FOV_360.capability().inEnvelope(ORIGIN, SOUTH, ORIGIN.add(0.0D, 0.0D, -32.0D)));
+        assertFalse(RadarMode.FOV_360.capability().inEnvelope(ORIGIN, SOUTH, ORIGIN.add(0.0D, 0.0D, -33.0D)));
     }
 }

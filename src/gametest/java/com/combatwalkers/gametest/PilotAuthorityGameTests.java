@@ -55,7 +55,8 @@ public final class PilotAuthorityGameTests {
 
         // Bystander packets must not flip the persistent chair switches.
         if (PilotAuthority.applyChairConfig(bystander, pos, true) || chair.isFireControlUnlocked()
-                || PilotAuthority.applyChairAimMode(bystander, pos, true) || chair.isAimAssistEnabled()) {
+                || PilotAuthority.applyChairAimMode(bystander, pos, true) || chair.isAimAssistEnabled()
+                || PilotAuthority.cycleRadarMode(bystander, pos)) {
             h.fail("bystander changed control-chair configuration");
             return;
         }

@@ -143,6 +143,13 @@ public final class ChairKeymap {
                 BINDINGS.put(GLFW.GLFW_KEY_B, assist);
                 migrated = true;
             }
+            if (!hasFunction(PilotFunction.RADAR_RANGE)
+                    && !BINDINGS.containsKey(GLFW.GLFW_KEY_N)) {
+                KeyBinding radar = new KeyBinding();
+                radar.function = PilotFunction.RADAR_RANGE;
+                BINDINGS.put(GLFW.GLFW_KEY_N, radar);
+                migrated = true;
+            }
             if (fileVersion < 4) {
                 migrateFlightControls(fileVersion);
                 migrated = true;
@@ -157,6 +164,11 @@ public final class ChairKeymap {
                 // Version 7 only records the armament trigger-group functions.
                 // They have no default keys and migration never binds a
                 // physical key that was not already assigned.
+                migrated = true;
+            }
+            if (fileVersion < 8) {
+                // Version 8 adds the radar scan-range cycle function. The N
+                // default is only assigned above when that physical key is free.
                 migrated = true;
             }
             if (migrated) {
@@ -368,6 +380,7 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_J, PilotFunction.JET_ASSIST_STEER);
         putFunction(GLFW.GLFW_KEY_C, PilotFunction.FIRE_CONTROL_TOGGLE);
         putFunction(GLFW.GLFW_KEY_B, PilotFunction.AIM_ASSIST_TOGGLE);
+        putFunction(GLFW.GLFW_KEY_N, PilotFunction.RADAR_RANGE);
         putFunction(GLFW.GLFW_KEY_CAPS_LOCK, PilotFunction.LEAN);
         putFunction(GLFW.GLFW_KEY_TAB, PilotFunction.LEAN_MODE);
         putFunction(GLFW.GLFW_KEY_1, PilotFunction.LIMB_1);
@@ -524,7 +537,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 7);
+            root.addProperty("version", 8);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();

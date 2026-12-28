@@ -1,5 +1,6 @@
 package com.combatwalkers.content;
 
+import com.combatwalkers.firecontrol.sensor.RadarMode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -39,12 +40,14 @@ public final class WalkerWeaponState {
     private static final String TAG_MAGAZINE_ROUND = "MagazineRound";
     private static final String TAG_FIRE_COOLDOWN = "FireCooldown";
     private static final String TAG_RELOAD_TICKS = "ReloadTicks";
+    private static final String TAG_RADAR_MODE = "RadarMode";
 
     private final Map<BlockPos, HandEntry> hands = new LinkedHashMap<>();
     private final Map<BlockPos, MountedEntry> mounted = new LinkedHashMap<>();
     private final Map<BlockPos, CannonEntry> cannons = new LinkedHashMap<>();
     @Nullable
     private BlockPos proxyPos;
+    private RadarMode radarMode = RadarMode.DEFAULT_MODE;
     private long cannonConfigRevision;
 
     /**
@@ -367,7 +370,8 @@ public final class WalkerWeaponState {
     }
 
     public boolean isEmpty() {
-        return hands.isEmpty() && mounted.isEmpty() && cannons.isEmpty() && proxyPos == null;
+        return hands.isEmpty() && mounted.isEmpty() && cannons.isEmpty() && proxyPos == null
+                && radarMode == RadarMode.DEFAULT_MODE;
     }
 
     @Nullable
@@ -377,6 +381,20 @@ public final class WalkerWeaponState {
 
     public void setProxyPos(@Nullable BlockPos pos) {
         proxyPos = pos == null ? null : pos.immutable();
+    }
+
+    public RadarMode radarMode() {
+        return radarMode;
+    }
+
+    /** @return true when the stored radar mode actually changed. */
+    public boolean setRadarMode(RadarMode mode) {
+        Objects.requireNonNull(mode, "mode");
+        if (radarMode == mode) {
+            return false;
+        }
+        radarMode = mode;
+        return true;
     }
 
     @Nullable
@@ -652,6 +670,9 @@ public final class WalkerWeaponState {
         if (proxyPos != null) {
             root.putLong(TAG_PROXY_POS, proxyPos.asLong());
         }
+        if (radarMode != RadarMode.DEFAULT_MODE) {
+            root.putString(TAG_RADAR_MODE, radarMode.serializedName());
+        }
         ListTag handList = new ListTag();
         for (HandEntry entry : hands.values()) {
             if (entry.weapon.isEmpty() && entry.ammoFilter.isEmpty() && entry.ammoBuffer.isEmpty()
@@ -713,6 +734,11 @@ public final class WalkerWeaponState {
         WalkerWeaponState state = new WalkerWeaponState();
         if (root.contains(TAG_PROXY_POS)) {
             state.proxyPos = BlockPos.of(root.getLong(TAG_PROXY_POS));
+        }
+        RadarMode loadedRadarMode = root.contains(TAG_RADAR_MODE, Tag.TAG_STRING)
+                ? RadarMode.byName(root.getString(TAG_RADAR_MODE)) : null;
+        if (loadedRadarMode != null) {
+            state.radarMode = loadedRadarMode;
         }
         ListTag handList = root.getList(TAG_HANDS, Tag.TAG_COMPOUND);
         for (int i = 0; i < handList.size(); i++) {

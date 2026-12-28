@@ -10,6 +10,7 @@ import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import com.combatwalkers.network.ControlChairAimModePayload;
+import com.combatwalkers.network.ControlChairRadarModePayload;
 import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.PilotSessionPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
@@ -431,6 +432,13 @@ public final class ChairPilotControl {
                     mc.player.displayClientMessage(Component.translatable(assist
                             ? "message.letitwalk_combat_walkers.aim_assist.on"
                             : "message.letitwalk_combat_walkers.aim_assist.off"), true);
+                    messageTimer = 60;
+                }
+            }
+            if (isEdge(PilotFunction.RADAR_RANGE)) {
+                ControlChairBlockEntity chair = activeControlChair();
+                if (chair != null) {
+                    PacketDistributor.sendToServer(new ControlChairRadarModePayload(active));
                     messageTimer = 60;
                 }
             }
