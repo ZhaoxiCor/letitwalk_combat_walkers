@@ -7,12 +7,14 @@
 - Minecraft：`1.21.1`
 - NeoForge：`21.1.248`
 - Java：`21`
-- 模组版本：`0.0.47`（候选版；当前位于 `feature/p2-performance-fire-receipts` 分支，包含 21.1.248 兼容修复、弹道未解算诊断、自律火控同队步行机排除与战斗步行机目标锁定开关）
+- 模组版本：`0.0.47`（候选版；`feature/p2-performance-fire-receipts` 已合入 `main`，包含 21.1.248 兼容修复、弹道未解算诊断、自律火控同队步行机排除与战斗步行机目标锁定开关）
 - 当前验证：NeoForge `21.1.248` 下构建通过；JUnit `11/11`；三次清空测试世界后的完整 GameTest 均 `135/135`
 - 构建产物：`build/libs/letitwalk_combat_walkers-0.0.47.jar`
 - SHA-256：`848093B95E39079159E153DF1E104E7A6FE68C2EEC6C188175FD45D3EBA4C6D7`
 
 当前状态以本文件、`CHANGELOG.md` 和最近的 CI/本地发布门禁记录为准。`docs/` 中的阶段记录保留历史上下文，其中旧版本号和旧测试数字不代表当前基线。
+
+规划状态截至 `0.0.47` 已与代码对账：[架构共识第 18 节](<C:/Mod develop environment/CombatWalkers/docs/火控与武装体系架构共识.md#L754>)区分已完成项、仅部分完成项与仍属人工验收／后续功能的边界；P2 性能与回执工作不等于整个 P2 路线已全部完成。
 
 ## 本轮优化
 
