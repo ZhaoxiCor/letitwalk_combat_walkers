@@ -716,13 +716,13 @@ public final class CbcBindingAimGameTests {
 
     private static CbcCannonHeadClassifier.Head autoHead(ResourceLocation material, int barrels) {
         return new CbcCannonHeadClassifier.Head(CbcCannonHeadClassifier.Family.AUTOCANNON, cbc("autocannon"),
-                barrels, ActivationMode.HOLD, CbcCannonHeadClassifier.autocannonLoad(barrels), material,
-                0, 0, 1, 1, CannonMountInfo.BreechKind.AUTOCANNON, false, 9.0D);
+                barrels, ActivationMode.HOLD, CbcCannonHeadClassifier.autocannonLoad(barrels + 1), material,
+                0, 0, 1, 1, CannonMountInfo.BreechKind.AUTOCANNON, false, 9.0D, barrels + 1);
     }
 
     private static CbcCannonHeadClassifier.Head bigHead(ResourceLocation material, int barrels) {
         return new CbcCannonHeadClassifier.Head(CbcCannonHeadClassifier.Family.BIG_CANNON, cbc("big_cannon"),
                 barrels, ActivationMode.PRESS, CbcCannonHeadClassifier.bigCannonLoad(barrels), material,
-                1, 0, 1, 0, CannonMountInfo.BreechKind.QUICKFIRING, true, 0.0D);
+                1, 0, 1, 0, CannonMountInfo.BreechKind.QUICKFIRING, true, 0.0D, 0);
     }
 }

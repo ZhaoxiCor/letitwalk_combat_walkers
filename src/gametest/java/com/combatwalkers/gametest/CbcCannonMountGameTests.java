@@ -225,8 +225,9 @@ public final class CbcCannonMountGameTests {
         var head = CbcCannonHeadClassifier.classify(auto);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
                 || head.barrelLength() != 2 || head.displayLength() != 4
-                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D
+                || head.autocannonBarrelTravelled() != 3
+                || Math.abs(head.load().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.6D) > 1.0E-9D
                 || head.mode() != ActivationMode.HOLD || head.barrelCount() != 2
                 || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron").equals(head.materialId())
                 || head.chamberCount() != 0 || head.muzzleCount() != 0 || head.breechCount() != 1
@@ -243,8 +244,8 @@ public final class CbcCannonMountGameTests {
                 || !mountedStation.descriptor().supportsAimAssist()
                 || !mountedStation.descriptor().usesAmmunition()
                 || mountedStation.assignment() != FireAssignment.FOLLOW_LEFT
-                || Math.abs(mountedStation.loadRequirement().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.4D) > 1.0E-9D) {
+                || Math.abs(mountedStation.loadRequirement().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.6D) > 1.0E-9D) {
             h.fail("CBC mount factory did not publish the real contraption as one reserving HOLD station");
             return;
         }
@@ -344,6 +345,87 @@ public final class CbcCannonMountGameTests {
         });
     }
 
+    /**
+     * CBC's fireShot counts every IAutocannonBlockEntity after the breech as a
+     * barrelTravelled section, so a recoil spring next to the breech is one of
+     * the sections used by the muzzle-speed formula. A bronze autocannon with
+     * two barrel blocks and one recoil spring therefore fires at
+     * 3.0 + 3 * 1.5 = 7.5 blocks/tick, not at the 6.0 a plain barrel count
+     * would produce. Display names keep the plain barrel-block count; CPU/PG
+     * load is charged per CBC section like the muzzle speed: 1.0 + 0.1 * 3 =
+     * 1.3 CPU and 1.0 + 0.2 * 3 = 1.6 PG.
+     */
+    @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
+    public static void autocannonMuzzleSpeedCountsRecoilSpringAsCbcBarrelSection(GameTestHelper h) {
+        CannonMountBlockEntity mount = placeAutocannonRig(h, "bronze", 3, true);
+        if (mount == null) {
+            h.fail("bronze autocannon mount block entity missing");
+            return;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            h.fail("bronze autocannon assembly failed: "
+                    + (mount.getLastAssemblyException() == null ? "no exception"
+                    : mount.getLastAssemblyException().component.getString()));
+            return;
+        }
+        var head = CbcCannonHeadClassifier.classify(auto);
+        if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
+                || !cbc("bronze").equals(head.materialId())
+                || head.barrelLength() != 2 || head.barrelCount() != 2
+                || head.recoilSpringCount() != 1 || head.breechCount() != 1 || head.displayLength() != 4
+                || head.autocannonBarrelTravelled() != 3
+                || Math.abs(head.autocannonLeadSpeed() - 7.5D) > 1.0E-4D
+                || Math.abs(head.load().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.6D) > 1.0E-9D) {
+            h.fail("bronze autocannon with recoil spring must count three CBC barrel sections: " + head);
+            return;
+        }
+        if (Math.abs(CbcCannonHeadClassifier.autocannonLeadSpeed(head.autocannonBarrelTravelled(),
+                3.0F, 1.5F, 3) - 7.5D) > 1.0E-9D) {
+            h.fail("CBC lead speed formula disagrees with the counted recoil-spring section");
+            return;
+        }
+        h.succeed();
+    }
+
+    /**
+     * Control for the spring-counting case: without a recoil spring only the
+     * two actual barrel blocks are traversed, so bronze stays at 3.0 + 2 * 1.5
+     * = 6.0 blocks/tick, the factual counts/display length shrink by one and
+     * the load stays at 2 sections: CPU 1.2 / PG 1.4.
+     */
+    @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
+    public static void autocannonMuzzleSpeedWithoutRecoilSpringCountsOnlyBarrels(GameTestHelper h) {
+        CannonMountBlockEntity mount = placeAutocannonRig(h, "bronze", 2, false);
+        if (mount == null) {
+            h.fail("bronze autocannon mount block entity missing");
+            return;
+        }
+        mount.onRedstoneUpdate(true, false, false, false, 0);
+        if (!mount.isRunning() || mount.getContraption() == null
+                || !(mount.getContraption().getContraption() instanceof MountedAutocannonContraption auto)) {
+            h.fail("bronze autocannon without recoil spring failed to assemble: "
+                    + (mount.getLastAssemblyException() == null ? "no exception"
+                    : mount.getLastAssemblyException().component.getString()));
+            return;
+        }
+        var head = CbcCannonHeadClassifier.classify(auto);
+        if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
+                || !cbc("bronze").equals(head.materialId())
+                || head.barrelLength() != 2 || head.barrelCount() != 2
+                || head.recoilSpringCount() != 0 || head.breechCount() != 1 || head.displayLength() != 3
+                || head.autocannonBarrelTravelled() != 2
+                || Math.abs(head.autocannonLeadSpeed() - 6.0D) > 1.0E-4D
+                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
+            h.fail("bronze autocannon without recoil spring must count two CBC barrel sections: " + head);
+            return;
+        }
+        h.succeed();
+    }
+
     @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
     public static void realQuickfiringBigCannonClassifiesAsAutoLoadable(GameTestHelper h) {
         verifyBigCannon(h, "cast_iron", "cast_iron_quickfiring_breech",
@@ -424,6 +506,42 @@ public final class CbcCannonMountGameTests {
         return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount ? mount : null;
     }
 
+    /**
+     * Builds a mounted autocannon with exactly {@code sectionsAfterBreech}
+     * cannon sections between the breech (+1, facing WEST) and the muzzle:
+     * the first section is a recoil spring when {@code withSpring} is set and
+     * every remaining section is a barrel block.
+     */
+    private static CannonMountBlockEntity placeAutocannonRig(GameTestHelper h, String material,
+                                                              int sectionsAfterBreech, boolean withSpring) {
+        ServerLevel level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Direction facing = Direction.WEST;
+        var barrel = BuiltInRegistries.BLOCK.get(cbc(material + "_autocannon_barrel"));
+        var spring = BuiltInRegistries.BLOCK.get(cbc(material + "_autocannon_recoil_spring"));
+        var breech = BuiltInRegistries.BLOCK.get(cbc(material + "_autocannon_breech"));
+        var mountBlock = BuiltInRegistries.BLOCK.get(cbc("cannon_mount"));
+        if (sectionsAfterBreech < 1) {
+            return null;
+        }
+        for (int i = 0; i < sectionsAfterBreech; i++) {
+            BlockPos pos = mountPos.offset(-i, 2, 0);
+            boolean recoilSpring = withSpring && i == 0;
+            level.setBlock(pos, (recoilSpring ? spring : barrel).defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, facing), 3);
+        }
+        level.setBlock(mountPos.offset(1, 2, 0), breech.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, facing)
+                .setValue(AutocannonBreechBlock.HANDLE, false), 3);
+        for (int dx = -(sectionsAfterBreech - 1); dx <= 1; dx++) {
+            AutocannonBlock.onPlace(level, mountPos.offset(dx, 2, 0));
+        }
+        level.setBlock(mountPos, mountBlock.defaultBlockState()
+                .setValue(CannonMountBlock.HORIZONTAL_FACING, facing)
+                .setValue(CannonMountBlock.VERTICAL_DIRECTION, Direction.DOWN), 3);
+        return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount ? mount : null;
+    }
+
     private static void verifyBigCannon(GameTestHelper h, String material, String breechPath,
                                         CannonMountInfo.BreechKind expectedBreechKind,
                                         boolean expectedAutoLoadable) {
@@ -444,6 +562,7 @@ public final class CbcCannonMountGameTests {
         var head = CbcCannonHeadClassifier.classify(big);
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON
                 || head.barrelLength() != 2 || head.barrelCount() != 2 || head.displayLength() != 4
+                || head.autocannonBarrelTravelled() != 0
                 || !cbc(material).equals(head.materialId())
                 || head.chamberCount() != 1 || head.muzzleCount() != 0 || head.breechCount() != 1
                 || head.recoilSpringCount() != 0 || head.breechKind() != expectedBreechKind

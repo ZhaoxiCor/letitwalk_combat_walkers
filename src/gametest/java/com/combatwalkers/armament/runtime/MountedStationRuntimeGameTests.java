@@ -56,8 +56,8 @@ import static com.combatwalkers.ModRegistry.MOD_ID;
 @PrefixGameTestTemplate(false)
 public final class MountedStationRuntimeGameTests {
     private static final double EPS = 1.0E-6D;
-    private static final double EXPECTED_CPU = 1.2D;
-    private static final double EXPECTED_PG = 1.4D;
+    private static final double EXPECTED_CPU = 1.3D;
+    private static final double EXPECTED_PG = 1.6D;
 
     private MountedStationRuntimeGameTests() {
     }
@@ -271,7 +271,8 @@ public final class MountedStationRuntimeGameTests {
                 originalHead.family(), originalHead.nativeType(), originalHead.barrelLength(),
                 originalHead.mode(), originalHead.load(), cbc("bronze"), originalHead.chamberCount(),
                 originalHead.muzzleCount(), originalHead.breechCount(), originalHead.recoilSpringCount(),
-                originalHead.breechKind(), originalHead.autoLoadable(), 7.0D);
+                originalHead.breechKind(), originalHead.autoLoadable(), 7.0D,
+                originalHead.autocannonBarrelTravelled());
         StationId stationId = new StationId("cbc_mount:" + mountPos.asLong());
         CbcCannonMountStation original = new CbcCannonMountStation(stationId, FireAssignment.FOLLOW_LEFT,
                 rig.mount(), originalHead, AimSource.FOLLOW_MOUSE);

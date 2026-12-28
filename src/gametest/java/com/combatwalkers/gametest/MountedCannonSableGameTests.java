@@ -62,8 +62,8 @@ import java.util.List;
 @PrefixGameTestTemplate(false)
 public final class MountedCannonSableGameTests {
     private static final double EPS = 1.0E-6D;
-    private static final double EXPECTED_CPU = 1.2D;
-    private static final double EXPECTED_PG = 1.4D;
+    private static final double EXPECTED_CPU = 1.3D;
+    private static final double EXPECTED_PG = 1.6D;
 
     private MountedCannonSableGameTests() {
     }
