@@ -4,9 +4,6 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
-import dev.letitwalk.walker.WalkerTracker;
-import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.StreamCodec;
@@ -88,14 +85,7 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
 
     @Nullable
     public static WalkerCoreBlockEntity resolveChairWalker(ServerLevel level, ControlChairBlockEntity chair) {
-        if (chair.linkedWalker != null) {
-            WalkerCoreBlockEntity linked = WalkerCoreBlockEntity.linked(level.getServer(), chair.linkedWalker);
-            return linked != null && !linked.isRemoved() && linked.isAssembled() ? linked : null;
-        }
-        SubLevel sub = Sable.HELPER.getContaining(level, chair.getBlockPos());
-        BlockPos corePos = sub != null ? WalkerTracker.coreOf(sub) : null;
-        WalkerCoreBlockEntity found = corePos != null ? WalkerCoreBlockEntity.at(level, corePos) : null;
-        return found != null && !found.isRemoved() && found.isAssembled() ? found : null;
+        return chair == null ? null : chair.resolveWalker(level);
     }
 
     @Override

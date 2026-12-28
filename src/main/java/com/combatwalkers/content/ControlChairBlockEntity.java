@@ -2,9 +2,14 @@ package com.combatwalkers.content;
 
 import com.combatwalkers.ModRegistry;
 import dev.letitwalk.content.PilotControlsBlockEntity;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -66,6 +71,27 @@ public class ControlChairBlockEntity extends PilotControlsBlockEntity {
             level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
         }
         return true;
+    }
+
+    /**
+     * Resolves the walker currently linked to this chair on the server. An
+     * explicit walker id wins; an unlinked chair falls back to the walker whose
+     * Sable body contains it. Shared by the pilot HUD/authority paths and the
+     * autonomous IFF pilot lookup so they agree on chair ownership.
+     */
+    @Nullable
+    public WalkerCoreBlockEntity resolveWalker(ServerLevel level) {
+        if (level == null || level.isClientSide) {
+            return null;
+        }
+        if (linkedWalker != null) {
+            WalkerCoreBlockEntity linked = WalkerCoreBlockEntity.linked(level.getServer(), linkedWalker);
+            return linked != null && !linked.isRemoved() && linked.isAssembled() ? linked : null;
+        }
+        SubLevel sub = Sable.HELPER.getContaining(level, getBlockPos());
+        BlockPos corePos = sub != null ? WalkerTracker.coreOf(sub) : null;
+        WalkerCoreBlockEntity found = corePos != null ? WalkerCoreBlockEntity.at(level, corePos) : null;
+        return found != null && !found.isRemoved() && found.isAssembled() ? found : null;
     }
 
     @Override

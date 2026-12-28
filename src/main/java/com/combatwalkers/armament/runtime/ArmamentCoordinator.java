@@ -27,6 +27,7 @@ import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
+import com.combatwalkers.firecontrol.policy.ActiveCombatWalkerPilotResolver;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementAllocator;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
@@ -378,7 +379,6 @@ public final class ArmamentCoordinator {
             tracks.advance(gameTime);
             PilotAimInput pilotInput = access.getPilotAimInput(gameTime);
             UUID pilotId = pilotInput == null ? null : pilotInput.pilotId();
-            String ownTeam = teamOf(server, pilotId);
             List<AutonomousStation> participants = new ArrayList<>();
             for (WeaponStation station : stations.values()) {
                 StationDescriptor descriptor = station.descriptor();
@@ -391,11 +391,22 @@ public final class ArmamentCoordinator {
                     participants.add(autonomous);
                 }
             }
+            // Autonomous IFF uses actual seat occupancy for "this walker's
+            // pilot", with the recent authenticated input as fallback. The
+            // input identity stays unchanged for aim and fire receipts.
+            UUID iffPilotId = pilotId;
+            if (!participants.isEmpty()) {
+                var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
+                if (seatedPilot != null) {
+                    iffPilotId = seatedPilot.getUUID();
+                }
+            }
+            String ownTeam = teamOf(server, iffPilotId);
             if (!participants.isEmpty()
                     && (lastScanTick == Long.MIN_VALUE
                     || gameTime - lastScanTick >= SharedTrackTable.SCAN_INTERVAL_TICKS)) {
                 lastScanTick = gameTime;
-                scanAutonomousTargets(server, core, pilotId, ownTeam, gameTime, policy);
+                scanAutonomousTargets(server, core, iffPilotId, ownTeam, gameTime, policy);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -406,7 +417,7 @@ public final class ArmamentCoordinator {
                 assigned = Map.of();
             } else {
                 assigned = allocator.allocate(server, gameTime,
-                        engageableTracks(server, core, pilotId, ownTeam, gameTime, policy), participants);
+                        engageableTracks(server, core, iffPilotId, ownTeam, gameTime, policy), participants);
             }
             List<StationFireControlReadout> fireControl = new ArrayList<>();
             List<StationReadout> displayReadouts = new ArrayList<>();
@@ -418,7 +429,8 @@ public final class ArmamentCoordinator {
                         ? assistedAim : directAim;
                 SharedTrackTable.TrackView assignedTrack = assigned.get(descriptor.id());
                 if (assignedTrack != null
-                        && !policy.isEngageable(server, core, pilotId, ownTeam, assignedTrack.key())) {
+                        && !policy.isEngageableForAutonomous(server, core, iffPilotId, ownTeam,
+                                assignedTrack.key())) {
                     assignedTrack = null;
                 }
                 StationTickContext context = new StationTickContext(
@@ -483,7 +495,7 @@ public final class ArmamentCoordinator {
                                                                     EngagementPolicy policy) {
             List<SharedTrackTable.TrackView> eligible = new ArrayList<>();
             for (SharedTrackTable.TrackView view : tracks.snapshot(gameTime)) {
-                if (policy.isEngageable(server, core, pilotId, ownTeam, view.key())) {
+                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, view.key())) {
                     eligible.add(view);
                 }
             }
@@ -569,7 +581,7 @@ public final class ArmamentCoordinator {
             tracks.beginScan();
             for (TargetObservation observation : AssistTargetSensor.collect(
                     server, core, origin, pilotId, SCAN_RANGE, policy)) {
-                if (policy.isEngageable(server, core, pilotId, ownTeam, observation.key())) {
+                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, observation.key())) {
                     tracks.observe(gameTime, observation);
                 }
             }

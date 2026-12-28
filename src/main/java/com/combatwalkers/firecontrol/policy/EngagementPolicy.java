@@ -33,7 +33,11 @@ import java.util.UUID;
  *     independently allow players, neutral mobs and friendly/passive mobs for
  *     crosshair aim assist and autonomous turrets.</li>
  *     <li>Other combat walkers: hostile by default (the sensor already
- *     excludes this walker's own id and sub-levels).</li>
+ *     excludes this walker's own id and sub-levels). Autonomous engagement
+ *     additionally excludes a walker whose current seated pilot shares the
+ *     firing pilot's scoreboard team; an uncrewed or unteamed-pilot walker is
+ *     still hostile. Crosshair aim assist keeps the original combat-walker
+ *     whitelist.</li>
  *     <li>Never: entities on the pilot's own scoreboard team.</li>
  * </ul>
  */
@@ -117,6 +121,55 @@ public final class EngagementPolicy {
             return false;
         }
         return allowsLivingTarget(level, living, pilotId, ownTeam);
+    }
+
+    /**
+     * Autonomous-engagement IFF. Applies the shared engagement policy and, for
+     * another combat walker, excludes it only when that walker has an actual
+     * seated control-chair pilot on the firing pilot's scoreboard team.
+     * Uncrewed walkers, pilots without a team, and all other target kinds keep
+     * the ordinary policy result. Aim assist must keep using
+     * {@link #isEngageable(ServerLevel, WalkerCoreBlockEntity, UUID, String, AssistTargetKey)}.
+     */
+    public boolean isEngageableForAutonomous(ServerLevel level, WalkerCoreBlockEntity selfCore,
+                                              @Nullable UUID pilotId, @Nullable String ownTeam,
+                                              AssistTargetKey key) {
+        if (!isEngageable(level, selfCore, pilotId, ownTeam, key)) {
+            return false;
+        }
+        if (key.kind() != AssistTargetKind.COMBAT_WALKER || ownTeam == null) {
+            return true;
+        }
+        var server = level.getServer();
+        return server == null || autonomousTeamAllows(level, ownTeam, key,
+                server.getPlayerList().getPlayers());
+    }
+
+    /**
+     * Deterministic autonomous-IFF variant over explicit player candidates.
+     * The candidates are only consulted to find the target walker's seated
+     * pilot; ordinary targets still use their normal world/scoreboard lookup.
+     */
+    public boolean isEngageableForAutonomousAmong(ServerLevel level, WalkerCoreBlockEntity selfCore,
+                                                   @Nullable UUID pilotId, @Nullable String ownTeam,
+                                                   AssistTargetKey key,
+                                                   Iterable<? extends Player> activePilotCandidates) {
+        Objects.requireNonNull(activePilotCandidates, "activePilotCandidates");
+        if (!isEngageable(level, selfCore, pilotId, ownTeam, key)) {
+            return false;
+        }
+        return autonomousTeamAllows(level, ownTeam, key, activePilotCandidates);
+    }
+
+    private static boolean autonomousTeamAllows(ServerLevel level, @Nullable String ownTeam,
+                                                 AssistTargetKey key,
+                                                 Iterable<? extends Player> activePilotCandidates) {
+        if (key.kind() != AssistTargetKind.COMBAT_WALKER || ownTeam == null) {
+            return true;
+        }
+        Player targetPilot = ActiveCombatWalkerPilotResolver.findActivePilot(
+                level, key.id(), activePilotCandidates);
+        return targetPilot == null || !ownTeam.equals(teamOf(level, targetPilot));
     }
 
     /**
