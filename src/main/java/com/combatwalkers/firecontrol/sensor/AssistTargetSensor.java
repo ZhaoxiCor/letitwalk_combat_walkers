@@ -70,7 +70,7 @@ public final class AssistTargetSensor {
                     living.getType().getDescriptionId()));
         }
 
-        collectCombatWalkers(level, selfCore, search, result);
+        collectCombatWalkers(level, selfCore, pilotId, search, result, policy);
 
         if (SableLifeTargetSource.isAvailable()) {
             for (TargetObservation observation : SableLifeTargetSource.collect(level, origin, range)) {
@@ -104,7 +104,8 @@ public final class AssistTargetSensor {
     }
 
     private static void collectCombatWalkers(ServerLevel level, WalkerCoreBlockEntity selfCore,
-                                             AABB search, List<TargetObservation> out) {
+                                             @Nullable UUID pilotId, AABB search,
+                                             List<TargetObservation> out, EngagementPolicy policy) {
         SubLevelContainer container = SubLevelContainer.getContainer(level);
         if (container == null) {
             return;
@@ -133,8 +134,11 @@ public final class AssistTargetSensor {
             }
             AABB bounds = worldBounds(sub, corePos);
             if (bounds != null && bounds.intersects(search)) {
-                out.add(TargetObservation.of(
-                        new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, other.walkerId()), bounds,
+                AssistTargetKey key = new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, other.walkerId());
+                if (!policy.isEngageable(level, selfCore, pilotId, key)) {
+                    continue;
+                }
+                out.add(TargetObservation.of(key, bounds,
                         "hud.letitwalk_combat_walkers.target.combat_walker"));
             }
         }

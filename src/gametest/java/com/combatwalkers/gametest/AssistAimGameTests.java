@@ -10,6 +10,7 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.armament.own.TrainingFirearmStation;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.TrainingAutocannonItem;
@@ -19,6 +20,7 @@ import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
+import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
@@ -466,16 +468,36 @@ public final class AssistAimGameTests {
             Vec3 look = targetCenter.subtract(origin).normalize();
             TestWalkerCore observer = new TestWalkerCore(h.absolutePos(new BlockPos(2, 2, 2)));
             observer.setLevel(level);
-            AssistAimTracker tracker = new AssistAimTracker();
-            AssistAimState state = tracker.update(level, observer,
-                    new PilotAimInput(origin, look, null, level.getGameTime()));
-            if (state == null || tracker.lockedKey() == null
-                    || tracker.lockedKey().kind() != AssistTargetKind.COMBAT_WALKER
-                    || !tracker.lockedKey().id().equals(other.walkerId())) {
-                h.fail("assist did not target the other combat walker: "
-                        + (tracker.lockedKey() == null ? "no lock" : tracker.lockedKey())
-                        + " expected=" + other.walkerId());
+            if (CombatWalkersConfig.LOCK_COMBAT_WALKERS.get()) {
+                h.fail("other combat walkers must be opt-in and denied by the default lockCombatWalkers=false");
                 return;
+            }
+            AssistAimTracker denied = new AssistAimTracker();
+            AssistAimState deniedState = denied.update(level, observer,
+                    new PilotAimInput(origin, look, null, level.getGameTime()));
+            List<TargetObservation> deniedObservations = AssistTargetSensor.collect(
+                    level, observer, origin, null, AssistAimTracker.MAX_RANGE, EngagementPolicy.fromConfig());
+            if (deniedState != null || denied.lockedKey() != null
+                    || deniedObservations.stream().anyMatch(o -> o.key().kind() == AssistTargetKind.COMBAT_WALKER)) {
+                h.fail("lockCombatWalkers=false still exposed or locked the other combat walker: state="
+                        + deniedState + " lock=" + denied.lockedKey());
+                return;
+            }
+            try {
+                CombatWalkersConfig.LOCK_COMBAT_WALKERS.set(true);
+                AssistAimTracker tracker = new AssistAimTracker();
+                AssistAimState state = tracker.update(level, observer,
+                        new PilotAimInput(origin, look, null, level.getGameTime() + 1L));
+                if (state == null || tracker.lockedKey() == null
+                        || tracker.lockedKey().kind() != AssistTargetKind.COMBAT_WALKER
+                        || !tracker.lockedKey().id().equals(other.walkerId())) {
+                    h.fail("lockCombatWalkers=true did not let assist target the other combat walker: "
+                            + (tracker.lockedKey() == null ? "no lock" : tracker.lockedKey())
+                            + " expected=" + other.walkerId());
+                    return;
+                }
+            } finally {
+                CombatWalkersConfig.LOCK_COMBAT_WALKERS.set(false);
             }
             h.succeed();
         });

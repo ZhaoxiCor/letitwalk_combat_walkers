@@ -6,18 +6,20 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * Server-authoritative gameplay configuration, stored in
  * {@code config/letitwalk_combat_walkers-common.toml}.
  *
- * <p>The three switches apply to crosshair aim assist and autonomous turret
- * engagement, and also form the friendly-fire gate for hand-fired training
- * weapons. Hostile mobs, neutral mobs and other combat walkers may be acquired
- * out of the box; players and friendly/passive mobs require an explicit
- * switch. Unknown/modded living entities default to the hostile side unless
- * they identify themselves through a vanilla marker.</p>
+ * <p>All four switches apply to crosshair aim assist and autonomous turret
+ * engagement. The player, neutral-mob and friendly-mob switches also form the
+ * friendly-fire gate for hand-fired training weapons. Hostile and neutral mobs
+ * may be acquired out of the box; players, friendly/passive mobs and other
+ * combat walkers require an explicit switch. Unknown/modded living entities
+ * default to the hostile side unless they identify themselves through a
+ * vanilla marker.</p>
  */
 public final class CombatWalkersConfig {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue LOCK_PLAYERS;
     public static final ModConfigSpec.BooleanValue LOCK_NEUTRAL_MOBS;
     public static final ModConfigSpec.BooleanValue LOCK_FRIENDLY_MOBS;
+    public static final ModConfigSpec.BooleanValue LOCK_COMBAT_WALKERS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -39,6 +41,12 @@ public final class CombatWalkersConfig {
                         "Hand-fired training weapons may also damage them.",
                         "Default: false.")
                 .define("lockFriendlyMobs", false);
+        LOCK_COMBAT_WALKERS = builder
+                .comment("Allow crosshair aim assist and autonomous turrets to lock onto other combat walkers.",
+                        "When enabled, autonomous fire still excludes a walker whose actual seated pilot shares",
+                        "the firing pilot's scoreboard team.",
+                        "Default: false.")
+                .define("lockCombatWalkers", false);
         builder.pop();
         SPEC = builder.build();
     }

@@ -29,41 +29,50 @@ import java.util.UUID;
  *     <li>Other players: not engaged by default. Only when the server has PvP
  *     enabled and a policy explicitly allows players.</li>
  *     <li>Neutral living mobs are engaged by default; friendly/passive mobs
- *     are not. The three targeting switches in {@link CombatWalkersConfig}
- *     independently allow players, neutral mobs and friendly/passive mobs for
- *     crosshair aim assist and autonomous turrets.</li>
- *     <li>Other combat walkers: hostile by default (the sensor already
- *     excludes this walker's own id and sub-levels). Autonomous engagement
+ *     are not. The targeting switches in {@link CombatWalkersConfig}
+ *     independently allow players, neutral mobs, friendly/passive mobs and
+ *     other combat walkers for crosshair aim assist and autonomous turrets.</li>
+ *     <li>Other combat walkers: not engaged by default (the sensor already
+ *     excludes this walker's own id and sub-levels). They require the explicit
+ *     {@code lockCombatWalkers} switch. Once allowed, autonomous engagement
  *     additionally excludes a walker whose current seated pilot shares the
- *     firing pilot's scoreboard team; an uncrewed or unteamed-pilot walker is
- *     still hostile. Crosshair aim assist keeps the original combat-walker
- *     whitelist.</li>
+ *     firing pilot's scoreboard team; an uncrewed or unteamed-pilot walker
+ *     remains engageable. Crosshair aim assist applies the switch but not the
+ *     autonomous-only team rule.</li>
  *     <li>Never: entities on the pilot's own scoreboard team.</li>
  * </ul>
  */
 public final class EngagementPolicy {
-    /** Code defaults: no other players, neutral mobs allowed, no friendly mobs. */
-    public static final EngagementPolicy DEFAULT = new EngagementPolicy(false, true, false);
+    /** Code defaults: neutral mobs allowed; players, friendly mobs and other combat walkers denied. */
+    public static final EngagementPolicy DEFAULT = new EngagementPolicy(false, true, false, false);
 
     private final boolean allowPlayers;
     private final boolean allowNeutral;
     private final boolean allowFriendly;
+    private final boolean allowCombatWalkers;
 
     public EngagementPolicy(boolean allowPlayers) {
-        this(allowPlayers, true, false);
+        this(allowPlayers, true, false, false);
     }
 
     public EngagementPolicy(boolean allowPlayers, boolean allowNeutral, boolean allowFriendly) {
+        this(allowPlayers, allowNeutral, allowFriendly, false);
+    }
+
+    public EngagementPolicy(boolean allowPlayers, boolean allowNeutral, boolean allowFriendly,
+                            boolean allowCombatWalkers) {
         this.allowPlayers = allowPlayers;
         this.allowNeutral = allowNeutral;
         this.allowFriendly = allowFriendly;
+        this.allowCombatWalkers = allowCombatWalkers;
     }
 
     /** Reads the live COMMON config; changes take effect on the next server tick. */
     public static EngagementPolicy fromConfig() {
         return new EngagementPolicy(CombatWalkersConfig.LOCK_PLAYERS.get(),
                 CombatWalkersConfig.LOCK_NEUTRAL_MOBS.get(),
-                CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get());
+                CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(),
+                CombatWalkersConfig.LOCK_COMBAT_WALKERS.get());
     }
 
     public boolean allowsPlayers() {
@@ -76,6 +85,10 @@ public final class EngagementPolicy {
 
     public boolean allowsFriendly() {
         return allowFriendly;
+    }
+
+    public boolean allowsCombatWalkers() {
+        return allowCombatWalkers;
     }
 
     /** Convenience overload that resolves the pilot's own scoreboard team. */
@@ -112,9 +125,10 @@ public final class EngagementPolicy {
             return SableLifeTargetSource.isAvailable();
         }
         if (kind == AssistTargetKind.COMBAT_WALKER) {
-            // Other combat walkers are hostile by default; the sensor excludes
-            // this walker's id and sub-levels. Walkers have no scoreboard team.
-            return true;
+            // Other combat walkers are opt-in. The sensor excludes this
+            // walker's id and sub-levels; autonomous engagement additionally
+            // applies the seated-pilot team rule below.
+            return allowCombatWalkers;
         }
         Entity entity = level.getEntity(key.id());
         if (!(entity instanceof LivingEntity living)) {
@@ -125,10 +139,11 @@ public final class EngagementPolicy {
 
     /**
      * Autonomous-engagement IFF. Applies the shared engagement policy and, for
-     * another combat walker, excludes it only when that walker has an actual
+     * an allowed combat walker, excludes it only when that walker has an actual
      * seated control-chair pilot on the firing pilot's scoreboard team.
-     * Uncrewed walkers, pilots without a team, and all other target kinds keep
-     * the ordinary policy result. Aim assist must keep using
+     * Disabled combat-walker locking always denies. Once enabled, uncrewed
+     * walkers and pilots without a team keep the ordinary policy result. Aim
+     * assist must keep using
      * {@link #isEngageable(ServerLevel, WalkerCoreBlockEntity, UUID, String, AssistTargetKey)}.
      */
     public boolean isEngageableForAutonomous(ServerLevel level, WalkerCoreBlockEntity selfCore,

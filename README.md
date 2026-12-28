@@ -7,10 +7,10 @@
 - Minecraft：`1.21.1`
 - NeoForge：`21.1.248`
 - Java：`21`
-- 模组版本：`0.0.46`（候选版；当前位于 `feature/p2-performance-fire-receipts` 分支，包含 21.1.248 兼容修复、弹道未解算诊断与自律火控同队步行机排除）
-- 当前验证：NeoForge `21.1.248` 下构建通过；JUnit `11/11`；三次清空测试世界后的完整 GameTest 均 `134/134`
-- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.46.jar`
-- SHA-256：`8C2BA3E2FE92AA986E4F97053873A6EA6571193E0AC4B51B198D3235694A3D54`
+- 模组版本：`0.0.47`（候选版；当前位于 `feature/p2-performance-fire-receipts` 分支，包含 21.1.248 兼容修复、弹道未解算诊断、自律火控同队步行机排除与战斗步行机目标锁定开关）
+- 当前验证：NeoForge `21.1.248` 下构建通过；JUnit `11/11`；三次清空测试世界后的完整 GameTest 均 `135/135`
+- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.47.jar`
+- SHA-256：`848093B95E39079159E153DF1E104E7A6FE68C2EEC6C188175FD45D3EBA4C6D7`
 
 当前状态以本文件、`CHANGELOG.md` 和最近的 CI/本地发布门禁记录为准。`docs/` 中的阶段记录保留历史上下文，其中旧版本号和旧测试数字不代表当前基线。
 
@@ -21,6 +21,13 @@
 - **弹道档案缓存**：核验后的 CBC 弹种档案按“解析后的实际单发弹 + 维度”跨站点共享，不再每个站点每 20 tick 构造临时弹体。数据包重载与服务器停止时失效；未知弹种仍保持未解算。
 - **提交门禁与跟踪解算**：自律站点在射速信用未满时复用最多 4 tick 的跟踪解算，不做炮口视线射线；信用窗口打开后每 tick 使用当前弹种与几何新鲜解算并做视线检查。安全、准入、目标资格、对准和原生发射条件不被缓存替代。
 - **协调器与展示节流**：没有激活自律站时不再扫描航迹或调用 IFF/分配器；手部适配器保持实例直到驱动或描述变化；站点读数只收集一次。HUD 武装快照在会话内按 5 Hz 重建，新会话代次仍立即完整重发；开火回执走独立事件通道。
+
+### 战斗步行机目标锁定开关（0.0.47）
+
+- **配置**：`[targeting] lockCombatWalkers = false`，与既有目标开关同在 `config/letitwalk_combat_walkers-common.toml`。它同时控制**准星辅瞄和自律炮塔**是否把其他战斗步行机纳入锁定；关闭时不会把它们送入辅瞄候选/锁定或自律航迹，已经存在的自律航迹与分配也会在下一次复验中被拒绝。不会改动敌对/中立/友好生物、玩家的既有开关，也不改变伤害规则或武器门禁。
+- **开启后的规则**：`lockCombatWalkers = true` 时，其他存活且未损毁的战斗步行机可重新作为目标，仍须满足原有范围、视角/视线和武器门禁。自律火控继续应用 `0.0.46` 的同队保护：只有目标实际就座驾驶员与开火机驾驶员同计分板队伍时排除；无驾驶员、无队伍或异队仍可交战。辅瞄不应用这条仅限自律的同队规则。自己、自己的子空间与损毁机体始终排除。
+- **实现与生效**：`CombatWalkersConfig.LOCK_COMBAT_WALKERS` 默认 `false`，`EngagementPolicy.fromConfig()` 读取现有 COMMON 值并增加 `allowsCombatWalkers()`。`COMBAT_WALKER` 的基础资格从无条件允许改为读取该开关；`AssistTargetSensor.collectCombatWalkers` 在产出候选前统一调用策略过滤，避免准星直接消费未过滤航迹。协调器每 tick 读取生效配置；未新增 NBT、网络字段或数据包格式。
+- **验证**：JUnit `11/11`；离线构建通过；三次清空 `run/world` 的完整 GameTest 均 `135/135`（19.76s、19.55s、19.48s）。新增 `combatWalkerLockIsOptInForAimAssistAndAutonomousFire` 核对默认 `false` 同时拒绝辅瞄与自律策略、内存切换 `true` 后允许并恢复；真实装配的 `assistTargetsOtherCombatWalkers` 核对关闭时传感器无战斗步行机候选且辅瞄不锁定，开启后由新建辅瞄器锁定该机体；`autonomous_walker_team_iff` 在显式允许步行机的策略下继续验证同队排除。实际客户端改配置、开火/停火观感仍待重启后实机确认。
 
 ### 弹道未解算诊断（0.0.45）
 

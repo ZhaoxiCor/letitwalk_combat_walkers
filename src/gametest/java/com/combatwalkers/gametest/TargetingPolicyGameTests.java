@@ -3,6 +3,8 @@ package com.combatwalkers.gametest;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.AssistTargetKey;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.policy.TargetAffinity;
@@ -63,15 +65,20 @@ public final class TargetingPolicyGameTests {
                 || CombatWalkersConfig.LOCK_PLAYERS.getDefault()
                 || !CombatWalkersConfig.LOCK_NEUTRAL_MOBS.getDefault()
                 || CombatWalkersConfig.LOCK_FRIENDLY_MOBS.getDefault()
+                || CombatWalkersConfig.LOCK_COMBAT_WALKERS.getDefault()
                 || CombatWalkersConfig.LOCK_PLAYERS.get()
                 || !CombatWalkersConfig.LOCK_NEUTRAL_MOBS.get()
-                || CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get()) {
-            h.fail("targeting config must be loaded with lockPlayers=false, lockNeutralMobs=true, lockFriendlyMobs=false");
+                || CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get()
+                || CombatWalkersConfig.LOCK_COMBAT_WALKERS.get()) {
+            h.fail("targeting config must be loaded with lockPlayers=false, lockNeutralMobs=true, "
+                    + "lockFriendlyMobs=false, lockCombatWalkers=false");
             return;
         }
         EngagementPolicy defaults = EngagementPolicy.fromConfig();
-        if (defaults.allowsPlayers() || !defaults.allowsNeutral() || defaults.allowsFriendly()) {
-            h.fail("default engagement policy must allow neutral mobs and deny players/friendly mobs: " + defaults);
+        if (defaults.allowsPlayers() || !defaults.allowsNeutral() || defaults.allowsFriendly()
+                || defaults.allowsCombatWalkers()) {
+            h.fail("default engagement policy must allow only neutral mobs among the opt-in categories: "
+                    + defaults);
             return;
         }
         ServerLevel level = h.getLevel();
@@ -158,6 +165,44 @@ public final class TargetingPolicyGameTests {
         pillager.discard();
         tamed.discard();
         wild.discard();
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "targeting_policy")
+    public static void combatWalkerLockIsOptInForAimAssistAndAutonomousFire(GameTestHelper h) {
+        if (CombatWalkersConfig.SPEC == null || !CombatWalkersConfig.SPEC.isLoaded()
+                || CombatWalkersConfig.LOCK_COMBAT_WALKERS.get()) {
+            h.fail("combat-walker lock test requires the loaded config default lockCombatWalkers=false");
+            return;
+        }
+        ServerLevel level = h.getLevel();
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(4, 1, 4)));
+        core.setLevel(level);
+        AssistTargetKey otherWalker = new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, UUID.randomUUID());
+
+        EngagementPolicy defaults = EngagementPolicy.fromConfig();
+        if (defaults.allowsCombatWalkers()
+                || defaults.isEngageable(level, core, null, otherWalker)
+                || defaults.isEngageableForAutonomous(level, core, null, null, otherWalker)) {
+            h.fail("lockCombatWalkers=false must deny combat walkers to both aim assist and autonomous fire");
+            return;
+        }
+        try {
+            CombatWalkersConfig.LOCK_COMBAT_WALKERS.set(true);
+            EngagementPolicy enabled = EngagementPolicy.fromConfig();
+            if (!enabled.allowsCombatWalkers()
+                    || !enabled.isEngageable(level, core, null, otherWalker)
+                    || !enabled.isEngageableForAutonomous(level, core, null, null, otherWalker)) {
+                h.fail("lockCombatWalkers=true must enable other combat walkers for aim assist and autonomous fire");
+                return;
+            }
+        } finally {
+            CombatWalkersConfig.LOCK_COMBAT_WALKERS.set(false);
+        }
+        if (EngagementPolicy.fromConfig().allowsCombatWalkers()) {
+            h.fail("lockCombatWalkers did not restore to false after the opt-in check");
+            return;
+        }
         h.succeed();
     }
 

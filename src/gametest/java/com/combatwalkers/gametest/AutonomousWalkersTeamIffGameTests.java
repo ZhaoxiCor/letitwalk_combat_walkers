@@ -27,8 +27,9 @@ import java.util.UUID;
 /**
  * Autonomous IFF for crewed combat walkers: a walker whose actual seated
  * control-chair pilot shares the firing pilot's scoreboard team is excluded.
- * Crewless walkers, unteamed pilots, other-team pilots and unrelated walker
- * pilots stay engageable. Crosshair aim assist keeps its original policy.
+ * With combat-walker locking explicitly enabled, crewless walkers, unteamed
+ * pilots, other-team pilots and unrelated walker pilots stay engageable.
+ * Crosshair aim assist does not apply the autonomous-only team rule.
  */
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -100,7 +101,7 @@ public final class AutonomousWalkersTeamIffGameTests {
         board.addPlayerToTeam(targetPilot.getScoreboardName(), red);
         board.addPlayerToTeam(otherPilot.getScoreboardName(), red);
 
-        EngagementPolicy policy = new EngagementPolicy(false, true, false);
+        EngagementPolicy policy = new EngagementPolicy(false, true, false, true);
         AssistTargetKey targetKey = new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, targetWalkerId);
         List<Player> candidates = List.of(ownPilot, targetPilot, otherPilot);
 
