@@ -7,10 +7,10 @@
 - Minecraft：`1.21.1`
 - NeoForge：`21.1.248`
 - Java：`21`
-- 模组版本：`0.0.49`（候选版；基于 `main` 的 `0.0.48`，机炮炮口初速/提前量改用与 CBC `fireShot` 相同的 `barrelTravelled` 节数口径（含复进簧），显示长度与 CPU/PG 负载口径不变）
-- 当前验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空测试世界后的完整 GameTest `137/137`（31.97s）
-- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.49.jar`
-- SHA-256：`219F292336D934EFD3A1B0C70858B28596A8973C5D77D4DF622C2668B0492216`
+- 模组版本：`0.0.50`（候选版；基于 `main` 的 `0.0.49`，机炮 CPU/PG 负载也改为按 CBC `barrelTravelled` 节数计（含复进簧），与初速同口径；显示长度与炮管计数不变）
+- 当前验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空测试世界后的完整 GameTest `137/137`（33.06s）
+- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.50.jar`
+- SHA-256：`303569A82C9C162777C6FA337C4FC0575C6609C2BE1A964D0F955CB574FA48B7`
 
 当前状态以本文件、`CHANGELOG.md` 和最近的 CI/本地发布门禁记录为准。`docs/` 中的阶段记录保留历史上下文，其中旧版本号和旧测试数字不代表当前基线。
 
@@ -23,6 +23,12 @@
 - **弹道档案缓存**：核验后的 CBC 弹种档案按“解析后的实际单发弹 + 维度”跨站点共享，不再每个站点每 20 tick 构造临时弹体。数据包重载与服务器停止时失效；未知弹种仍保持未解算。
 - **提交门禁与跟踪解算**：自律站点在射速信用未满时复用最多 4 tick 的跟踪解算，不做炮口视线射线；信用窗口打开后每 tick 使用当前弹种与几何新鲜解算并做视线检查。安全、准入、目标资格、对准和原生发射条件不被缓存替代。
 - **协调器与展示节流**：没有激活自律站时不再扫描航迹或调用 IFF/分配器；手部适配器保持实例直到驱动或描述变化；站点读数只收集一次。HUD 武装快照在会话内按 5 Hz 重建，新会话代次仍立即完整重发；开火回执走独立事件通道。
+
+### 机炮 CPU/PG 负载按 CBC 节数计（0.0.50）
+
+- **改动**：`CbcCannonHeadClassifier.classifyAutocannon` 改为 `autocannonLoad(barrelTravelled)`——CPU/PG 负载与初速使用同一套 CBC 节数（炮闩后每个可装弹的 `IAutocannonBlockEntity` 节，炮管与复进簧都计 1，炮闩不计；遇到占用节停止）。系数不变：CPU `1.0 + 0.1 × 节`、PG `1.0 + 0.2 × 节`；`autocannonLoad(int)` 函数本身、大炮负载公式与输入、`displayLength()`、`barrelLength`/`barrelCount` 与 `CannonMountInfo` 协议字段均不变。
+- **影响**：真实装配“复进簧 + 2 炮管 + 炮闩”的铸铁/青铜机炮由 CPU 1.2 / PG 1.4 变为 **CPU 1.3 / PG 1.6**（3 节），显示长度仍为 4；无复进簧的 2 炮管 + 炮闩仍为 CPU 1.2 / PG 1.4（2 节），显示长度 3。`CbcCannonMountStation` 的站点负载直接取自 `head.load()`，因此站点准入与步行机预留随之按新值执行。
+- **验证**：JUnit `11/11`；离线构建通过；清空 `run/world` 后完整 GameTest `137/137`（33.06s）。更新了 `CbcCannonMountGameTests` 的真实机炮 head／站点负载断言（1.3/1.6），青铜+复进簧用例改为 1.3/1.6、无复进簧用例新增 1.2/1.4 断言；`MountedStationRuntimeGameTests` 与 `MountedCannonSableGameTests` 的 `EXPECTED_CPU/EXPECTED_PG` 常量改为 1.3/1.6；`CbcBindingAimGameTests` 合成头按 `barrels + 1` 节计负载。
 
 ### CBC 机炮初速口径对齐（0.0.49）
 

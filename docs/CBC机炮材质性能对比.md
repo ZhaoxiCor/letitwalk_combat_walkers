@@ -3,7 +3,7 @@
 > 研究分支：`research/cbc-autocannon-materials`（基于 `origin/main` 9e90ad9）
 > 分析对象：实际加载的 `[机械动力：火炮] createbigcannons-5.11.7+mc.1.21.1.jar`
 > SHA-256 `EA017AB94637032D039899D88404838D173FA0E6286657CAE6A6C3AF459E87CA`（与仓库 `libs/createbigcannons-5.11.7+mc.1.21.1.jar` 一致，modId `createbigcannons`，version `5.11.7`）
-> 方法：CFR 反编译 jar → 读 `MountedAutocannonContraption.fireShot` 等源码；MC 1.21.1 的 `Projectile.getMovementToShoot` 用官方 mojmap 映射 + `javap` 字节码核对；数值与 jar 内数据文件、本机 `config/createbigcannons-server.toml` 交叉核对。首轮仅研究；随后按结论在 **0.0.49** 中把本模组机炮初速口径与 CBC 对齐（见 §7）。
+> 方法：CFR 反编译 jar → 读 `MountedAutocannonContraption.fireShot` 等源码；MC 1.21.1 的 `Projectile.getMovementToShoot` 用官方 mojmap 映射 + `javap` 字节码核对；数值与 jar 内数据文件、本机 `config/createbigcannons-server.toml` 交叉核对。首轮仅研究；随后按结论在 **0.0.49 / 0.0.50** 中把本模组机炮初速与 CPU/PG 负载口径与 CBC 对齐（见 §7）。
 
 ## 1. 一句话结论
 
@@ -148,15 +148,15 @@ lifetime     = projectile_lifetime                                              
   - 射程门限用“寿命 × 初速”会高估（实际有 0.01/刻阻力与下坠）。
   - 反后坐/稳定性/负载需求若要接材质，直接用 `weight`、`base_recoil`、`projectile_lifetime`、`base_spread` 这几个现成只读接口即可（`AutocannonMaterial.properties()` 在客户端/服务端都已同步）。
 
-## 7. 与 CombatWalkers 现有代码的差异点与 0.0.49 对齐结果
+## 7. 与 CombatWalkers 现有代码的差异点与 0.0.49 / 0.0.50 对齐结果
 
-核对 `main`（9e90ad9）后发现两处口径差；第一处已在 0.0.49 修复，第二处仅记录：
+核对 `main`（9e90ad9）后发现两处口径差；第一处已在 0.0.49（初速）与 0.0.50（CPU/PG 负载）修复，第二处仅记录：
 
-1. **（已修复，0.0.49）`CbcCannonHeadClassifier.countEffectiveBarrelLength` 只数 `AutocannonBarrelBlock`，没有把复进簧算进去**；而 CBC 的 `barrelTravelled` 会把炮闩后的复进簧也当一节（它同样是 `IAutocannonBlockEntity`，`ItemCannonBehavior` 为空）。结果：对“复进簧 + 2 炮管 + 炮闩”的测试炮（见 `docs/火控与武装体系架构共识.md` 中“炮口→两段炮管→复进簧→炮闩”的铸铁机炮），CBC 实际 k=3，旧口径按 2 节算初速：
+1. **（已修复：初速 0.0.49，CPU/PG 负载 0.0.50）`CbcCannonHeadClassifier.countEffectiveBarrelLength` 只数 `AutocannonBarrelBlock`，没有把复进簧算进去**；而 CBC 的 `barrelTravelled` 会把炮闩后的复进簧也当一节（它同样是 `IAutocannonBlockEntity`，`ItemCannonBehavior` 为空）。结果：对“复进簧 + 2 炮管 + 炮闩”的测试炮（见 `docs/火控与武装体系架构共识.md` 中“炮口→两段炮管→复进簧→炮闩”的铸铁机炮），CBC 实际 k=3，旧口径按 2 节算初速：
    - 铸铁：`5 + 2×2`（maxSpeedIncreases=2 封顶）两种算法都是 9.0 → 巧合一致；
    - 青铜：CBC 实际 `3 + 1.5×3 = 7.5`，现算法 `3 + 1.5×2 = 6.0` → **少 1.5 格/刻**；
    - 钢：CBC 实际 `3 + 1.5×3 = 7.5`，现算法 6.0 → **少 1.5 格/刻**。
-   **修复**：新增 `CbcCannonHeadClassifier.countAutocannonBarrelTravelled` 与 `Head.autocannonBarrelTravelled`，完全按 CBC `fireShot` 的行走口径（`startPos.relative(initialOrientation)` 起、`presentBlockEntities` 中可装弹的 `IAutocannonBlockEntity` 逐节计数，炮闩不计、占用节停止）；`Head.autocannonLeadSpeed` 以及 `CbcCannonMountStation` 两处实时初速重算改用该节数。`barrelLength`/`barrelCount` 仍是实际炮管方块数；`displayLength()` 与 `autocannonLoad` 的 CPU/PG 公式**不变**（这是本模组自己的显示/平衡口径，不是 CBC 算法）。真实装配 GameTest：青铜+复进簧+2 炮管 → 节数 3、初速 7.5、显示长度 4、负载 1.2/1.4；青铜+2 炮管无复进簧 → 节数 2、初速 6.0、显示长度 3；铸铁真实用例节数 3、初速 9.0。
+   **修复**：新增 `CbcCannonHeadClassifier.countAutocannonBarrelTravelled` 与 `Head.autocannonBarrelTravelled`，完全按 CBC `fireShot` 的行走口径（`startPos.relative(initialOrientation)` 起、`presentBlockEntities` 中可装弹的 `IAutocannonBlockEntity` 逐节计数，炮闩不计、占用节停止）；`Head.autocannonLeadSpeed` 以及 `CbcCannonMountStation` 两处实时初速重算改用该节数。`barrelLength`/`barrelCount` 与 `displayLength()` 仍是实际炮管方块数/显示总长，**不变**。**0.0.50** 起 `autocannonLoad` 的 CPU/PG 负载也按该节数计（`autocannonLoad(barrelTravelled)`；系数不变：CPU `1.0 + 0.1×节`、PG `1.0 + 0.2×节`；大炮负载不变）。真实装配 GameTest：青铜+复进簧+2 炮管 → 节数 3、初速 7.5、显示长度 4、负载 1.3/1.6；青铜+2 炮管无复进簧 → 节数 2、初速 6.0、显示长度 3、负载 1.2/1.4；铸铁真实用例节数 3、初速 9.0、负载 1.3/1.6。
 2. **`CbcCannonMountStation.autonomousEngagementRange(speed, lifetime) = min(64, speed × lifetime)`**：`MAX_AUTONOMOUS_ENGAGEMENT_RANGE = 64`。三种材质任意合法配置的 `speed×lifetime` 都超过 64（最小是铸铁 k=1 的 7.0×11=77；青铜 k=1 为 112.5，钢 k=1 为 270），**所以目前这个门限恒为 64，材质之间没有区分**。若以后放宽 64 上限，需注意 `speed×lifetime` 忽略阻力与重力会偏乐观：满性能配置的实际上限为 93.7 / 165.8 / 405.5 格（铸铁/青铜/钢），而 `speed×lifetime` 为 99 / 187.5 / 540，且 60 刻的钢弹还会下坠约 37 格。真正飞行解算在 `BallisticSolver` 中用了弹种 profile 的阻力/重力。仅作记录。
 
 ## 8. 数据来源与覆盖说明

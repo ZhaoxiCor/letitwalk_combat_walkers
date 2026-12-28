@@ -62,15 +62,20 @@ public final class CbcCannonHeadClassifier {
      *
      * <p>The first five components are the legacy accessors kept unchanged for
      * compatibility: {@code mode} no longer drives stations (the station's
-     * activation mode comes from its {@code FireAssignment}) and {@code load}
-     * keeps the original CPU/PG formulas based on {@code barrelLength}.</p>
+     * activation mode comes from its {@code FireAssignment}). {@code load}
+     * keeps the original CPU/PG coefficients, charged per CBC
+     * {@code barrelTravelled} section for autocannons (barrels and recoil
+     * springs after the breech) and per functional barrel block for big
+     * cannons.</p>
      *
      * @param family             cannon family
      * @param nativeType         CBC contraption type id
-     * @param barrelLength       number of installed functional barrel blocks (display and load length);
-     *                           this is the factual block count and does not include recoil springs
+     * @param barrelLength       number of installed functional barrel blocks; this is the factual block
+     *                           count and does not include recoil springs. It drives display names and
+     *                           the big-cannon load length.
      * @param mode               legacy activation hint only; stations use the FireAssignment mode
-     * @param load               CPU / power-grid reservation, unchanged formula
+     * @param load               CPU / power-grid reservation: autocannon sections counted like CBC
+     *                           {@code barrelTravelled}; big cannons per functional barrel block
      * @param materialId         registry id of the cannon material, or {@link #UNKNOWN_MATERIAL}
      * @param chamberCount       installed chamber blocks (big cannons only; always 0 for autocannons)
      * @param muzzleCount        installed cannon-end blocks; 0 for autocannons
@@ -83,8 +88,9 @@ public final class CbcCannonHeadClassifier {
      *                                  {@code fireShot} counts as {@code barrelTravelled} (barrels, recoil springs
      *                                  and any other {@code IAutocannonBlockEntity} with an empty item behaviour);
      *                                  0 for big cannons or when the assembled breech position is unavailable.
-     *                                  This is the input of the CBC muzzle-speed formula; {@link #barrelLength}
-     *                                  remains the plain barrel-block count for naming and CPU/PG load.
+     *                                  This is the input of the CBC muzzle-speed formula and of the
+     *                                  autocannon CPU/PG load ({@link #autocannonLoad(int)});
+     *                                  {@link #barrelLength} remains the plain barrel-block count for naming.
      */
     public record Head(Family family, ResourceLocation nativeType, int barrelLength, ActivationMode mode,
                        LoadRequirement load, ResourceLocation materialId, int chamberCount, int muzzleCount,
@@ -131,9 +137,10 @@ public final class CbcCannonHeadClassifier {
          * Segment count used in localized names. An autocannon name counts its
          * installed barrel blocks, its breech block and its recoil spring
          * blocks. A big cannon name counts all installed tail (cannon end),
-         * breech, chamber and barrel blocks. Ballistics and load calculations
-         * continue to use {@link #barrelLength()} so this display-only count
-         * cannot change muzzle lead or CPU/power-grid requirements.
+         * breech, chamber and barrel blocks. Autocannon ballistics and CPU/PG
+         * load use {@link #autocannonBarrelTravelled()} (CBC's barrel-section
+         * walk) and big-cannon load uses {@link #barrelLength()}, so this
+         * display-only count cannot change muzzle lead or load requirements.
          */
         public int displayLength() {
             return family == Family.AUTOCANNON
@@ -276,7 +283,7 @@ public final class CbcCannonHeadClassifier {
             }
         }
         return new Head(Family.AUTOCANNON, auto.getCannonType().getId(), barrelLength, ActivationMode.HOLD,
-                autocannonLoad(barrelLength), materialId, 0, 0, breechCount, recoilSpringCount,
+                autocannonLoad(barrelTravelled), materialId, 0, 0, breechCount, recoilSpringCount,
                 CannonMountInfo.BreechKind.AUTOCANNON, false, leadSpeed, barrelTravelled);
     }
 
@@ -307,7 +314,8 @@ public final class CbcCannonHeadClassifier {
      * Counts installed functional barrel blocks in CBC's assembled snapshot,
      * not stress weight, total contraption size, chambers, breeches, recoil
      * springs or decorations. This factual count drives display names and the
-     * CPU/PG load formula; CBC's muzzle-speed input is
+     * big-cannon load length; for autocannons both the muzzle-speed input and
+     * the CPU/PG load use
      * {@link #countAutocannonBarrelTravelled(MountedAutocannonContraption)}.
      */
     public static int countEffectiveBarrelLength(AbstractMountedCannonContraption contraption) {
@@ -363,6 +371,12 @@ public final class CbcCannonHeadClassifier {
                 BIG_BASE_PG + BIG_PG_PER_BARREL * length);
     }
 
+    /**
+     * CPU/PG load of an autocannon, charged per CBC {@code barrelTravelled}
+     * section after the breech (barrel blocks, recoil springs and any other
+     * traversable {@code IAutocannonBlockEntity}); the breech itself is not
+     * charged, matching {@link #countAutocannonBarrelTravelled}.
+     */
     public static LoadRequirement autocannonLoad(int effectiveLength) {
         int length = Math.max(0, effectiveLength);
         return new LoadRequirement(AUTO_BASE_CPU + AUTO_CPU_PER_BARREL * length,

@@ -226,8 +226,8 @@ public final class CbcCannonMountGameTests {
         if (head == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON
                 || head.barrelLength() != 2 || head.displayLength() != 4
                 || head.autocannonBarrelTravelled() != 3
-                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D
+                || Math.abs(head.load().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.6D) > 1.0E-9D
                 || head.mode() != ActivationMode.HOLD || head.barrelCount() != 2
                 || !ResourceLocation.fromNamespaceAndPath("createbigcannons", "cast_iron").equals(head.materialId())
                 || head.chamberCount() != 0 || head.muzzleCount() != 0 || head.breechCount() != 1
@@ -244,8 +244,8 @@ public final class CbcCannonMountGameTests {
                 || !mountedStation.descriptor().supportsAimAssist()
                 || !mountedStation.descriptor().usesAmmunition()
                 || mountedStation.assignment() != FireAssignment.FOLLOW_LEFT
-                || Math.abs(mountedStation.loadRequirement().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.4D) > 1.0E-9D) {
+                || Math.abs(mountedStation.loadRequirement().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(mountedStation.loadRequirement().powerGrid() - 1.6D) > 1.0E-9D) {
             h.fail("CBC mount factory did not publish the real contraption as one reserving HOLD station");
             return;
         }
@@ -351,7 +351,9 @@ public final class CbcCannonMountGameTests {
      * the sections used by the muzzle-speed formula. A bronze autocannon with
      * two barrel blocks and one recoil spring therefore fires at
      * 3.0 + 3 * 1.5 = 7.5 blocks/tick, not at the 6.0 a plain barrel count
-     * would produce. Naming and CPU/PG load keep the plain barrel-block count.
+     * would produce. Display names keep the plain barrel-block count; CPU/PG
+     * load is charged per CBC section like the muzzle speed: 1.0 + 0.1 * 3 =
+     * 1.3 CPU and 1.0 + 0.2 * 3 = 1.6 PG.
      */
     @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
     public static void autocannonMuzzleSpeedCountsRecoilSpringAsCbcBarrelSection(GameTestHelper h) {
@@ -375,8 +377,8 @@ public final class CbcCannonMountGameTests {
                 || head.recoilSpringCount() != 1 || head.breechCount() != 1 || head.displayLength() != 4
                 || head.autocannonBarrelTravelled() != 3
                 || Math.abs(head.autocannonLeadSpeed() - 7.5D) > 1.0E-4D
-                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
-                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
+                || Math.abs(head.load().cpu() - 1.3D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.6D) > 1.0E-9D) {
             h.fail("bronze autocannon with recoil spring must count three CBC barrel sections: " + head);
             return;
         }
@@ -391,7 +393,8 @@ public final class CbcCannonMountGameTests {
     /**
      * Control for the spring-counting case: without a recoil spring only the
      * two actual barrel blocks are traversed, so bronze stays at 3.0 + 2 * 1.5
-     * = 6.0 blocks/tick and the factual counts/display length shrink by one.
+     * = 6.0 blocks/tick, the factual counts/display length shrink by one and
+     * the load stays at 2 sections: CPU 1.2 / PG 1.4.
      */
     @GameTest(template = "chair_test", batch = "cbc_cannon_headers")
     public static void autocannonMuzzleSpeedWithoutRecoilSpringCountsOnlyBarrels(GameTestHelper h) {
@@ -414,7 +417,9 @@ public final class CbcCannonMountGameTests {
                 || head.barrelLength() != 2 || head.barrelCount() != 2
                 || head.recoilSpringCount() != 0 || head.breechCount() != 1 || head.displayLength() != 3
                 || head.autocannonBarrelTravelled() != 2
-                || Math.abs(head.autocannonLeadSpeed() - 6.0D) > 1.0E-4D) {
+                || Math.abs(head.autocannonLeadSpeed() - 6.0D) > 1.0E-4D
+                || Math.abs(head.load().cpu() - 1.2D) > 1.0E-9D
+                || Math.abs(head.load().powerGrid() - 1.4D) > 1.0E-9D) {
             h.fail("bronze autocannon without recoil spring must count two CBC barrel sections: " + head);
             return;
         }

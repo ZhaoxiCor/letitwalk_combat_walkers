@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.50 — 机炮 CPU/PG 负载按 CBC 节数计（候选版）
+
+- 机炮 CPU/PG 负载改为与初速同口径：`CbcCannonHeadClassifier.classifyAutocannon` 调用 `autocannonLoad(barrelTravelled)`，每个 CBC `barrelTravelled` 节（炮管、复进簧等可装弹的 `IAutocannonBlockEntity`，炮闩不计）计一节；系数不变（CPU `1.0 + 0.1 × 节`、PG `1.0 + 0.2 × 节`）。`displayLength()`、`barrelLength`/`barrelCount` 与 `CannonMountInfo` 协议字段不变；`autocannonLoad(int)` 函数本身不变，只是实机分类传入的节数从纯炮管数改为 CBC 节数；大炮负载公式与输入不变。
+- 影响举例（真实装配）：“复进簧 + 2 炮管 + 炮闩”的铸铁/青铜机炮：CPU 1.2 → **1.3**、PG 1.4 → **1.6**（3 节），显示长度仍 4；无复进簧的 2 炮管 + 炮闩：仍为 CPU 1.2 / PG 1.4（2 节），显示长度 3；`autocannonLoad(4)` 仍为 1.4/1.8。
+- 同步更新 GameTest 预期：`CbcCannonMountGameTests`（真实铸铁机炮 head 与站点负载 1.3/1.6；青铜 + 复进簧 1.3/1.6；青铜无复进簧新增 1.2/1.4 断言）、`MountedStationRuntimeGameTests` 与 `MountedCannonSableGameTests` 常量 `EXPECTED_CPU=1.3 / EXPECTED_PG=1.6`、`CbcBindingAimGameTests` 合成头负载改为按 `barrels + 1` 节计。
+- 验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空 `run/world` 后完整 GameTest `137/137`（33.06 s）。真实装配的 `MountedStationRuntimeGameTests`（含 `EXPECTED_CPU/PG` 常量）、`MountedCannonSableGameTests` 与 `CbcCannonMountGameTests` 的站点负载断言全部随新口径更新并通过；实机界面/HUD 中的 CPU/PG 读数观感仍需客户端确认。
+
 ## 0.0.49 — CBC 机炮初速口径对齐（候选版）
 
 - 机炮炮口初速/提前量改为与 CBC 5.11.7 `MountedAutocannonContraption#fireShot` 的 `barrelTravelled` 完全同口径：从炮闩（`startPos`）沿炮口方向（`initialOrientation`）逐节检查装配体的 `presentBlockEntities`，每个可装弹的 `IAutocannonBlockEntity` 节（炮管、复进簧等）计 1 节；炮闩不计，遇到缺失/非机炮/已被占用（`ItemCannonBehavior.canLoadItem` 为假）的节停止。新增 `CbcCannonHeadClassifier.countAutocannonBarrelTravelled(MountedAutocannonContraption)` 与 `Head.autocannonBarrelTravelled` 字段；`Head.autocannonLeadSpeed` 与 `CbcCannonMountStation` 两处实时初速重算都改用该节数（此前用只数 `AutocannonBarrelBlock` 的 `barrelLength`，漏掉复进簧）。

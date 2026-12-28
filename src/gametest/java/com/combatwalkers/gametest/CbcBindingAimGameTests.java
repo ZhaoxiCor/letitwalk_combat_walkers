@@ -716,7 +716,7 @@ public final class CbcBindingAimGameTests {
 
     private static CbcCannonHeadClassifier.Head autoHead(ResourceLocation material, int barrels) {
         return new CbcCannonHeadClassifier.Head(CbcCannonHeadClassifier.Family.AUTOCANNON, cbc("autocannon"),
-                barrels, ActivationMode.HOLD, CbcCannonHeadClassifier.autocannonLoad(barrels), material,
+                barrels, ActivationMode.HOLD, CbcCannonHeadClassifier.autocannonLoad(barrels + 1), material,
                 0, 0, 1, 1, CannonMountInfo.BreechKind.AUTOCANNON, false, 9.0D, barrels + 1);
     }
 
