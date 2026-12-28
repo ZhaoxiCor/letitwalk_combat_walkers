@@ -102,6 +102,7 @@ public final class PilotHudSession {
     private static void invalidate(UUID playerId) {
         CombatWalkerPilotHudPayload.clearPlayer(playerId);
         CombatWalkerArmamentHudPayload.clearPlayer(playerId);
+        CombatWalkerRadarHudPayload.clearPlayer(playerId);
         CombatWalkerAssistAimPayload.clearPlayer(playerId);
         CombatWalkerFireReceiptPayload.clearPlayer(playerId);
     }

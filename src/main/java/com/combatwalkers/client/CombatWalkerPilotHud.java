@@ -171,6 +171,7 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.active = active;
         if (!active) {
             clearArmament();
+            WalkerRadarHud.clear();
             return;
         }
         CombatWalkerPilotHud.armor = armor;
@@ -331,6 +332,7 @@ public final class CombatWalkerPilotHud {
         rightMaxAmmo = 0;
         rightReloadTicks = 0;
         clearArmament();
+        WalkerRadarHud.clear();
     }
 
     public static boolean isActive() {
@@ -367,6 +369,9 @@ public final class CombatWalkerPilotHud {
         int heatX = x + barW + 4;
         drawVerticalBar(graphics, capacityX, verticalY, verticalW, verticalH, capacitance, maxCapacitance, 0xFFFFD54F);
         drawVerticalBar(graphics, heatX, verticalY, verticalW, verticalH, heat, maxHeat, 0xFFFF8C1A);
+        // Radar sits immediately left of the capacitance bar; the capacity
+        // bar keeps its established position and size.
+        WalkerRadarHud.render(graphics, capacityX, verticalY, verticalH);
 
         drawHorizontalBar(graphics, font, x, shieldY, barW, barH, shield, maxShield,
                 "hud.letitwalk_combat_walkers.shield", 0xFF3A8DFF);

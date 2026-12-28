@@ -32,16 +32,19 @@ import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementAllocator;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
+import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.firecontrol.sensor.RadarHudContact;
+import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
+import com.combatwalkers.firecontrol.sensor.RadarScan;
+import com.combatwalkers.firecontrol.sensor.RadarSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
-import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -53,7 +56,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.function.Function;
@@ -211,6 +213,22 @@ public final class ArmamentCoordinator {
         }
     }
 
+    /**
+     * Latest transient radar display snapshot for one walker, or null when
+     * radar is inactive or the runtime has been released.
+     */
+    @Nullable
+    public static RadarHudSnapshot radarSnapshot(@Nullable WalkerCoreBlockEntity core) {
+        if (core == null) {
+            return null;
+        }
+        Runtime runtime;
+        synchronized (RUNTIMES) {
+            runtime = RUNTIMES.get(core);
+        }
+        return runtime == null ? null : runtime.radarHud;
+    }
+
     /** Package-private seam for lifecycle tests that inject a real-station runtime. */
     static void installRuntimeForTest(WalkerCoreBlockEntity core, Runtime runtime) {
         synchronized (RUNTIMES) {
@@ -223,8 +241,9 @@ public final class ArmamentCoordinator {
     }
 
     static final class Runtime {
-        /** Maximum search radius of the autonomous look-around scan, blocks. */
-        static final double SCAN_RANGE = 128.0D;
+        private record RadarKnown(TargetObservation observation, long lastSeenTick) {
+        }
+
         private final ToLongFunction<ServerLevel> mountedRevision;
         private final Function<MountedStationDiscoveryContext, List<WeaponStation>> mountedDiscovery;
         private final TriggerTracker triggers = new TriggerTracker();
@@ -235,6 +254,12 @@ public final class ArmamentCoordinator {
         private final AssistAimTracker assistAim = new AssistAimTracker();
         /** Shared, in-memory track table of this walker (§14.5). */
         private final SharedTrackTable tracks = new SharedTrackTable();
+        private final RadarCapability radarCapability = RadarCapability.DEFAULT;
+        private final Map<AssistTargetKey, RadarKnown> radarKnown = new LinkedHashMap<>();
+        @Nullable
+        private RadarScan radarScan;
+        @Nullable
+        private RadarHudSnapshot radarHud;
         private final EngagementAllocator allocator = new EngagementAllocator();
         private final FireReceiptCollector fireReceipts = new FireReceiptCollector();
         private long lastScanTick = Long.MIN_VALUE;
@@ -391,22 +416,21 @@ public final class ArmamentCoordinator {
                     participants.add(autonomous);
                 }
             }
-            // Autonomous IFF uses actual seat occupancy for "this walker's
-            // pilot", with the recent authenticated input as fallback. The
-            // input identity stays unchanged for aim and fire receipts.
-            UUID iffPilotId = pilotId;
-            if (!participants.isEmpty()) {
-                var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
-                if (seatedPilot != null) {
-                    iffPilotId = seatedPilot.getUUID();
-                }
-            }
+            // One radar sensor per walker feeds the HUD even without weapons,
+            // and feeds autonomous stations only while they are authorized and
+            // trigger-active. IFF uses actual seat occupancy with the recent
+            // authenticated input as fallback.
+            var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
+            UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
             String ownTeam = teamOf(server, iffPilotId);
-            if (!participants.isEmpty()
-                    && (lastScanTick == Long.MIN_VALUE
-                    || gameTime - lastScanTick >= SharedTrackTable.SCAN_INTERVAL_TICKS)) {
+            boolean radarActive = seatedPilot != null || !participants.isEmpty();
+            if (!radarActive) {
+                clearRadar();
+            } else if (lastScanTick == Long.MIN_VALUE
+                    || gameTime < lastScanTick
+                    || gameTime - lastScanTick >= radarCapability.scanIntervalTicks()) {
                 lastScanTick = gameTime;
-                scanAutonomousTargets(server, core, iffPilotId, ownTeam, gameTime, policy);
+                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -429,8 +453,9 @@ public final class ArmamentCoordinator {
                         ? assistedAim : directAim;
                 SharedTrackTable.TrackView assignedTrack = assigned.get(descriptor.id());
                 if (assignedTrack != null
-                        && !policy.isEngageableForAutonomous(server, core, iffPilotId, ownTeam,
-                                assignedTrack.key())) {
+                        && (!policy.isEngageableForAutonomous(server, core, iffPilotId, ownTeam,
+                                assignedTrack.key())
+                        || !radarAllows(server, core, assignedTrack.key()))) {
                     assignedTrack = null;
                 }
                 StationTickContext context = new StationTickContext(
@@ -495,7 +520,8 @@ public final class ArmamentCoordinator {
                                                                     EngagementPolicy policy) {
             List<SharedTrackTable.TrackView> eligible = new ArrayList<>();
             for (SharedTrackTable.TrackView view : tracks.snapshot(gameTime)) {
-                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, view.key())) {
+                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, view.key())
+                        && radarAllows(server, core, view.key())) {
                     eligible.add(view);
                 }
             }
@@ -568,35 +594,83 @@ public final class ArmamentCoordinator {
         }
 
         /**
-         * One look-around scan of the shared track table (§14.5): runs at most
-         * once per {@link SharedTrackTable#SCAN_INTERVAL_TICKS} ticks and only
-         * while at least one autonomous station is admitted, authorized by the
-         * safety gate and has its trigger active. Cost is independent of the
-         * number of stations; everything happens on the server.
+         * One shared radar cycle: spherical range plus horizontal forward FOV,
+         * IFF-filtered, capped and sorted deterministically. Observed targets
+         * are merged into the general track table directly; radar deliberately
+         * does not call {@link SharedTrackTable#endScan}, which would mark a
+         * crosshair-only target outside the radar sector as lost.
          */
-        private void scanAutonomousTargets(ServerLevel server, WalkerCoreBlockEntity core,
-                                           @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
-                                           EngagementPolicy policy) {
-            Vec3 origin = walkerOrigin(server, core);
-            tracks.beginScan();
-            for (TargetObservation observation : AssistTargetSensor.collect(
-                    server, core, origin, pilotId, SCAN_RANGE, policy)) {
-                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, observation.key())) {
-                    tracks.observe(gameTime, observation);
-                }
+        private void scanRadarTargets(ServerLevel server, WalkerCoreBlockEntity core,
+                                      @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
+                                      EngagementPolicy policy) {
+            RadarScan scan = RadarSensor.scan(server, core, radarCapability, pilotId, ownTeam,
+                    policy, gameTime);
+            for (TargetObservation observation : scan.observations().values()) {
+                tracks.observe(gameTime, observation);
             }
-            tracks.endScan(gameTime);
+            radarScan = scan;
+            updateRadarHud(scan);
             scanCount++;
         }
 
-        private static Vec3 walkerOrigin(ServerLevel level, WalkerCoreBlockEntity core) {
-            Vec3 local = Vec3.atCenterOf(core.getBlockPos());
-            Set<SubLevel> subLevels = WalkerWeaponSystem.walkerSubLevels(core, level);
-            if (subLevels.isEmpty()) {
-                return local;
+        private void updateRadarHud(RadarScan scan) {
+            long now = scan.gameTime();
+            radarKnown.entrySet().removeIf(entry ->
+                    now - entry.getValue().lastSeenTick() > SharedTrackTable.LOST_TIMEOUT_TICKS);
+            for (Map.Entry<AssistTargetKey, TargetObservation> entry : scan.observations().entrySet()) {
+                radarKnown.put(entry.getKey(), new RadarKnown(entry.getValue(), now));
             }
-            SubLevel ship = subLevels.iterator().next();
-            return ship == null || ship.isRemoved() ? local : ship.logicalPose().transformPosition(local);
+            List<RadarHudContact> contacts = new ArrayList<>();
+            for (TargetObservation observation : scan.observations().values()) {
+                RadarHudContact contact = hudContact(scan, observation, true);
+                if (contact != null) {
+                    contacts.add(contact);
+                }
+            }
+            if (contacts.size() < radarCapability.maxTracks()) {
+                for (Map.Entry<AssistTargetKey, RadarKnown> entry : radarKnown.entrySet()) {
+                    if (contacts.size() >= radarCapability.maxTracks()) {
+                        break;
+                    }
+                    if (scan.observes(entry.getKey())) {
+                        continue;
+                    }
+                    TargetObservation observation = entry.getValue().observation();
+                    if (!radarCapability.inEnvelope(scan.origin(), scan.forward(), observation.center())) {
+                        continue;
+                    }
+                    RadarHudContact contact = hudContact(scan, observation, false);
+                    if (contact != null) {
+                        contacts.add(contact);
+                    }
+                }
+            }
+            radarHud = new RadarHudSnapshot(scan.capability().range(), scan.capability().fovDegrees(),
+                    scan.frameYaw(), contacts);
+        }
+
+        @Nullable
+        private static RadarHudContact hudContact(RadarScan scan, TargetObservation observation, boolean observed) {
+            RadarCapability.RadarProjection projection = scan.capability().project(
+                    scan.origin(), scan.forward(), observation.center());
+            if (projection == null) {
+                return null;
+            }
+            float right = (float) Math.max(-1.0D, Math.min(1.0D, projection.right()));
+            float forward = (float) Math.max(-1.0D, Math.min(1.0D, projection.forward()));
+            return new RadarHudContact(observation.key().kind(), right, forward, observed);
+        }
+
+        private boolean radarAllows(ServerLevel server, WalkerCoreBlockEntity core, AssistTargetKey key) {
+            RadarScan scan = radarScan;
+            return scan != null && scan.observes(key) && scan.stillInEnvelope(server, core, key);
+        }
+
+        private void clearRadar() {
+            radarScan = null;
+            radarHud = null;
+            radarKnown.clear();
+            lastScanTick = Long.MIN_VALUE;
         }
 
         @Nullable
@@ -630,9 +704,9 @@ public final class ArmamentCoordinator {
             triggers.reset();
             assistAim.reset();
             tracks.clear();
+            clearRadar();
             allocator.clear();
             fireReceipts.clear();
-            lastScanTick = Long.MIN_VALUE;
             mountedRevisionSeen = Long.MIN_VALUE;
             cannonConfigRevisionSeen = Long.MIN_VALUE;
             triggerResetRevisionSeen = Long.MIN_VALUE;
