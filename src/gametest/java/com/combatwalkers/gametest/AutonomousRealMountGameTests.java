@@ -83,7 +83,9 @@ public final class AutonomousRealMountGameTests {
     public static void realAutocannonAutonomousFireParkAndSafetyRelock(GameTestHelper h) {
         ServerLevel level = h.getLevel();
         BlockPos pad = giantPad(level, 130);
-        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+        // The radar sector follows the hull front; face the walker toward the
+        // same general direction as the west-facing CBC rig and its targets.
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.WEST,
                 DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
         var assembled = WalkerAssembler.assemble(level, placedCore);
         if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
@@ -1001,7 +1003,7 @@ public final class AutonomousRealMountGameTests {
     private static RigStart beginAutonomousRig(GameTestHelper h, int slot) {
         ServerLevel level = h.getLevel();
         BlockPos pad = giantPad(level, slot);
-        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.WEST,
                 DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
         var assembled = WalkerAssembler.assemble(level, placedCore);
         if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
