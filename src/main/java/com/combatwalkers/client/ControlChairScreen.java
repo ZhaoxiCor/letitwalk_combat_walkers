@@ -53,11 +53,11 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private static final int FIRE_CONTROL_X = KB_X;
     private static final int FIRE_CONTROL_Y = 220;
     private static final int FIRE_CONTROL_W = KB_W;
-    private static final int FIRE_CONTROL_H = 44;
+    private static final int FIRE_CONTROL_H = 32;
     private static final int FIRE_CONTROL_TOGGLE_W = 96;
     private static final int FIRE_CONTROL_TOGGLE_H = 18;
     private static final int FIRE_CONTROL_TOGGLE_X = FIRE_CONTROL_X + FIRE_CONTROL_W - FIRE_CONTROL_TOGGLE_W - 8;
-    private static final int FIRE_CONTROL_TOGGLE_Y = FIRE_CONTROL_Y + 13;
+    private static final int FIRE_CONTROL_TOGGLE_Y = FIRE_CONTROL_Y + (FIRE_CONTROL_H - FIRE_CONTROL_TOGGLE_H) / 2;
 
     private final ControlChairMenu menu;
     @Nullable
@@ -252,12 +252,7 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         border(graphics, x, y, FIRE_CONTROL_W, FIRE_CONTROL_H, 0xFF3C4758);
         drawScaled(graphics, this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.chair.fire_control"),
-                x + 10, y + 8, 0.85F, 0xFFE4EDF8);
-        drawScaled(graphics, this.font,
-                Component.translatable(fireControlUnlocked
-                        ? "gui.letitwalk_combat_walkers.chair.fire_control.desc.on"
-                        : "gui.letitwalk_combat_walkers.chair.fire_control.desc.off"),
-                x + 10, y + 25, 0.62F, 0xFFB9C6D8);
+                x + 10, y + 12, 0.85F, 0xFFE4EDF8);
 
         boolean hovered = fireControlToggleHit(uiMouseX, uiMouseY);
         int fill = fireControlUnlocked
@@ -379,15 +374,6 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         int configY = top + CONFIG_Y;
         ChairKeymap.KeyBinding selectedBinding = selectedKey != null ? ChairKeymap.getBinding(selectedKey.glfw()) : null;
         PilotFunction selectedFunction = selectedBinding != null ? selectedBinding.function() : null;
-        if (fireControlToggleHit(mouseX, mouseY)) {
-            graphics.renderComponentTooltip(this.font, List.of(
-                    Component.translatable("gui.letitwalk_combat_walkers.chair.fire_control"),
-                    Component.translatable(fireControlUnlocked
-                            ? "gui.letitwalk_combat_walkers.chair.fire_control.desc.on"
-                            : "gui.letitwalk_combat_walkers.chair.fire_control.desc.off")),
-                    screenMouseX, screenMouseY);
-            return;
-        }
         if (selectedKey != null && selectedFunction == PilotFunction.REDSTONE_CHANNEL) {
             for (int slot = 0; slot < 2; slot++) {
                 int sx = px + 8 + slot * 24;
