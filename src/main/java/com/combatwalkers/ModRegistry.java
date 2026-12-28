@@ -8,6 +8,8 @@ import com.combatwalkers.content.CombatWalkerCoreProfile;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
+import com.combatwalkers.content.CombatWalkerEquipmentBlock;
+import com.combatwalkers.content.CombatWalkerEquipmentBlockItem;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlock;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
@@ -20,7 +22,6 @@ import com.combatwalkers.content.TrainingAutocannonItem;
 import com.combatwalkers.content.TrainingAutocannonProjectile;
 import com.combatwalkers.content.TrainingMachineGunProjectile;
 import com.combatwalkers.content.TrainingSmgItem;
-import com.combatwalkers.content.WalkerEquipmentItem;
 import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandBlockEntity;
@@ -149,17 +150,39 @@ public final class ModRegistry {
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
                     CombatWalkerCoreProfile.capacities(14.0D, 10.0D, 42.0D, 36.0D, 38.0D, 44.0D, 5)));
 
-    // Dedicated combat-walker controllers. Each reserves 5 CPU / 2 power grid
-    // and enables one capability only while installed in its matching slot.
-    public static final DeferredItem<WalkerEquipmentItem> RADAR_CONTROLLER = ITEMS.register(
-            "radar_controller",
-            () -> new WalkerEquipmentItem(new Item.Properties().stacksTo(1),
+    // Controller blocks mounted on a combat walker. Each block reserves
+    // 5 CPU / 2 power grid and enables one capability only while physically
+    // present on the walker structure.
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_RADAR_CONTROLLER = BLOCKS.register(
+            "combat_walker_radar_controller",
+            () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.0F)
+                    .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops(),
                     WalkerEquipmentSlot.RADAR_CONTROLLER));
 
-    public static final DeferredItem<WalkerEquipmentItem> AUXILIARY_LOCK_CONTROLLER = ITEMS.register(
-            "auxiliary_lock_controller",
-            () -> new WalkerEquipmentItem(new Item.Properties().stacksTo(1),
-                    WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_RADAR_CONTROLLER_ITEM =
+            ITEMS.register(
+                    "combat_walker_radar_controller",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_RADAR_CONTROLLER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.RADAR_CONTROLLER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER =
+            BLOCKS.register(
+                    "combat_walker_auxiliary_lock_controller",
+                    () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.METAL)
+                            .strength(2.0F)
+                            .sound(SoundType.METAL)
+                            .requiresCorrectToolForDrops(),
+                            WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER_ITEM =
+            ITEMS.register(
+                    "combat_walker_auxiliary_lock_controller",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
 
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(

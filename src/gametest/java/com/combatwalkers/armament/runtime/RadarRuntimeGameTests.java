@@ -16,6 +16,7 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
+import com.combatwalkers.gametest.WalkerEquipmentTestSupport;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
@@ -166,7 +167,7 @@ public final class RadarRuntimeGameTests {
             return;
         }
         WalkerWeaponState weapon = access.getWeaponState();
-        if (!installRadarController(access)) {
+        if (!installRadarController(level, core, access)) {
             h.fail("could not install radar controller on test walker");
             return;
         }
@@ -255,7 +256,7 @@ public final class RadarRuntimeGameTests {
             return;
         }
         WalkerWeaponState weapon = access.getWeaponState();
-        if (!installRadarController(access)) {
+        if (!installRadarController(level, core, access)) {
             h.fail("could not install radar controller for radar mode test");
             return;
         }
@@ -356,7 +357,7 @@ public final class RadarRuntimeGameTests {
                         + " pg=" + access.getCombatWalkerState().powerGrid());
                 return;
             }
-            if (!installRadarController(access)) {
+            if (!installRadarController(level, core, access)) {
                 h.fail("could not install radar controller");
                 return;
             }
@@ -369,7 +370,7 @@ public final class RadarRuntimeGameTests {
                         + "and reserve 5 CPU / 2 PG");
                 return;
             }
-            access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER, ItemStack.EMPTY);
+            WalkerEquipmentTestSupport.remove(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER);
             tick.run();
             if (ArmamentCoordinator.radarSnapshot(core) != null || runtime.scanCount() != 1
                     || station.current != null
@@ -399,9 +400,9 @@ public final class RadarRuntimeGameTests {
             return;
         }
         WalkerWeaponState weapon = access.getWeaponState();
-        if (!installRadarController(access)
-                || !access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
-                new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+        if (!installRadarController(level, core, access)
+                || !WalkerEquipmentTestSupport.install(level, core, access,
+                WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)) {
             h.fail("could not install both controllers");
             return;
         }
@@ -431,8 +432,8 @@ public final class RadarRuntimeGameTests {
                         + " scans=" + runtime.scanCount());
                 return;
             }
-            access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
-                    ItemStack.EMPTY);
+            WalkerEquipmentTestSupport.remove(level, core, access,
+                    WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
             tick.run();
             if (combat.cpu() != 6.0D || combat.powerGrid() != 3.0D
                     || station.current == null || runtime.scanCount() != 1
@@ -448,10 +449,9 @@ public final class RadarRuntimeGameTests {
         h.succeed();
     }
 
-    private static boolean installRadarController(CombatWalkerAccess access) {
-        var equipment = access.getOrCreateEquipmentState();
-        return equipment != null && equipment.set(WalkerEquipmentSlot.RADAR_CONTROLLER,
-                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()));
+    private static boolean installRadarController(ServerLevel level, WalkerCoreBlockEntity core,
+                                                  CombatWalkerAccess access) {
+        return WalkerEquipmentTestSupport.install(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER);
     }
 
     @Nullable

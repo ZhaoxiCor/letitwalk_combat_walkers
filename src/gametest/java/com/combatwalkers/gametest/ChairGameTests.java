@@ -131,20 +131,20 @@ public final class ChairGameTests {
         placedChair.setFireControlUnlocked(false);
         aimAccess.setFireControlArmed(true);
         aimAccess.setFireHeld(true, true, 100L);
-        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 100L);
+        CombatWalkerAimPayload.applyAim(placedChair, aimCore, aimAccess, true, aimTarget, 100L);
         if (aimAccess.getAimTarget(100L) != null || aimAccess.isFireControlArmed()
                 || aimAccess.isFireHeld(true, 100L) || aimAccess.isFireHeld(false, 100L)) {
             h.fail("locked chair accepted an aim target or kept fire control armed");
             return;
         }
         placedChair.setFireControlUnlocked(true);
-        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 100L);
+        CombatWalkerAimPayload.applyAim(placedChair, aimCore, aimAccess, true, aimTarget, 100L);
         if (!aimTarget.equals(aimAccess.getAimTarget(105L)) || !aimAccess.isFireControlArmed()) {
             h.fail("unlocked chair did not store the aim target or arm fire control");
             return;
         }
         placedChair.setFireControlUnlocked(false);
-        CombatWalkerAimPayload.applyAim(placedChair, aimAccess, true, aimTarget, 101L);
+        CombatWalkerAimPayload.applyAim(placedChair, aimCore, aimAccess, true, aimTarget, 101L);
         if (aimAccess.getAimTarget(101L) != null || aimAccess.isFireControlArmed()) {
             h.fail("locking fire control did not clear the stored aim target / disarm fire control");
             return;

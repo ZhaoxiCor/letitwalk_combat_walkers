@@ -25,7 +25,6 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.content.WalkerEquipmentRules;
-import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
@@ -119,8 +118,7 @@ public final class ArmamentCoordinator {
             return;
         }
         if (state == null) {
-            WalkerEquipmentState equipment = access.getEquipmentState();
-            if (equipment == null || equipment.isEmpty()) {
+            if (WalkerEquipmentRules.resolve(core).isEmpty()) {
                 if (runtime != null) {
                     runtime.detachAll(core);
                     RUNTIMES.remove(core);
@@ -366,13 +364,14 @@ public final class ArmamentCoordinator {
             // Installed controllers reserve their fixed CPU/PG first; weapon
             // stations use the remaining budget. A station that does not fit
             // reserves nothing and receives no authorized trigger.
-            LoadRequirement equipmentLoad = WalkerEquipmentRules.load(access);
+            WalkerEquipmentRules.Snapshot equipment = WalkerEquipmentRules.resolve(core);
+            LoadRequirement equipmentLoad = equipment.load();
             LoadAdmission.Result reservation = LoadAdmission.evaluateReserving(stations.values(),
                     equipmentLoad.cpu(), equipmentLoad.powerGrid(),
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
-            boolean radarController = WalkerEquipmentRules.hasRadar(access);
-            boolean auxiliaryLockController = WalkerEquipmentRules.hasAuxiliaryLock(access);
+            boolean radarController = equipment.hasRadar();
+            boolean auxiliaryLockController = equipment.hasAuxiliaryLock();
             long gameTime = server.getGameTime();
             EngagementPolicy policy = EngagementPolicy.fromConfig();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));

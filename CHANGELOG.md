@@ -1,6 +1,17 @@
 # Changelog
 
+## 0.0.54 — 火控控制器改为步行机安装方块（候选版）
+
+- **改为方块**：`雷达控制器` 与 `辅助锁定控制器` 从 0.0.53 的控制器界面装备物品改为可安装在战斗步行机结构上的功能方块：`combat_walker_radar_controller`、`combat_walker_auxiliary_lock_controller`。新增 `CombatWalkerEquipmentBlock`、`CombatWalkerEquipmentBlockItem`，方块带 `FACING`、完整方块模型/方块状态、物品模型、掉落表、镐挖掘标签与两套有序合成配方（雷达：薄板 + 红石块 + 侦测器 + 驾驶控制件；辅控：薄板 + 标靶 + 望远镜 + 驾驶控制件）；方块物品仅可放置在已转换的战斗步行机结构上，每台步行机每种只能安装一个。
+- **移除物品装备页**：删除 `WalkerEquipmentItem`、旧 `radar_controller`/`auxiliary_lock_controller` 物品注册与模型；`CombatWalkerControllerMenu` 与 `CombatWalkerControllerScreen` 恢复三页（属性/配置/核心）与 37 槽布局（0 核心、1..36 玩家物品栏）。0.0.53 的 `Items` 装备 NBT 被忽略，旧物品堆叠不再生效；玩家需在步行机上放置控制器方块。
+- **方块绑定与持久化**：`WalkerEquipmentState` 改为缓存两个方块坐标（NBT `RadarControllerPos` / `AuxiliaryLockControllerPos`，仍挂在核心 `cbwEquipmentState`）；控制器方块 `onPlace` 服务端调用 `WalkerEquipmentRules.bindPlaced`，`onRemove` 调用 `unbindRemoved`；`WalkerEquipmentRules.resolve` 每 tick 校验缓存坐标确实是匹配控制器方块并归属于当前步行机（Sable 船体或紧贴船体表面），不匹配则清除绑定，无需全船扫描。`bindPlaced` 保留已有效的同槽控制器，命令放置的重复方块不叠加负载。
+- **网络与门禁接口适配**：`CombatWalkerAimPayload.applyAim` 新增核心参数，`PilotAuthority.applyAim` 传入实际 `pilot.core()`；`PilotAuthority.applyChairAimMode/cycleRadarMode`、`CombatWalkerAssistAimPayload.forChair/tick` 均改为按当前步行机核心解析物理控制器方块；`ArmamentCoordinator` 每 tick 取得一次 `WalkerEquipmentRules.Snapshot`，用其能力布尔与 `snapshot.load()`（每件 5 CPU / 2 PG）先于武器站预约负载；仅安装方块且尚无武器状态时也会创建空武器状态运行协调器。B/N 键动作栏提示改为要求安装对应控制器方块。
+- **保留行为**：雷达 HUD 左上角角度/右上角半径角标、64/48/32 格三档、N 键扫描范围切换、辅助瞄准 B 键服务端权威请求与拆除后自动关闭辅瞄均保留；缺装雷达控制器方块时不扫描/无 HUD/无自律分配/不能开火，缺装辅助锁定控制器方块时无法启用辅瞄。方块破坏/拆除后下一次协调 tick 即清除能力并释放 5/2 负载。
+- 验证：NeoForge `21.1.248` 离线构建通过；依赖校验 `25/25`；JUnit `15/15`；清空 `run/world` 后完整 GameTest `147/147`（33.78 s）。重写后的 `WalkerEquipmentGameTests` 2 项覆盖方块/物品注册与朝向、非战斗步行机放置拒绝、重复方块不叠加、核心 NBT 往返与旧物品 NBT 忽略、错误方块清理、拆除释放，以及真实 Sable 船体上 `onPlace/onRemove` 绑定和协调器无武器状态先预约 5/2→10/4→5/2→0；`RadarRuntimeGameTests` 6 项与既有自律/辅瞄/权限/真实装配用例全部改用并验证方块控制器。新方块实机外观、放置交互、HUD 角标清晰度与 B/N 键提示仍需游戏客户端确认。
+
 ## 0.0.53 — 雷达 HUD 角标与火控控制器装备（候选版）
+
+> 注：0.0.53 的“控制器物品 + 装备页”方案已在 `0.0.54` 替换为步行机安装方块；以下保留历史记录，HUD 角标部分继续有效。
 
 - **雷达 HUD 角标**：`WalkerRadarHud` 在雷达指示器**左上角**画当前扫描角度（如 `120°`），**右上角**画当前扫描半径（中文 `64格`、英文 `64m`），颜色直接复用雷达外环 `0xE64BD67A`；不画背景框，不加“角度/半径”说明文字。角标随 120°/180°/360° 与 64/48/32 格档位即时更新，HUD 无雷达快照时整体清除。
 - **两件控制器物品**：新增 `WalkerEquipmentSlot`、`WalkerEquipmentItem`、`WalkerEquipmentState`、`WalkerEquipmentRules` 与注册项 `radar_controller`（雷达控制器）和 `auxiliary_lock_controller`（辅助锁定控制器），均叠放上限 1、加入 Let It Walk 创造模式标签，带物品模型（指南针/望远镜材质）与中英文名称/用途/缺失后果/负载提示。与既有核心一致，暂未新增生存合成配方。

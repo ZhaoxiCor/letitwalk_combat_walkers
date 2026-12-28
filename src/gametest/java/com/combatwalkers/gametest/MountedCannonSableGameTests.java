@@ -300,8 +300,8 @@ public final class MountedCannonSableGameTests {
             weapon.setCannonAssignment(mountPos, null);
             weapon.setCannonAimSource(mountPos, null);
             weapon.setCannonAmmoFilter(mountPos, ItemStack.EMPTY);
-            if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
-                    new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+            if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                    WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)) {
                 h.fail("could not install auxiliary lock controller for Sable assist run");
                 return;
             }

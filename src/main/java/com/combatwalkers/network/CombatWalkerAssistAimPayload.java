@@ -116,7 +116,7 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
         CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
                 && combatAccess.isCombatWalker() ? combatAccess : null;
-        if (WalkerEquipmentRules.hasAuxiliaryLock(access)) {
+        if (WalkerEquipmentRules.hasAuxiliaryLock(core)) {
             return;
         }
         chair.setAimAssistEnabled(false);
@@ -148,7 +148,7 @@ public record CombatWalkerAssistAimPayload(boolean enabled, boolean hasTarget,
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
         CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
                 && combatAccess.isCombatWalker() ? combatAccess : null;
-        if (!chair.isAimAssistEnabled() || !WalkerEquipmentRules.hasAuxiliaryLock(access)) {
+        if (!chair.isAimAssistEnabled() || !WalkerEquipmentRules.hasAuxiliaryLock(core)) {
             return INACTIVE;
         }
         if (!chair.isFireControlUnlocked()) {

@@ -1,8 +1,6 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.CombatWalkerControllerMenu;
-import com.combatwalkers.content.CombatWalkerCoreItem;
-import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -19,7 +17,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Combat Walker Controller GUI with four pages:
+ * Combat Walker Controller GUI with three pages:
  * <ul>
  *     <li>Walker Attributes: live health, armor, capacitance, heat, power grid and CPU
  *     rows with name, progress bar and current/max value.</li>
@@ -27,9 +25,6 @@ import java.util.Locale;
  *     stabilization (gait stability) switches.</li>
  *     <li>Walker Core: one core storage slot plus the player inventory. Inserting a
  *     core item replaces the walker's attributes with the core's values.</li>
- *     <li>Equipment: dedicated radar controller and auxiliary lock controller
- *     slots plus the player inventory; each installed controller reserves
- *     5 CPU and 2 power grid.</li>
  * </ul>
  *
  * <p>Rendering is done on a fixed logical canvas that is scaled to fit the current
@@ -40,8 +35,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private enum Page {
         ATTRIBUTES,
         CONFIG,
-        CORE,
-        EQUIPMENT
+        CORE
     }
 
     private static final int GUI_W = 520;
@@ -52,8 +46,8 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
 
     private static final int TAB_Y = 24;
     private static final int TAB_H = 24;
-    private static final int TAB_W = 117;
-    private static final int TAB_GAP = 2;
+    private static final int TAB_W = 156;
+    private static final int TAB_GAP = 4;
 
     private static final int CONTENT_Y = 54;
     private static final int CONTENT_H = 168;
@@ -194,7 +188,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
             case ATTRIBUTES -> renderAttributes(graphics);
             case CONFIG -> renderConfig(graphics, uiMouseX, uiMouseY);
             case CORE -> renderCore(graphics, uiMouseX, uiMouseY);
-            case EQUIPMENT -> renderEquipment(graphics, uiMouseX, uiMouseY);
         }
         renderCarriedItem(graphics, uiMouseX, uiMouseY);
 
@@ -228,12 +221,9 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 graphics.fill(x + 1, TAB_Y + TAB_H - 3, x + TAB_W - 1, TAB_Y + TAB_H - 1, 0xFF7FB8FF);
             }
             Component label = Component.translatable(tabKey(i));
-            float scale = Math.min(0.78F, (TAB_W - 8.0F) / Math.max(1, this.font.width(label)));
-            float textWidth = this.font.width(label) * scale;
-            drawScaled(graphics, this.font, label,
-                    x + (TAB_W - textWidth) / 2.0F,
-                    TAB_Y + (TAB_H - 9.0F * scale) / 2.0F,
-                    scale, active ? 0xFFFFFFFF : 0xFFB9C6D8);
+            int textWidth = this.font.width(label);
+            graphics.drawString(this.font, label, x + (TAB_W - textWidth) / 2, TAB_Y + 8,
+                    active ? 0xFFFFFFFF : 0xFFB9C6D8, false);
         }
     }
 
@@ -340,63 +330,16 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
 
         graphics.drawString(this.font,
                 Component.translatable(LANG + "core.inventory"),
-                CombatWalkerControllerMenu.PLAYER_SLOT_X, 130, 0xFFCFE0F3, false);
+                CombatWalkerControllerMenu.PLAYER_SLOT_X, 128, 0xFFCFE0F3, false);
 
         // Slot frames first, then the items on top.
         border(graphics, slotX - 3, slotY - 3, 22, 22, coreHovered ? 0xFFA8D8FF : 0xFF4A5D78);
         for (int i = 0; i < this.menu.slots.size(); i++) {
             Slot slot = this.menu.slots.get(i);
-            if (i == CombatWalkerControllerMenu.RADAR_SLOT
-                    || i == CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT) {
-                continue;
-            }
             boolean hovered = isOverSlot(slot, uiMouseX, uiMouseY);
             drawSlotBox(graphics, slot.x, slot.y, hovered);
         }
         for (int i = 0; i < this.menu.slots.size(); i++) {
-            Slot slot = this.menu.slots.get(i);
-            if (i == CombatWalkerControllerMenu.RADAR_SLOT
-                    || i == CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT) {
-                continue;
-            }
-            if (!slot.isActive()) {
-                continue;
-            }
-            renderSlot(graphics, slot);
-            if (isOverSlot(slot, uiMouseX, uiMouseY)) {
-                this.hoveredSlot = slot;
-                renderSlotHighlight(graphics, slot.x, slot.y, 0);
-            }
-        }
-    }
-
-    private void renderEquipment(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
-        graphics.fill(PANEL_X, CONTENT_Y, PANEL_X + PANEL_W, CONTENT_Y + CONTENT_H, 0xF0161B23);
-        border(graphics, PANEL_X, CONTENT_Y, PANEL_W, CONTENT_H, 0xFF3C4758);
-
-        renderEquipmentRow(graphics, 26, 58, 234, CombatWalkerControllerMenu.RADAR_SLOT,
-                "item.letitwalk_combat_walkers.radar_controller",
-                LANG + "equipment.radar.desc", LANG + "equipment.radar.missing");
-        renderEquipmentRow(graphics, 264, 58, 230, CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT,
-                "item.letitwalk_combat_walkers.auxiliary_lock_controller",
-                LANG + "equipment.auxiliary.desc", LANG + "equipment.auxiliary.missing");
-
-        graphics.drawString(this.font,
-                Component.translatable(LANG + "core.inventory"),
-                CombatWalkerControllerMenu.PLAYER_SLOT_X, 130, 0xFFCFE0F3, false);
-
-        for (int i = 0; i < this.menu.slots.size(); i++) {
-            if (i == CombatWalkerControllerMenu.CORE_SLOT) {
-                continue;
-            }
-            Slot slot = this.menu.slots.get(i);
-            boolean hovered = isOverSlot(slot, uiMouseX, uiMouseY);
-            drawSlotBox(graphics, slot.x, slot.y, hovered);
-        }
-        for (int i = 0; i < this.menu.slots.size(); i++) {
-            if (i == CombatWalkerControllerMenu.CORE_SLOT) {
-                continue;
-            }
             Slot slot = this.menu.slots.get(i);
             if (!slot.isActive()) {
                 continue;
@@ -407,36 +350,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 renderSlotHighlight(graphics, slot.x, slot.y, 0);
             }
         }
-    }
-
-    private void renderEquipmentRow(GuiGraphics graphics, int left, int rowY, int width, int slotIndex,
-                                    String nameKey, String descKey, String missingKey) {
-        int right = left + width;
-        int height = 72;
-        graphics.fill(left, rowY, right, rowY + height, 0xFF1B222C);
-        border(graphics, left, rowY, right - left, height, 0xFF2E3B4D);
-        Slot slot = this.menu.slots.get(slotIndex);
-        ItemStack installed = slot.getItem();
-        Component state = Component.translatable(LANG + (installed.isEmpty()
-                ? "equipment.empty" : "equipment.installed"));
-
-        drawScaled(graphics, this.font, Component.translatable(nameKey),
-                slot.x + 26, rowY + 8, 0.78F,
-                installed.isEmpty() ? 0xFFAEB9C8 : 0xFFE8F1FF);
-        float stateScale = 0.6F;
-        float stateWidth = this.font.width(state) * stateScale;
-        drawScaled(graphics, this.font, state,
-                right - 8.0F - stateWidth, rowY + 11, stateScale,
-                installed.isEmpty() ? 0xFF7A8694 : 0xFF7BE38B);
-        drawScaled(graphics, this.font, Component.translatable(descKey),
-                slot.x + 26, rowY + 24, 0.55F, 0xFFCFE0F3);
-        drawScaled(graphics, this.font, Component.translatable(missingKey),
-                slot.x + 26, rowY + 36, 0.55F, 0xFFE39A8E);
-        drawScaled(graphics, this.font,
-                Component.translatable(LANG + "equipment.load",
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.CPU_LOAD),
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.POWER_GRID_LOAD)),
-                slot.x + 26, rowY + 49, 0.55F, 0xFFFFD166);
     }
 
     private void renderCarriedItem(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
@@ -456,30 +369,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         if (this.page == Page.CORE) {
             if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
                 this.renderTooltip(graphics, screenMouseX, screenMouseY);
-            }
-            return;
-        }
-        if (this.page == Page.EQUIPMENT) {
-            if (this.hoveredSlot != null && this.hoveredSlot.hasItem()) {
-                this.renderTooltip(graphics, screenMouseX, screenMouseY);
-                return;
-            }
-            int equipmentSlot = equipmentSlotAt(uiMouseX, uiMouseY);
-            if (equipmentSlot >= 0) {
-                boolean radar = equipmentSlot == CombatWalkerControllerMenu.RADAR_SLOT;
-                String nameKey = radar
-                        ? "item.letitwalk_combat_walkers.radar_controller"
-                        : "item.letitwalk_combat_walkers.auxiliary_lock_controller";
-                String descKey = LANG + (radar ? "equipment.radar.desc" : "equipment.auxiliary.desc");
-                String missingKey = LANG + (radar ? "equipment.radar.missing" : "equipment.auxiliary.missing");
-                List<Component> lines = new ArrayList<>();
-                lines.add(Component.translatable(nameKey));
-                lines.add(Component.translatable(descKey));
-                lines.add(Component.translatable(missingKey));
-                lines.add(Component.translatable(LANG + "equipment.load",
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.CPU_LOAD),
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.POWER_GRID_LOAD)));
-                graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
             }
             return;
         }
@@ -529,13 +418,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 }
             }
         }
-        if (this.page == Page.CORE || this.page == Page.EQUIPMENT) {
-            // Both pages share the same menu slots; swallow clicks that do
-            // not land on a slot actually drawn on the current page so hidden
-            // core/equipment slots can never be interacted with blindly.
-            if (!isDisplayedSlotAt((int) Math.floor(uiMouseX), (int) Math.floor(uiMouseY))) {
-                return true;
-            }
+        if (this.page == Page.CORE) {
             return super.mouseClicked(uiMouseX, uiMouseY, button);
         }
         // Pages without slots swallow mouse clicks so hidden slots can never be hit.
@@ -555,7 +438,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         float scale = uiScale();
         double uiMouseX = logicalX(mouseX, scale);
         double uiMouseY = logicalY(mouseY, scale);
-        if (this.page == Page.CORE || this.page == Page.EQUIPMENT) {
+        if (this.page == Page.CORE) {
             return super.mouseDragged(uiMouseX, uiMouseY, button, dragX, dragY);
         }
         return false;
@@ -564,7 +447,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         float scale = uiScale();
-        if (this.page == Page.CORE || this.page == Page.EQUIPMENT) {
+        if (this.page == Page.CORE) {
             return super.mouseScrolled(logicalX(mouseX, scale), logicalY(mouseY, scale), scrollX, scrollY);
         }
         return false;
@@ -608,8 +491,7 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         return switch (index) {
             case 0 -> LANG + "tab.attributes";
             case 1 -> LANG + "tab.config";
-            case 2 -> LANG + "tab.core";
-            default -> LANG + "tab.equipment";
+            default -> LANG + "tab.core";
         };
     }
 
@@ -630,47 +512,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private static boolean isOverSlot(Slot slot, int mouseX, int mouseY) {
         return mouseX >= slot.x - 1 && mouseX < slot.x + 17
                 && mouseY >= slot.y - 1 && mouseY < slot.y + 17;
-    }
-
-    private boolean isDisplayedSlotAt(int mouseX, int mouseY) {
-        for (int i = 0; i < this.menu.slots.size(); i++) {
-            if (!isSlotShownOnCurrentPage(i)) {
-                continue;
-            }
-            Slot slot = this.menu.slots.get(i);
-            if (isOverSlot(slot, mouseX, mouseY)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean isSlotShownOnCurrentPage(int slotIndex) {
-        if (this.page == Page.CORE) {
-            return slotIndex != CombatWalkerControllerMenu.RADAR_SLOT
-                    && slotIndex != CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT;
-        }
-        if (this.page == Page.EQUIPMENT) {
-            return slotIndex != CombatWalkerControllerMenu.CORE_SLOT;
-        }
-        return false;
-    }
-
-    private static int equipmentSlotAt(int mouseX, int mouseY) {
-        if (hitSlot(mouseX, mouseY, CombatWalkerControllerMenu.RADAR_SLOT_X,
-                CombatWalkerControllerMenu.RADAR_SLOT_Y)) {
-            return CombatWalkerControllerMenu.RADAR_SLOT;
-        }
-        if (hitSlot(mouseX, mouseY, CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT_X,
-                CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT_Y)) {
-            return CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT;
-        }
-        return -1;
-    }
-
-    private static boolean hitSlot(int mouseX, int mouseY, int slotX, int slotY) {
-        return mouseX >= slotX - 1 && mouseX < slotX + 17
-                && mouseY >= slotY - 1 && mouseY < slotY + 17;
     }
 
     private static boolean constructionToggleHit(double mouseX, double mouseY) {

@@ -1,0 +1,113 @@
+package com.combatwalkers.gametest;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.WalkerEquipmentRules;
+import com.combatwalkers.content.WalkerEquipmentSlot;
+import com.combatwalkers.content.WalkerEquipmentState;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * GameTest helpers for placing/removing controller blocks. Production code
+ * binds placements through the block's onPlace/onRemove hooks; {@link #install}
+ * also works with synthetic cores that are not inside a Sable sub-level.
+ */
+public final class WalkerEquipmentTestSupport {
+    private WalkerEquipmentTestSupport() {
+    }
+
+    public static Block blockFor(WalkerEquipmentSlot slot) {
+        return switch (slot) {
+            case RADAR_CONTROLLER -> ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER.get();
+            case AUXILIARY_LOCK_CONTROLLER -> ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get();
+        };
+    }
+
+    public static BlockState stateFor(WalkerEquipmentSlot slot) {
+        return blockFor(slot).defaultBlockState();
+    }
+
+    /** Installs at a deterministic free cell near the synthetic core. */
+    public static boolean install(ServerLevel level, WalkerCoreBlockEntity core,
+                                  CombatWalkerAccess access, WalkerEquipmentSlot slot) {
+        BlockPos pos = core.getBlockPos().offset(
+                slot == WalkerEquipmentSlot.RADAR_CONTROLLER ? 2 : 0, 0,
+                slot == WalkerEquipmentSlot.RADAR_CONTROLLER ? 0 : 2);
+        return installAt(level, core, access, slot, pos);
+    }
+
+    public static boolean installAt(ServerLevel level, WalkerCoreBlockEntity core,
+                                    CombatWalkerAccess access, WalkerEquipmentSlot slot, BlockPos pos) {
+        Block block = blockFor(slot);
+        BlockPos immutable = pos.immutable();
+        boolean placed = level.setBlockAndUpdate(immutable, block.defaultBlockState());
+        WalkerEquipmentState equipment = access.getOrCreateEquipmentState();
+        if (equipment == null) {
+            return false;
+        }
+        if (placed && level.getBlockState(immutable).is(block)) {
+            equipment.setPosition(slot, immutable);
+            core.setChanged();
+            return true;
+        }
+        return false;
+    }
+
+    public static void remove(ServerLevel level, WalkerCoreBlockEntity core,
+                              CombatWalkerAccess access, WalkerEquipmentSlot slot) {
+        WalkerEquipmentState equipment = access.getEquipmentState();
+        BlockPos pos = equipment == null ? null : equipment.position(slot);
+        if (pos != null) {
+            if (level.isLoaded(pos)) {
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
+            if (equipment.setPosition(slot, null)) {
+                core.setChanged();
+            }
+        }
+    }
+
+    /**
+     * Places a controller block into a free cell of a real assembled hull and
+     * relies on the production onPlace binding hook.
+     */
+    public static boolean installOnHull(ServerLevel level, SubLevel hull, WalkerCoreBlockEntity core,
+                                        CombatWalkerAccess access, WalkerEquipmentSlot slot) {
+        BlockPos pos = findFreeHullCell(level, hull);
+        if (pos == null) {
+            return false;
+        }
+        Block block = blockFor(slot);
+        level.setBlock(pos, block.defaultBlockState(), 3);
+        return level.getBlockState(pos).is(block) && WalkerEquipmentRules.has(core, slot);
+    }
+
+    @Nullable
+    public static BlockPos findFreeHullCell(ServerLevel level, SubLevel hull) {
+        BoundingBox3ic box = hull.getPlot().getBoundingBox();
+        if (box == null) {
+            return null;
+        }
+        for (int x = box.minX(); x <= box.maxX(); x++) {
+            for (int y = box.minY(); y <= box.maxY(); y++) {
+                for (int z = box.minZ(); z <= box.maxZ(); z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null
+                            && hull.equals(Sable.HELPER.getContaining(level, pos))) {
+                        return pos.immutable();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+}
