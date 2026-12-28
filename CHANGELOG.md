@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.53 — 雷达 HUD 角标与火控控制器装备（候选版）
+
+- **雷达 HUD 角标**：`WalkerRadarHud` 在雷达指示器**左上角**画当前扫描角度（如 `120°`），**右上角**画当前扫描半径（中文 `64格`、英文 `64m`），颜色直接复用雷达外环 `0xE64BD67A`；不画背景框，不加“角度/半径”说明文字。角标随 120°/180°/360° 与 64/48/32 格档位即时更新，HUD 无雷达快照时整体清除。
+- **两件控制器物品**：新增 `WalkerEquipmentSlot`、`WalkerEquipmentItem`、`WalkerEquipmentState`、`WalkerEquipmentRules` 与注册项 `radar_controller`（雷达控制器）和 `auxiliary_lock_controller`（辅助锁定控制器），均叠放上限 1、加入 Let It Walk 创造模式标签，带物品模型（指南针/望远镜材质）与中英文名称/用途/缺失后果/负载提示。与既有核心一致，暂未新增生存合成配方。
+- **控制器“装备”页**：控制器 GUI 由三页扩为四页（页签宽度 117、间距 2，长标签自动缩放）；“装备”页上方并排两张设备卡片、下方为玩家物品栏。两个专用槽位只接受各自匹配的控制器、每槽仅一件，支持放入/取出与 Shift 点击转移；`CombatWalkerControllerMenu` 槽位调整为 0=核心、1=雷达控制器、2=辅助锁定控制器、3..38=玩家物品栏共 39 槽。装备存于步行机核心 NBT `cbwEquipmentState`，随核心保存/读取，卸载或换核心仍保留。
+- **CPU/PG 预约**：每件控制器固定占用 **CPU 5 / 能量栅格 2**（`WalkerEquipmentSlot.CPU_LOAD/POWER_GRID_LOAD`，不耗电、不产热）。`LoadAdmission.evaluateReserving` 先计入已安装控制器，再用剩余预算贪心准入武器站；`ArmamentCoordinator` 将装备与站点合计写入 `CombatWalkerState.setLoadReservations`，并在仅有装备、尚无武器状态时也创建空武器状态运行协调器，保证负载持续生效。默认 10 CPU 下两件控制器（10 CPU / 4 PG）占满 CPU，令额外 1/1 站点无法准入；标准核心 20/20 可同时承载两件控制器与既有武器。
+- **雷达缺装门禁**：`ArmamentCoordinator` 仅在有雷达控制器时扫描雷达、生成 HUD 快照并允许自律站点参与分配；无设备时 `clearRadar()`、`participants.clear()`、分配器清空，站点没有目标且不能开火。未装备时 `PilotAuthority.cycleRadarMode` 拒绝切档并发送动作栏提示；雷达观测与 HUD 协议字段不变。
+- **辅助瞄准缺装门禁**：`PilotAuthority.applyChairAimMode` 启用前必须解析到已安装辅助锁定控制器的战斗步行机，否则拒绝、保持/复位椅内辅瞄为关并提示；`CombatWalkerAimPayload.applyAim` 与协调器同样复核，移除设备立即关闭 `assistAimEnabled`、清除辅助状态和锁定框并停止 HUD 辅瞄显示（`CombatWalkerAssistAimPayload.forChair` 返回 inactive）。控制椅 B 键改为纯请求，由服务端广播状态与动作栏消息，不再本地抢先切换；主控玩家在座时 `tick` 会自动清理缺失控制器下遗留的椅子辅瞄开关，重装不会静默恢复。
+- **现有来源边界**：`AimSource` 仍是 `FOLLOW_MOUSE` 与 `AUTONOMOUS`，尚无“雷达锁定”来源；所有雷达功能（扫描、HUD、自律雷达准入及未来雷达锁定入口）统一受雷达控制器门禁约束。旧存档/旧步行机默认无控制器，需要在新“装备”页安装后才能显示雷达和使用辅瞄。
+- 验证：NeoForge `21.1.248` 离线构建通过；依赖校验 `25/25`；JUnit `15/15`；清空 `run/world` 后完整 GameTest `147/147`（34.34 s）。`RadarRuntimeGameTests` 新增 2 项（缺装无扫描/HUD/自律分配且安装后 5/2、两设备 10/4 优先于站点且移除后释放）；新增 `WalkerEquipmentGameTests` 2 项（槽位匹配/负载/核心 NBT 往返与畸形清理；控制器菜单 39 槽和 Shift 点击）。既有自律、辅瞄、权限与真实装配用例补充对应装备夹具并通过。客户端实际图标、四页签/装备页排版、HUD 角标可读性与 B/N 键实机提示仍需在游戏中确认。
+
 ## 0.0.52 — 雷达扫描范围档位与 HUD 放大（候选版）
 
 - 新增 `RadarMode` 三档扫描范围：**120° / 64 格（1.0×）→ 180° / 48 格（0.75×）→ 360° / 32 格（0.5×）**，每次扫描间隔仍为 5 tick、最大航迹仍为 16。档位保存在步行机核心的 `WalkerWeaponState`（NBT `RadarMode`，稳定名称 `fov_120/fov_180/fov_360`）；旧存档缺省回落到 120°/64 格，不改变既有存档行为。

@@ -2,8 +2,12 @@ package com.combatwalkers.client;
 
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.network.CombatWalkerRadarHudPayload;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.Font;
+import net.minecraft.network.chat.Component;
 
+import java.util.Locale;
 import java.util.List;
 
 /**
@@ -22,6 +26,7 @@ public final class WalkerRadarHud {
     private static final int SECTOR_COLOR = 0xA64BD67A;
     private static final int OBSERVED_DOT_COLOR = 0xFFFF4545;
     private static final int PREDICTED_DOT_COLOR = 0x99FF7A7A;
+    private static final float CORNER_LABEL_SCALE = 0.62F;
 
     private static boolean active;
     private static double range;
@@ -90,6 +95,44 @@ public final class WalkerRadarHud {
         drawScopeSector(graphics, cx, cy, radius);
         drawForwardNotch(graphics, cx, cy, radius);
         drawContacts(graphics, cx, cy, radius);
+        drawCornerLabels(graphics, x, y, size);
+    }
+
+    /**
+     * Current scan angle at the top-left and scan radius at the top-right.
+     * Only the two numeric readouts are drawn, in the radar ring colour, with
+     * no backing box or descriptive caption.
+     */
+    private static void drawCornerLabels(GuiGraphics graphics, int x, int y, int size) {
+        Font font = Minecraft.getInstance().font;
+        Component angle = Component.translatable("hud.letitwalk_combat_walkers.radar.angle",
+                Integer.toString(Math.round(fovDegrees)));
+        Component rangeText = Component.translatable("hud.letitwalk_combat_walkers.radar.range",
+                formatRange(range));
+
+        graphics.pose().pushPose();
+        graphics.pose().translate(x + 2.0F, y + 1.0F, 0.0F);
+        graphics.pose().scale(CORNER_LABEL_SCALE, CORNER_LABEL_SCALE, 1.0F);
+        graphics.drawString(font, angle, 0, 0, RING_COLOR, false);
+        graphics.pose().popPose();
+
+        float rangeWidth = font.width(rangeText) * CORNER_LABEL_SCALE;
+        graphics.pose().pushPose();
+        graphics.pose().translate(x + size - 2.0F - rangeWidth, y + 1.0F, 0.0F);
+        graphics.pose().scale(CORNER_LABEL_SCALE, CORNER_LABEL_SCALE, 1.0F);
+        graphics.drawString(font, rangeText, 0, 0, RING_COLOR, false);
+        graphics.pose().popPose();
+    }
+
+    static String formatRange(double value) {
+        if (!Double.isFinite(value)) {
+            return "0";
+        }
+        double rounded = Math.rint(value);
+        if (Math.abs(value - rounded) < 1.0E-6D) {
+            return Long.toString((long) rounded);
+        }
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     private static void drawScopeSector(GuiGraphics graphics, int cx, int cy, double radius) {

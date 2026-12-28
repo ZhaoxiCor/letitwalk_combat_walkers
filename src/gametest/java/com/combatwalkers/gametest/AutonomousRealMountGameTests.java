@@ -16,6 +16,7 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
@@ -123,6 +124,11 @@ public final class AutonomousRealMountGameTests {
             WalkerWeaponState weapon = access.getOrCreateWeaponState();
             if (weapon == null) {
                 h.fail("weapon state missing for autonomous real-mount test");
+                return;
+            }
+            if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
+                    new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
+                h.fail("could not install radar controller for autonomous real-mount test");
                 return;
             }
             // A plain casing without a projectile component is a blank round
@@ -1045,6 +1051,11 @@ public final class AutonomousRealMountGameTests {
         WalkerWeaponState weapon = access.getOrCreateWeaponState();
         if (weapon == null) {
             h.fail("weapon state missing for autonomous real-mount test");
+            return null;
+        }
+        if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
+                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
+            h.fail("could not install radar controller for autonomous real-mount rig");
             return null;
         }
         if (rounds > 0) {

@@ -60,11 +60,18 @@ public final class PilotAuthorityGameTests {
             h.fail("bystander changed control-chair configuration");
             return;
         }
-        // The same methods accept the actual rider (no linked walker is needed
-        // for the chair-local switches themselves).
-        if (!PilotAuthority.applyChairConfig(pilot, pos, true) || !chair.isFireControlUnlocked()
-                || !PilotAuthority.applyChairAimMode(pilot, pos, true) || !chair.isAimAssistEnabled()) {
-            h.fail("seated pilot could not change control-chair configuration");
+        // The same methods accept the actual rider for chair-local switches.
+        if (!PilotAuthority.applyChairConfig(pilot, pos, true) || !chair.isFireControlUnlocked()) {
+            h.fail("seated pilot could not change control-chair fire control");
+            return;
+        }
+        // Aim assist and radar require their installed walker controllers; an
+        // unlinked chair or a walker without the matching controller cannot
+        // enable them. Turning aim assist off remains allowed.
+        if (PilotAuthority.applyChairAimMode(pilot, pos, true) || chair.isAimAssistEnabled()
+                || !PilotAuthority.applyChairAimMode(pilot, pos, false)
+                || PilotAuthority.cycleRadarMode(pilot, pos)) {
+            h.fail("chair enabled aim assist or cycled radar without the required linked walker controllers");
             return;
         }
         if (PilotAuthority.applyTrigger(bystander, pos, 0x3FF, false)
@@ -82,7 +89,7 @@ public final class PilotAuthorityGameTests {
         int accepted = 0;
         int rejected = 0;
         for (int i = 0; i < PilotAuthority.REQUEST_BURST + 20; i++) {
-            if (PilotAuthority.applyChairAimMode(pilot, pos, (i & 1) == 0)) {
+            if (PilotAuthority.applyChairAimMode(pilot, pos, false)) {
                 accepted++;
             } else {
                 rejected++;

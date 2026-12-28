@@ -17,6 +17,7 @@ import com.combatwalkers.content.TrainingAutocannonItem;
 import com.combatwalkers.content.WalkerFirearm;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -377,8 +378,13 @@ public final class AssistAimGameTests {
             return;
         }
         CombatWalkerAssistAimPayload hud = CombatWalkerAssistAimPayload.forChair(level, pos);
-        if (!hud.enabled() || hud.hasTarget()) {
-            h.fail("assisted chair without a locked target should show the capture circle only: " + hud);
+        if (hud.enabled() || hud.hasTarget()) {
+            h.fail("chair without a linked walker carrying the auxiliary lock controller must report "
+                    + "assist HUD disabled: " + hud);
+            return;
+        }
+        if (!chair.setAimAssistEnabled(false) || chair.isAimAssistEnabled()) {
+            h.fail("aim-assist toggle could not be cleared back to direct aim");
             return;
         }
         h.succeed();
@@ -405,6 +411,17 @@ public final class AssistAimGameTests {
         access.setAssistAimEnabled(true);
         access.setPilotAimInput(origin, look, null, now);
 
+        ArmamentCoordinator.tick(core);
+        if (access.getAssistAimState(now) != null || access.isAssistAimEnabled()) {
+            h.fail("walker without auxiliary lock controller must not enable or publish assist aim");
+            return;
+        }
+        if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
+                new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+            h.fail("could not install auxiliary lock controller for coordinator assist test");
+            return;
+        }
+        access.setAssistAimEnabled(true);
         ArmamentCoordinator.tick(core);
         AssistAimState state = access.getAssistAimState(now);
         if (state == null
@@ -433,6 +450,15 @@ public final class AssistAimGameTests {
         ArmamentCoordinator.tick(core);
         if (access.getAssistAimState(now) != null) {
             h.fail("disarmed coordinator kept publishing an assist target");
+            return;
+        }
+        access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER, ItemStack.EMPTY);
+        access.setFireControlArmed(true);
+        access.setAssistAimEnabled(true);
+        access.setPilotAimInput(origin, look, null, now);
+        ArmamentCoordinator.tick(core);
+        if (access.getAssistAimState(now) != null || access.isAssistAimEnabled()) {
+            h.fail("removing auxiliary lock controller must immediately disable assist aim");
             return;
         }
         target.discard();

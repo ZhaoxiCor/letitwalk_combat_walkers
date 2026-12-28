@@ -426,12 +426,7 @@ public final class ChairPilotControl {
                 ControlChairBlockEntity chair = activeControlChair();
                 if (chair != null) {
                     boolean assist = !chair.isAimAssistEnabled();
-                    chair.setAimAssistEnabled(assist);
-                    CombatWalkerPilotHud.applyAssistEnabled(assist);
                     PacketDistributor.sendToServer(new ControlChairAimModePayload(active, assist));
-                    mc.player.displayClientMessage(Component.translatable(assist
-                            ? "message.letitwalk_combat_walkers.aim_assist.on"
-                            : "message.letitwalk_combat_walkers.aim_assist.off"), true);
                     messageTimer = 60;
                 }
             }

@@ -1,5 +1,6 @@
 package com.combatwalkers.armament.runtime;
 
+import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
@@ -15,6 +16,7 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
+import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
@@ -629,6 +631,11 @@ public final class MountedStationRuntimeGameTests {
         WalkerWeaponState weapon = access.getWeaponState();
         if (weapon == null) {
             h.fail("weapon state missing for assisted lead test");
+            return;
+        }
+        if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
+                new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+            h.fail("could not install auxiliary lock controller for assisted lead test");
             return;
         }
         CbcCannonHeadClassifier.Head head = CbcCannonHeadClassifier.classify(rig.auto());

@@ -9,6 +9,7 @@ import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerPoseAccess;
+import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -59,11 +60,15 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private static final String CBW_INSTALLED_CORE_TAG = "cbwInstalledCore";
     @Unique
+    private static final String CBW_EQUIPMENT_STATE_TAG = "cbwEquipmentState";
+    @Unique
     private CombatWalkerState cbw$combatState;
     @Unique
     private WalkerWeaponState cbw$weaponState;
     @Unique
     private ItemStack cbw$installedCore = ItemStack.EMPTY;
+    @Unique
+    private WalkerEquipmentState cbw$equipmentState;
     @Unique
     private int cbw$combatSyncTicks;
     @Unique
@@ -356,6 +361,23 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
         self.setChanged();
         self.syncToClients();
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public WalkerEquipmentState getEquipmentState() {
+        return cbw$equipmentState;
+    }
+
+    @Override
+    @Nullable
+    @Unique
+    public WalkerEquipmentState getOrCreateEquipmentState() {
+        if (cbw$equipmentState == null) {
+            cbw$equipmentState = new WalkerEquipmentState();
+        }
+        return cbw$equipmentState;
     }
 
     @Override
@@ -756,6 +778,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         } else {
             tag.remove(CBW_INSTALLED_CORE_TAG);
         }
+        if (cbw$equipmentState != null && !cbw$equipmentState.isEmpty()) {
+            tag.put(CBW_EQUIPMENT_STATE_TAG, cbw$equipmentState.save(registries));
+        } else {
+            tag.remove(CBW_EQUIPMENT_STATE_TAG);
+        }
     }
 
     @Inject(method = "read", at = @At("TAIL"))
@@ -780,6 +807,9 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$installedCore = tag.contains(CBW_INSTALLED_CORE_TAG, 10)
                 ? ItemStack.parseOptional(registries, tag.getCompound(CBW_INSTALLED_CORE_TAG))
                 : ItemStack.EMPTY;
+        cbw$equipmentState = tag.contains(CBW_EQUIPMENT_STATE_TAG, 10)
+                ? WalkerEquipmentState.load(tag.getCompound(CBW_EQUIPMENT_STATE_TAG), registries)
+                : null;
         if (cbw$combatState != null) {
             // Version 3 introduced the 10-point baseline and capacity-only cores.
             // Old saves reset to that baseline; if they had a core installed, its
