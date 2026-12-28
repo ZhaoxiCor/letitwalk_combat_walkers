@@ -60,13 +60,14 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private static final int BAR_H = 10;
 
     private static final int CONSTRUCTION_Y = 62;
-    private static final int POSE_Y = 136;
-    private static final int ROW_H = 68;
+    private static final int ROW_H = 38;
+    private static final int ROW_GAP = 10;
+    private static final int POSE_Y = CONSTRUCTION_Y + ROW_H + ROW_GAP;
     private static final int TOGGLE_W = 104;
     private static final int TOGGLE_H = 22;
     private static final int TOGGLE_X = PANEL_X + PANEL_W - 16 - TOGGLE_W;
-    private static final int CONSTRUCTION_TOGGLE_Y = CONSTRUCTION_Y + 8;
-    private static final int POSE_TOGGLE_Y = POSE_Y + 8;
+    private static final int CONSTRUCTION_TOGGLE_Y = CONSTRUCTION_Y + (ROW_H - TOGGLE_H) / 2;
+    private static final int POSE_TOGGLE_Y = POSE_Y + (ROW_H - TOGGLE_H) / 2;
 
     private static final int DONE_W = 120;
     private static final int DONE_H = 18;
@@ -275,25 +276,19 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private void renderConfig(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
         renderToggleRow(graphics, CONSTRUCTION_Y,
                 Component.translatable(LANG + "controller.construction"),
-                Component.translatable(LANG + (this.constructionMode
-                        ? "controller.construction.desc.on"
-                        : "controller.construction.desc.off")),
                 this.constructionMode, CONSTRUCTION_TOGGLE_Y,
                 constructionToggleHit(uiMouseX, uiMouseY));
         renderToggleRow(graphics, POSE_Y,
                 Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"),
-                Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.gaitOptimization
-                        ? "gait.desc.on"
-                        : "gait.desc.off")),
                 this.gaitOptimization, POSE_TOGGLE_Y,
                 poseToggleHit(uiMouseX, uiMouseY));
     }
 
-    private void renderToggleRow(GuiGraphics graphics, int y, Component title, Component description,
+    private void renderToggleRow(GuiGraphics graphics, int y, Component title,
                                  boolean on, int toggleY, boolean hovered) {
         graphics.fill(PANEL_X, y, PANEL_X + PANEL_W, y + ROW_H, 0xF0161B23);
         border(graphics, PANEL_X, y, PANEL_W, ROW_H, 0xFF3C4758);
-        drawScaled(graphics, this.font, title, PANEL_X + 16, y + 9, 0.92F, 0xFFE4EDF8);
+        drawScaled(graphics, this.font, title, PANEL_X + 16, y + 15, 0.92F, 0xFFE4EDF8);
 
         int fill = on ? (hovered ? 0xFF2E7D5B : 0xFF25634A)
                 : (hovered ? 0xFF6A3B3B : 0xFF553030);
@@ -308,10 +303,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 TOGGLE_X + (TOGGLE_W - tw) / 2.0F,
                 toggleY + (TOGGLE_H - 9.0F * toggleScale) / 2.0F,
                 toggleScale, 0xFFFFFFFF);
-
-        graphics.fill(PANEL_X + 16, y + 32, PANEL_X + PANEL_W - 16, y + 33, 0xFF2F3A48);
-        drawWrapped(graphics, this.font, description, PANEL_X + 16, y + 40, 0.64F,
-                0xFFB9C6D8, PANEL_W - 32, 10.0F);
     }
 
     private void renderCore(GuiGraphics graphics, int uiMouseX, int uiMouseY) {
@@ -325,10 +316,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         drawScaled(graphics, this.font,
                 Component.translatable(LANG + "core.slot"),
                 slotX - 12, slotY - 18, 0.78F, 0xFFE4EDF8);
-        drawWrapped(graphics, this.font,
-                Component.translatable(LANG + "core.hint"),
-                slotX + 40, slotY - 14, 0.72F, 0xFFB9C6D8,
-                PANEL_X + PANEL_W - 16 - (slotX + 40), 11.0F);
 
         ItemStack installed = this.menu.slots.get(CombatWalkerControllerMenu.CORE_SLOT).getItem();
         Component coreStatus = installed.isEmpty()
@@ -391,9 +378,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         if (constructionToggleHit(uiMouseX, uiMouseY)) {
             List<Component> lines = new ArrayList<>();
             lines.add(Component.translatable(LANG + "controller.construction"));
-            lines.add(Component.translatable(LANG + (this.constructionMode
-                    ? "controller.construction.desc.on"
-                    : "controller.construction.desc.off")));
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
             graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
             return;
@@ -401,9 +385,6 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         if (poseToggleHit(uiMouseX, uiMouseY)) {
             List<Component> lines = new ArrayList<>();
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"));
-            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose." + (this.gaitOptimization
-                    ? "gait.desc.on"
-                    : "gait.desc.off")));
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
             graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
         }

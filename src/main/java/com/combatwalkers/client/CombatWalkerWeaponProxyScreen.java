@@ -32,7 +32,7 @@ import java.util.Set;
  * filter slot), the mounted weapon section and the cannon mount section. The
  * mouse wheel pages through that column one screen at a time. All ammo filter
  * slots line up in the same right-hand column. The right column holds the
- * player inventory and a compact help block. The whole logical canvas is
+ * player inventory and the page indicator. The whole logical canvas is
  * uniformly scaled to fit the current window, so the GUI stays usable at any
  * GUI scale.</p>
  *
@@ -72,12 +72,9 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     /** Right edge of the text column that sits left of the filter column. */
     private static final int CONTENT_RIGHT = 204;
     private static final int CONTENT_W = CONTENT_RIGHT - CONTENT_X;
-    private static final int HELP_X = CombatWalkerWeaponProxyMenu.PLAYER_SLOT_X;
-    private static final int HELP_WIDTH = GUI_W - HELP_X - 10;
-    private static final int HELP_START_Y = 30;
-    private static final float HELP_SCALE = 0.5F;
-    private static final int HELP_LINE_STEP = 6;
-    private static final int HELP_MAX_LINES = 7;
+    private static final int PAGE_X = CombatWalkerWeaponProxyMenu.PLAYER_SLOT_X;
+    private static final int PAGE_Y = 30;
+    private static final float PAGE_SCALE = 0.5F;
 
     private static final float NAME_SCALE = 0.68F;
     private static final float DETAIL_MAX_SCALE = 0.50F;
@@ -355,7 +352,7 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 12, 8, 0xFFE8F1FF, false);
         renderColumnHeaders(graphics);
         renderListLabels(graphics, mouseX, mouseY);
-        renderHelp(graphics);
+        renderPageIndicator(graphics);
         graphics.drawString(this.font,
                 Component.translatable("gui.letitwalk_combat_walkers.weapon_proxy.inventory"),
                 CombatWalkerWeaponProxyMenu.PLAYER_SLOT_X,
@@ -480,43 +477,10 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         }
     }
 
-    private void renderHelp(GuiGraphics graphics) {
-        int y = HELP_START_Y;
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "scroll_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
+    private void renderPageIndicator(GuiGraphics graphics) {
         drawScaled(graphics, this.font,
                 Component.translatable(KEY_PREFIX + "page", listPage + 1, pageCount()),
-                HELP_X, y, HELP_SCALE, COLOR_NAME);
-        y += HELP_LINE_STEP + 1;
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "filter_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "ammo_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_filter_click_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-        y = drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_propellant_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-        drawWrapped(graphics, Component.translatable(KEY_PREFIX + "cannon_help"),
-                HELP_X, y, HELP_WIDTH, HELP_MAX_LINES);
-    }
-
-    private int drawWrapped(GuiGraphics graphics, Component text, int x, int startY, int maxWidthUi,
-                            int remainingLines) {
-        int maxFontWidth = Math.max(1, Mth.floor(maxWidthUi / HELP_SCALE));
-        List<String> lines = wrapText(this.font, text.getString(), maxFontWidth);
-        int y = startY;
-        int drawn = 0;
-        for (String line : lines) {
-            if (drawn >= remainingLines) {
-                break;
-            }
-            drawScaled(graphics, this.font, Component.literal(line), x, y, HELP_SCALE, COLOR_DIM);
-            y += HELP_LINE_STEP;
-            drawn++;
-        }
-        return y + 1;
+                PAGE_X, PAGE_Y, PAGE_SCALE, COLOR_NAME);
     }
 
     private void renderHoverTooltips(GuiGraphics graphics, int uiMouseX, int uiMouseY,
@@ -886,57 +850,6 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
     /** Aim-source button label; one translation key per {@link AimSource} constant. */
     public static Component aimSourceLabel(AimSource source) {
         return Component.translatable(KEY_PREFIX + "cannon_aim." + source.serializedName());
-    }
-
-    /**
-     * Greedy wrap that breaks Latin text at spaces and CJK text between
-     * characters, so help lines never exceed {@code maxWidth} font pixels.
-     */
-    static List<String> wrapText(Font font, String text, int maxWidth) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder line = new StringBuilder();
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            i += Character.charCount(cp);
-            if (cp == '\n') {
-                lines.add(line.toString());
-                line.setLength(0);
-                continue;
-            }
-            String ch = new String(Character.toChars(cp));
-            if (line.length() == 0 && ch.isBlank()) {
-                continue;
-            }
-            if (font.width(line.toString() + ch) <= maxWidth) {
-                line.append(ch);
-                continue;
-            }
-            if (ch.isBlank()) {
-                lines.add(line.toString());
-                line.setLength(0);
-                continue;
-            }
-            int lastSpace = line.lastIndexOf(" ");
-            boolean latinWord = cp < 0x2E80 && lastSpace > 0 && lastSpace < line.length() - 1;
-            if (latinWord) {
-                String carry = line.substring(lastSpace + 1);
-                lines.add(line.substring(0, lastSpace));
-                line.setLength(0);
-                if (font.width(carry + ch) > maxWidth) {
-                    lines.add(carry);
-                } else {
-                    line.append(carry);
-                }
-            } else {
-                lines.add(line.toString());
-                line.setLength(0);
-            }
-            line.append(ch);
-        }
-        if (line.length() > 0) {
-            lines.add(line.toString());
-        }
-        return lines;
     }
 
     private static void drawSlotBox(GuiGraphics graphics, int x, int y, boolean active) {

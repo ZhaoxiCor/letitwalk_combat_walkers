@@ -7,10 +7,10 @@
 - Minecraft：`1.21.1`
 - NeoForge：`21.1.248`
 - Java：`21`
-- 模组版本：`0.0.47`（候选版；`feature/p2-performance-fire-receipts` 已合入 `main`，包含 21.1.248 兼容修复、弹道未解算诊断、自律火控同队步行机排除与战斗步行机目标锁定开关）
-- 当前验证：NeoForge `21.1.248` 下构建通过；JUnit `11/11`；三次清空测试世界后的完整 GameTest 均 `135/135`
-- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.47.jar`
-- SHA-256：`848093B95E39079159E153DF1E104E7A6FE68C2EEC6C188175FD45D3EBA4C6D7`
+- 模组版本：`0.0.48`（候选版；基于 `main` 的 `0.0.47`，精简控制器、控制椅、武器代理器的方块界面介绍文本与冗余本地化，并新增玩家说明 `docs/战斗步行机模组说明.txt`；玩法逻辑沿用 `0.0.47`）
+- 当前验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空测试世界后的完整 GameTest `135/135`（19.26s）
+- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.48.jar`
+- SHA-256：`DD9C7023B51E0EAE805CAFE527964D0C499B3B7AD0D040E949D88A79587F2BF1`
 
 当前状态以本文件、`CHANGELOG.md` 和最近的 CI/本地发布门禁记录为准。`docs/` 中的阶段记录保留历史上下文，其中旧版本号和旧测试数字不代表当前基线。
 
