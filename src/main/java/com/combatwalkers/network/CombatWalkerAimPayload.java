@@ -62,12 +62,13 @@ public record CombatWalkerAimPayload(BlockPos chairPos, boolean hasTarget, Vec3 
      * unlock setting. While locked, any stored target is cleared so arms keep
      * stock motion.
      */
-    public static void applyAim(ControlChairBlockEntity chair, CombatWalkerAccess access,
+    public static void applyAim(ControlChairBlockEntity chair, @Nullable WalkerCoreBlockEntity core,
+                                CombatWalkerAccess access,
                                 boolean hasTarget, Vec3 target, long gameTime) {
         if (access == null) {
             return;
         }
-        boolean assistAvailable = WalkerEquipmentRules.hasAuxiliaryLock(access);
+        boolean assistAvailable = WalkerEquipmentRules.hasAuxiliaryLock(core);
         if (chair != null && chair.isAimAssistEnabled() && !assistAvailable) {
             chair.setAimAssistEnabled(false);
         }

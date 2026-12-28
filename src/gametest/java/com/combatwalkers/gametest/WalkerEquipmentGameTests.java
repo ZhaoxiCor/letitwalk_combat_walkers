@@ -1,24 +1,43 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
-import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerEquipmentBlock;
+import com.combatwalkers.content.CombatWalkerEquipmentBlockItem;
 import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.content.WalkerEquipmentState;
 import dev.letitwalk.content.SimpleFacingBlock;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.demo.DemoWalkers;
+import dev.letitwalk.walker.WalkerAssembler;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Locale;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -34,173 +53,288 @@ public final class WalkerEquipmentGameTests {
         }
     }
 
-    private static TestWalkerCore combatCore(GameTestHelper h) {
-        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
-        core.setLevel(h.getLevel());
-        return core;
-    }
-
     @GameTest(template = "chair_test", batch = "walker_equipment")
-    public static void equipmentItemsEnforceSlotsCostsAndPersistOnCore(GameTestHelper h) {
+    public static void controllerBlocksBindCostsPersistAndValidate(GameTestHelper h) {
         ServerLevel level = h.getLevel();
-        TestWalkerCore core = combatCore(h);
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
         CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
         if (!access.convertToCombatWalker()) {
             h.fail("could not convert equipment test core");
             return;
         }
-        if (access.getEquipmentState() != null || WalkerEquipmentRules.hasRadar(access)
-                || WalkerEquipmentRules.hasAuxiliaryLock(access)
-                || WalkerEquipmentRules.load(access).cpu() != 0.0D
-                || WalkerEquipmentRules.load(access).powerGrid() != 0.0D) {
-            h.fail("combat walker must start with no equipment, no capabilities and zero equipment load");
+        if (!WalkerEquipmentRules.resolve(core).isEmpty() || WalkerEquipmentRules.hasRadar(core)
+                || WalkerEquipmentRules.hasAuxiliaryLock(core)
+                || WalkerEquipmentRules.load(core).cpu() != 0.0D
+                || WalkerEquipmentRules.load(core).powerGrid() != 0.0D) {
+            h.fail("combat walker must start with no controller blocks, no capabilities and zero load");
             return;
         }
 
-        WalkerEquipmentState equipment = access.getOrCreateEquipmentState();
-        ItemStack radar = new ItemStack(ModRegistry.RADAR_CONTROLLER.get());
-        ItemStack auxiliary = new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get());
-        if (equipment == null
-                || equipment.set(WalkerEquipmentSlot.RADAR_CONTROLLER, auxiliary)
-                || equipment.set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER, radar)
-                || !equipment.set(WalkerEquipmentSlot.RADAR_CONTROLLER, radar)
-                || equipment.set(WalkerEquipmentSlot.RADAR_CONTROLLER, radar)
-                || !equipment.set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER, auxiliary)) {
-            h.fail("equipment slots did not enforce the matching controller item / single change semantics");
+        if (!WalkerEquipmentTestSupport.install(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER)
+                || !WalkerEquipmentTestSupport.install(level, core, access,
+                WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)) {
+            h.fail("could not place controller blocks for equipment test");
+            return;
+        }
+        WalkerEquipmentState equipment = access.getEquipmentState();
+        if (equipment == null) {
+            h.fail("controller block placement did not create cached positions on the core");
+            return;
+        }
+        BlockPos radarPos = equipment.position(WalkerEquipmentSlot.RADAR_CONTROLLER);
+        BlockPos auxiliaryPos = equipment.position(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
+        if (radarPos == null || auxiliaryPos == null
+                || !level.getBlockState(radarPos).is(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER.get())
+                || !level.getBlockState(auxiliaryPos)
+                .is(ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get())) {
+            h.fail("controller blocks were not placed/bound as physical blocks: radar=" + radarPos
+                    + " auxiliary=" + auxiliaryPos);
             return;
         }
         var radarLoad = WalkerEquipmentSlot.RADAR_CONTROLLER.loadRequirement();
         var auxiliaryLoad = WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER.loadRequirement();
+        WalkerEquipmentRules.Snapshot snapshot = WalkerEquipmentRules.resolve(core);
         if (radarLoad.cpu() != 5.0D || radarLoad.powerGrid() != 2.0D
                 || auxiliaryLoad.cpu() != 5.0D || auxiliaryLoad.powerGrid() != 2.0D
-                || equipment.loadRequirement().cpu() != 10.0D
-                || equipment.loadRequirement().powerGrid() != 4.0D
-                || !WalkerEquipmentRules.hasRadar(access)
-                || !WalkerEquipmentRules.hasAuxiliaryLock(access)) {
-            h.fail("controller loads or capability gates mismatch: " + equipment.loadRequirement());
+                || !snapshot.hasRadar() || !snapshot.hasAuxiliaryLock()
+                || snapshot.load().cpu() != 10.0D || snapshot.load().powerGrid() != 4.0D) {
+            h.fail("controller block loads or capability gates mismatch: " + snapshot.load());
             return;
         }
 
-        WalkerEquipmentState reloaded = WalkerEquipmentState.load(
-                equipment.save(level.registryAccess()), level.registryAccess());
-        if (!reloaded.isInstalled(WalkerEquipmentSlot.RADAR_CONTROLLER)
-                || !reloaded.isInstalled(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)
-                || !reloaded.get(WalkerEquipmentSlot.RADAR_CONTROLLER).is(ModRegistry.RADAR_CONTROLLER.get())
-                || !reloaded.get(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)
-                .is(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get())) {
-            h.fail("equipment state NBT round trip lost an installed controller");
+        // Controller block items are blocks with the dedicated facing property
+        // and matching block-item wrappers, registered under stable block ids.
+        for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
+            var blockStack = new ItemStack(WalkerEquipmentTestSupport.blockFor(slot));
+            if (!(WalkerEquipmentTestSupport.blockFor(slot) instanceof CombatWalkerEquipmentBlock block)
+                    || block.slot() != slot
+                    || !(blockStack.getItem() instanceof CombatWalkerEquipmentBlockItem item)
+                    || item.slot() != slot
+                    || !block.defaultBlockState().hasProperty(CombatWalkerEquipmentBlock.FACING)) {
+                h.fail("controller block/item registration mismatch for " + slot);
+                return;
+            }
+        }
+
+        // A block item cannot be placed on a plain ground block / non-walker.
+        BlockPos groundPos = h.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(groundPos, Blocks.STONE.defaultBlockState());
+        Player player = h.makeMockPlayer(GameType.SURVIVAL);
+        ItemStack radarItem = new ItemStack(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER_ITEM.get());
+        InteractionResult offWalker = ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER_ITEM.get().useOn(
+                new UseOnContext(level, player, InteractionHand.MAIN_HAND, radarItem,
+                        new BlockHitResult(Vec3.atCenterOf(groundPos), Direction.UP, groundPos, false)));
+        if (offWalker != InteractionResult.FAIL
+                || !level.getBlockState(groundPos.above()).isAir()) {
+            h.fail("controller block item was placeable off a combat walker: result=" + offWalker);
             return;
         }
 
-        // A malformed save cannot install a controller into the wrong slot or
-        // leave a second copy in the same slot.
-        CompoundTag malformed = new CompoundTag();
-        CompoundTag radarItem = (CompoundTag) radar.save(level.registryAccess());
-        CompoundTag auxiliaryItem = (CompoundTag) auxiliary.save(level.registryAccess());
-        CompoundTag wrongSlot = new CompoundTag();
-        wrongSlot.putString("Slot", "radar_controller");
-        wrongSlot.put("Item", auxiliaryItem);
-        CompoundTag duplicate = new CompoundTag();
-        duplicate.putString("Slot", "radar_controller");
-        duplicate.put("Item", radarItem);
-        var list = new net.minecraft.nbt.ListTag();
-        list.add(wrongSlot);
-        list.add(duplicate);
-        list.add(duplicate);
-        malformed.put("Items", list);
-        WalkerEquipmentState sanitized = WalkerEquipmentState.load(malformed, level.registryAccess());
-        if (!sanitized.isInstalled(WalkerEquipmentSlot.RADAR_CONTROLLER)
-                || sanitized.isInstalled(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)
-                || !sanitized.get(WalkerEquipmentSlot.RADAR_CONTROLLER).is(ModRegistry.RADAR_CONTROLLER.get())) {
-            h.fail("malformed equipment NBT installed an item into the wrong slot or duplicated it");
+        // Duplicate controller blocks never stack their load or steal the
+        // already-valid slot.
+        BlockPos duplicatePos = corePos.offset(0, 0, -2);
+        level.setBlockAndUpdate(duplicatePos, WalkerEquipmentTestSupport.stateFor(
+                WalkerEquipmentSlot.RADAR_CONTROLLER));
+        WalkerEquipmentRules.bindPlaced(core, duplicatePos, WalkerEquipmentSlot.RADAR_CONTROLLER);
+        if (!radarPos.equals(equipment.position(WalkerEquipmentSlot.RADAR_CONTROLLER))
+                || WalkerEquipmentRules.load(core).cpu() != 10.0D
+                || WalkerEquipmentRules.load(core).powerGrid() != 4.0D) {
+            h.fail("a second radar controller block replaced the bound slot or stacked its load");
             return;
         }
+        level.setBlockAndUpdate(duplicatePos, Blocks.AIR.defaultBlockState());
 
-        // Persisting through the core block entity keeps both controllers and
-        // re-enables the capability gates after a re-read.
+        // NBT round trip through the core keeps the two physical block
+        // positions and restores capability + load after reload.
         CompoundTag coreTag = new CompoundTag();
         core.write(coreTag, level.registryAccess(), false);
-        TestWalkerCore restored = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
+        TestWalkerCore restored = new TestWalkerCore(corePos);
         restored.setLevel(level);
         restored.read(coreTag, level.registryAccess(), false);
         CombatWalkerAccess restoredAccess = (CombatWalkerAccess) (Object) restored;
-        if (restoredAccess.getEquipmentState() == null
-                || !WalkerEquipmentRules.hasRadar(restoredAccess)
-                || !WalkerEquipmentRules.hasAuxiliaryLock(restoredAccess)
-                || restoredAccess.getEquipmentState().loadRequirement().cpu() != 10.0D
-                || restoredAccess.getEquipmentState().loadRequirement().powerGrid() != 4.0D) {
-            h.fail("installed controllers were not restored from core NBT");
+        WalkerEquipmentRules.Snapshot restoredSnapshot = WalkerEquipmentRules.resolve(restored);
+        if (!restoredSnapshot.hasRadar() || !restoredSnapshot.hasAuxiliaryLock()
+                || !radarPos.equals(restoredAccess.getEquipmentState()
+                .position(WalkerEquipmentSlot.RADAR_CONTROLLER))
+                || restoredSnapshot.load().cpu() != 10.0D
+                || restoredSnapshot.load().powerGrid() != 4.0D) {
+            h.fail("controller block bindings were not restored from core NBT");
             return;
         }
-        restoredAccess.getEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER, ItemStack.EMPTY);
-        if (WalkerEquipmentRules.hasRadar(restoredAccess)
-                || !WalkerEquipmentRules.hasAuxiliaryLock(restoredAccess)
-                || restoredAccess.getEquipmentState().loadRequirement().cpu() != 5.0D
-                || restoredAccess.getEquipmentState().loadRequirement().powerGrid() != 2.0D) {
-            h.fail("removing the radar controller did not release its load or disable radar only");
+
+        // Old 0.0.53 item-slot equipment data is ignored: only physical blocks count.
+        CompoundTag legacyEquipment = new CompoundTag();
+        ListTag legacyItems = new ListTag();
+        CompoundTag legacyEntry = new CompoundTag();
+        legacyEntry.putString("Slot", "radar_controller");
+        legacyItems.add(legacyEntry);
+        legacyEquipment.put("Items", legacyItems);
+        if (!WalkerEquipmentState.load(legacyEquipment, level.registryAccess()).isEmpty()) {
+            h.fail("legacy item-slot equipment NBT must not restore block controllers");
+            return;
+        }
+
+        // Wrong block type at a cached slot is rejected and clears the binding.
+        equipment.setPosition(WalkerEquipmentSlot.RADAR_CONTROLLER, auxiliaryPos);
+        WalkerEquipmentRules.Snapshot wrongType = WalkerEquipmentRules.resolve(core);
+        if (wrongType.hasRadar() || !wrongType.hasAuxiliaryLock()
+                || wrongType.load().cpu() != 5.0D || wrongType.load().powerGrid() != 2.0D
+                || equipment.position(WalkerEquipmentSlot.RADAR_CONTROLLER) != null) {
+            h.fail("a controller block at a mismatched cached slot was accepted: " + wrongType);
+            return;
+        }
+        equipment.setPosition(WalkerEquipmentSlot.RADAR_CONTROLLER, radarPos);
+
+        // Breaking/removing the physical blocks disables each capability and
+        // releases its reservation independently.
+        WalkerEquipmentTestSupport.remove(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER);
+        WalkerEquipmentRules.Snapshot afterRadar = WalkerEquipmentRules.resolve(core);
+        if (afterRadar.hasRadar() || !afterRadar.hasAuxiliaryLock()
+                || afterRadar.load().cpu() != 5.0D || afterRadar.load().powerGrid() != 2.0D) {
+            h.fail("removing the radar controller block did not disable radar and release 5/2: "
+                    + afterRadar.load());
+            return;
+        }
+        WalkerEquipmentTestSupport.remove(level, core, access, WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
+        WalkerEquipmentRules.Snapshot afterBoth = WalkerEquipmentRules.resolve(core);
+        if (!afterBoth.isEmpty() || afterBoth.load().cpu() != 0.0D
+                || afterBoth.load().powerGrid() != 0.0D) {
+            h.fail("removing both controller blocks did not release all load: " + afterBoth.load());
             return;
         }
         h.succeed();
     }
 
-    @GameTest(template = "chair_test", batch = "walker_equipment")
-    public static void controllerMenuUsesDedicatedSlotsAndShiftClickTransfer(GameTestHelper h) {
-        BlockPos pos = h.absolutePos(new BlockPos(1, 1, 1));
-        TestWalkerCore core = combatCore(h);
-        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
-        if (!access.convertToCombatWalker() || access.getCombatWalkerState() == null) {
-            h.fail("could not prepare core for controller equipment menu test");
+    @GameTest(template = "walker_arena", timeoutTicks = 400, batch = "walker_equipment")
+    public static void controllerBlocksOnRealWalkerHullBindBreakAndReleaseLoad(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 89);
+        BlockPos placedCore = DemoWalkers.place(level, pad.above(), Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, pad.getY() + 1);
+        Component assembled = WalkerAssembler.assemble(level, placedCore);
+        if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembled.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly for controller block test failed: " + assembled);
             return;
         }
-        Player player = h.makeMockPlayer(GameType.SURVIVAL);
-        CombatWalkerControllerMenu menu = new CombatWalkerControllerMenu(1, player.getInventory(),
-                pos, access.getCombatWalkerState(), false, core);
-        if (menu.slots.size() != CombatWalkerControllerMenu.TOTAL_SLOTS
-                || CombatWalkerControllerMenu.PLAYER_SLOT_START != 3
-                || CombatWalkerControllerMenu.TOTAL_SLOTS != 39) {
-            h.fail("controller menu slot layout mismatch: slots=" + menu.slots.size());
-            return;
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel hull = findWalker(h, pad);
+            WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+            if (hull == null || core == null || !(core instanceof CombatWalkerAccess access)) {
+                h.fail("assembled Sable walker/core missing for controller block test");
+                return;
+            }
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker for controller block test");
+                return;
+            }
+            if (!WalkerEquipmentRules.resolve(core).isEmpty()) {
+                h.fail("freshly converted walker reported controller blocks without any placed");
+                return;
+            }
+            if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                    WalkerEquipmentSlot.RADAR_CONTROLLER)) {
+                h.fail("radar controller block placement on real hull did not bind through onPlace");
+                return;
+            }
+            WalkerEquipmentState equipment = access.getEquipmentState();
+            BlockPos radarPos = equipment == null ? null
+                    : equipment.position(WalkerEquipmentSlot.RADAR_CONTROLLER);
+            if (radarPos == null
+                    || !level.getBlockState(radarPos).is(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER.get())
+                    || !WalkerEquipmentRules.hasRadar(core)
+                    || WalkerEquipmentRules.load(core).cpu() != 5.0D
+                    || WalkerEquipmentRules.load(core).powerGrid() != 2.0D) {
+                h.fail("radar controller block on real hull did not bind as installed: pos=" + radarPos);
+                return;
+            }
+            ArmamentCoordinator.tick(core);
+            if (access.getWeaponState() == null
+                    || access.getCombatWalkerState().cpu() != 5.0D
+                    || access.getCombatWalkerState().powerGrid() != 2.0D) {
+                h.fail("coordinator did not create empty weapon state and reserve 5 CPU / 2 PG "
+                        + "for the real hull radar controller block: cpu="
+                        + access.getCombatWalkerState().cpu() + " pg="
+                        + access.getCombatWalkerState().powerGrid());
+                return;
+            }
+            if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                    WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)) {
+                h.fail("auxiliary lock controller block placement on real hull did not bind through onPlace");
+                return;
+            }
+            ArmamentCoordinator.tick(core);
+            if (!WalkerEquipmentRules.hasAuxiliaryLock(core)
+                    || access.getCombatWalkerState().cpu() != 10.0D
+                    || access.getCombatWalkerState().powerGrid() != 4.0D) {
+                h.fail("two real hull controller blocks must reserve 10 CPU / 4 PG: cpu="
+                        + access.getCombatWalkerState().cpu() + " pg="
+                        + access.getCombatWalkerState().powerGrid());
+                return;
+            }
+            BlockPos auxiliaryPos = equipment.position(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
+            level.setBlockAndUpdate(radarPos, Blocks.AIR.defaultBlockState());
+            ArmamentCoordinator.tick(core);
+            if (WalkerEquipmentRules.hasRadar(core) || !WalkerEquipmentRules.hasAuxiliaryLock(core)
+                    || equipment.position(WalkerEquipmentSlot.RADAR_CONTROLLER) != null
+                    || access.getCombatWalkerState().cpu() != 5.0D
+                    || access.getCombatWalkerState().powerGrid() != 2.0D) {
+                h.fail("breaking the real hull radar controller block did not clear its binding or release 5/2");
+                return;
+            }
+            if (auxiliaryPos == null) {
+                h.fail("auxiliary lock controller block position missing on real hull");
+                return;
+            }
+            level.setBlockAndUpdate(auxiliaryPos, Blocks.AIR.defaultBlockState());
+            ArmamentCoordinator.tick(core);
+            if (!WalkerEquipmentRules.resolve(core).isEmpty()
+                    || access.getCombatWalkerState().cpu() != 0.0D
+                    || access.getCombatWalkerState().powerGrid() != 0.0D) {
+                h.fail("breaking the real hull auxiliary controller block did not release all load");
+                return;
+            }
+            ArmamentCoordinator.release(core);
+            h.succeed();
+        });
+    }
+
+    private static BlockPos giantPad(ServerLevel level, int slot) {
+        BlockPos pad = new BlockPos(slot * 96, 100, 0);
+        for (int cx = pad.getX() - 40 >> 4; cx <= pad.getX() + 40 >> 4; cx++) {
+            for (int cz = pad.getZ() - 40 >> 4; cz <= pad.getZ() + 130 >> 4; cz++) {
+                level.setChunkForced(cx, cz, true);
+            }
         }
-        var radarSlot = menu.slots.get(CombatWalkerControllerMenu.RADAR_SLOT);
-        var auxiliarySlot = menu.slots.get(CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT);
-        ItemStack radar = new ItemStack(ModRegistry.RADAR_CONTROLLER.get());
-        ItemStack auxiliary = new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get());
-        ItemStack smg = new ItemStack(ModRegistry.TRAINING_SMG.get());
-        if (!radarSlot.mayPlace(radar) || radarSlot.mayPlace(auxiliary) || radarSlot.mayPlace(smg)
-                || !auxiliarySlot.mayPlace(auxiliary) || auxiliarySlot.mayPlace(radar)
-                || auxiliarySlot.mayPlace(smg)
-                || radarSlot.getMaxStackSize() != 1 || auxiliarySlot.getMaxStackSize() != 1) {
-            h.fail("equipment slots must accept only their matching controller, one item each");
-            return;
+        for (int x = -20; x < 20; x++) {
+            for (int z = -20; z < 160; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y < 42; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
         }
-        radarSlot.set(radar);
-        auxiliarySlot.set(auxiliary);
-        if (!WalkerEquipmentRules.hasRadar(access) || !WalkerEquipmentRules.hasAuxiliaryLock(access)
-                || !radarSlot.getItem().is(ModRegistry.RADAR_CONTROLLER.get())
-                || !auxiliarySlot.getItem().is(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get())) {
-            h.fail("server equipment slots did not persist into walker equipment state");
-            return;
+        return pad;
+    }
+
+    @Nullable
+    private static SubLevel findWalker(GameTestHelper h, BlockPos pad) {
+        BoundingBox3d box = new BoundingBox3d(pad.getX() - 30, pad.getY() - 4, pad.getZ() - 30,
+                pad.getX() + 30, pad.getY() + 40, pad.getZ() + 140);
+        for (SubLevel sub : Sable.HELPER.getAllIntersecting(h.getLevel(), box)) {
+            if (WalkerTracker.coreOf(sub) != null) {
+                return sub;
+            }
         }
-        // Shift-clicking an equipped controller back to the player clears the
-        // walker slot; shift-clicking a matching inventory item fills it again.
-        menu.quickMoveStack(player, CombatWalkerControllerMenu.RADAR_SLOT);
-        if (WalkerEquipmentRules.hasRadar(access) || !radarSlot.getItem().isEmpty()) {
-            h.fail("shift-click from the radar equipment slot did not remove and return it");
-            return;
-        }
-        menu.quickMoveStack(player, CombatWalkerControllerMenu.AUXILIARY_LOCK_SLOT);
-        if (WalkerEquipmentRules.hasAuxiliaryLock(access) || !auxiliarySlot.getItem().isEmpty()) {
-            h.fail("shift-click from the auxiliary equipment slot did not remove and return it");
-            return;
-        }
-        player.getInventory().setItem(0, new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()));
-        menu.quickMoveStack(player, CombatWalkerControllerMenu.PLAYER_SLOT_START + 27);
-        if (!WalkerEquipmentRules.hasAuxiliaryLock(access)
-                || !auxiliarySlot.getItem().is(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get())
-                || WalkerEquipmentRules.hasRadar(access)) {
-            h.fail("quick-move did not route the auxiliary lock controller into its matching slot only");
-            return;
-        }
-        h.succeed();
+        return null;
+    }
+
+    @Nullable
+    private static WalkerCoreBlockEntity coreAt(ServerLevel level, SubLevel sub) {
+        BlockPos pos = WalkerTracker.coreOf(sub);
+        return pos != null ? WalkerCoreBlockEntity.at(level, pos) : null;
     }
 }

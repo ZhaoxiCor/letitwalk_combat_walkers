@@ -27,16 +27,13 @@ import org.jetbrains.annotations.Nullable;
  * live combat stats plus construction-mode and pose-config flags. The server
  * refreshes these fields every tick and pushes changes to the client menu.
  *
- * <p>Slot 0 is the installed core, slots 1 and 2 are the radar controller and
- * auxiliary lock controller equipment slots, and slots 3..38 are the player's
- * main inventory and hotbar. Every installed item is persisted on the walker.</p>
+ * <p>Slot 0 is the walker core storage slot used by the "Walker Core" page; it
+ * is backed by the installed core persisted on the walker itself. Slots 1..36
+ * are the player's main inventory and hotbar.</p>
  */
 public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     public static final int CORE_SLOT = 0;
-    public static final int RADAR_SLOT = 1;
-    public static final int AUXILIARY_LOCK_SLOT = 2;
-    public static final int EQUIPMENT_SLOT_COUNT = 2;
-    public static final int PLAYER_SLOT_START = 3;
+    public static final int PLAYER_SLOT_START = 1;
     public static final int PLAYER_MAIN_COUNT = 27;
     public static final int PLAYER_HOTBAR_COUNT = 9;
     public static final int TOTAL_SLOTS = PLAYER_SLOT_START + PLAYER_MAIN_COUNT + PLAYER_HOTBAR_COUNT;
@@ -44,10 +41,6 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     // Logical GUI coordinates shared with CombatWalkerControllerScreen.
     public static final int CORE_SLOT_X = 48;
     public static final int CORE_SLOT_Y = 100;
-    public static final int RADAR_SLOT_X = 38;
-    public static final int RADAR_SLOT_Y = 76;
-    public static final int AUXILIARY_LOCK_SLOT_X = 276;
-    public static final int AUXILIARY_LOCK_SLOT_Y = 76;
     public static final int PLAYER_SLOT_X = 179;
     public static final int PLAYER_MAIN_Y = 140;
     public static final int PLAYER_HOTBAR_Y = 198;
@@ -122,18 +115,10 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
     }
 
     private void addSlots(Inventory inv) {
-        boolean clientSide = inv.player.level().isClientSide;
-        Container coreContainer = clientSide
+        Container coreContainer = inv.player.level().isClientSide
                 ? new SimpleContainer(1)
                 : new InstalledCoreContainer();
-        Container equipmentContainer = clientSide
-                ? new SimpleContainer(EQUIPMENT_SLOT_COUNT)
-                : new InstalledEquipmentContainer();
         addSlot(new CoreSlot(coreContainer, CORE_SLOT_X, CORE_SLOT_Y));
-        addSlot(new EquipmentSlot(equipmentContainer, WalkerEquipmentSlot.RADAR_CONTROLLER,
-                RADAR_SLOT_X, RADAR_SLOT_Y));
-        addSlot(new EquipmentSlot(equipmentContainer, WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
-                AUXILIARY_LOCK_SLOT_X, AUXILIARY_LOCK_SLOT_Y));
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 addSlot(new Slot(inv, 9 + row * 9 + col,
@@ -373,21 +358,16 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         }
         ItemStack stack = slot.getItem();
         ItemStack copy = stack.copy();
-        if (index < PLAYER_SLOT_START) {
+        if (index == CORE_SLOT) {
             if (!moveItemStackTo(stack, PLAYER_SLOT_START, TOTAL_SLOTS, true)) {
                 return ItemStack.EMPTY;
             }
         } else {
-            boolean movedToWalkerSlot = false;
+            boolean movedToCore = false;
             if (stack.getItem() instanceof CombatWalkerCoreItem && !this.slots.get(CORE_SLOT).hasItem()) {
-                movedToWalkerSlot = moveItemStackTo(stack, CORE_SLOT, CORE_SLOT + 1, false);
-            } else if (stack.getItem() instanceof WalkerEquipmentItem equipment) {
-                int target = equipmentSlotIndex(equipment.slot());
-                if (!this.slots.get(target).hasItem()) {
-                    movedToWalkerSlot = moveItemStackTo(stack, target, target + 1, false);
-                }
+                movedToCore = moveItemStackTo(stack, CORE_SLOT, CORE_SLOT + 1, false);
             }
-            if (!movedToWalkerSlot) {
+            if (!movedToCore) {
                 int mainEnd = PLAYER_SLOT_START + PLAYER_MAIN_COUNT;
                 if (index < mainEnd) {
                     if (!moveItemStackTo(stack, mainEnd, TOTAL_SLOTS, false)) {
@@ -410,13 +390,6 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         return copy;
     }
 
-    private static int equipmentSlotIndex(WalkerEquipmentSlot slot) {
-        return switch (slot) {
-            case RADAR_CONTROLLER -> RADAR_SLOT;
-            case AUXILIARY_LOCK_CONTROLLER -> AUXILIARY_LOCK_SLOT;
-        };
-    }
-
     @Nullable
     private CombatWalkerAccess installedCoreAccess() {
         return cachedCore instanceof CombatWalkerAccess access && access.isCombatWalker() ? access : null;
@@ -434,29 +407,6 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
         @Override
         public boolean mayPlace(ItemStack stack) {
             return stack.getItem() instanceof CombatWalkerCoreItem;
-        }
-
-        @Override
-        public int getMaxStackSize() {
-            return 1;
-        }
-    }
-
-    /**
-     * Dedicated equipment slot accepting only the controller item matching its
-     * slot kind.
-     */
-    private class EquipmentSlot extends Slot {
-        private final WalkerEquipmentSlot equipment;
-
-        private EquipmentSlot(Container container, WalkerEquipmentSlot equipment, int x, int y) {
-            super(container, equipment.containerIndex(), x, y);
-            this.equipment = equipment;
-        }
-
-        @Override
-        public boolean mayPlace(ItemStack stack) {
-            return stack.getItem() instanceof WalkerEquipmentItem item && item.slot() == this.equipment;
         }
 
         @Override
@@ -541,110 +491,6 @@ public class CombatWalkerControllerMenu extends AbstractContainerMenu {
             if (access != null && !access.getInstalledCore().isEmpty()) {
                 access.setInstalledCore(ItemStack.EMPTY);
             }
-        }
-    }
-
-    /**
-     * Server-side two-slot equipment container backed by the walker core's
-     * persistent {@link WalkerEquipmentState}.
-     */
-    private class InstalledEquipmentContainer implements Container {
-        @Override
-        public int getContainerSize() {
-            return EQUIPMENT_SLOT_COUNT;
-        }
-
-        @Override
-        public boolean isEmpty() {
-            CombatWalkerAccess access = installedCoreAccess();
-            WalkerEquipmentState equipment = access == null ? null : access.getEquipmentState();
-            return equipment == null || equipment.isEmpty();
-        }
-
-        @Override
-        public ItemStack getItem(int index) {
-            WalkerEquipmentSlot slot = slotAt(index);
-            CombatWalkerAccess access = installedCoreAccess();
-            WalkerEquipmentState equipment = access == null ? null : access.getEquipmentState();
-            return slot == null || equipment == null ? ItemStack.EMPTY : equipment.get(slot);
-        }
-
-        @Override
-        public ItemStack removeItem(int index, int amount) {
-            WalkerEquipmentSlot slot = slotAt(index);
-            CombatWalkerAccess access = installedCoreAccess();
-            WalkerEquipmentState equipment = access == null ? null : access.getEquipmentState();
-            if (slot == null || equipment == null || amount <= 0) {
-                return ItemStack.EMPTY;
-            }
-            ItemStack current = equipment.get(slot);
-            if (current.isEmpty()) {
-                return ItemStack.EMPTY;
-            }
-            ItemStack taken = current.split(Math.min(amount, current.getCount()));
-            equipment.set(slot, current);
-            return taken;
-        }
-
-        @Override
-        public ItemStack removeItemNoUpdate(int index) {
-            WalkerEquipmentSlot slot = slotAt(index);
-            CombatWalkerAccess access = installedCoreAccess();
-            WalkerEquipmentState equipment = access == null ? null : access.getEquipmentState();
-            if (slot == null || equipment == null) {
-                return ItemStack.EMPTY;
-            }
-            ItemStack current = equipment.get(slot);
-            if (!current.isEmpty()) {
-                equipment.set(slot, ItemStack.EMPTY);
-            }
-            return current;
-        }
-
-        @Override
-        public void setItem(int index, ItemStack stack) {
-            WalkerEquipmentSlot slot = slotAt(index);
-            CombatWalkerAccess access = installedCoreAccess();
-            if (slot == null || access == null) {
-                return;
-            }
-            WalkerEquipmentState equipment = access.getOrCreateEquipmentState();
-            if (equipment != null) {
-                equipment.set(slot, stack);
-            }
-        }
-
-        @Override
-        public void setChanged() {
-            if (cachedCore != null) {
-                cachedCore.setChanged();
-            }
-        }
-
-        @Override
-        public boolean stillValid(Player player) {
-            return true;
-        }
-
-        @Override
-        public void clearContent() {
-            CombatWalkerAccess access = installedCoreAccess();
-            WalkerEquipmentState equipment = access == null ? null : access.getEquipmentState();
-            if (equipment != null) {
-                for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
-                    equipment.set(slot, ItemStack.EMPTY);
-                }
-            }
-        }
-
-        @Nullable
-        private WalkerEquipmentSlot slotAt(int index) {
-            for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
-                if (slot.containerIndex() == index) {
-                    return slot;
-                }
-            }
-            return null;
         }
     }
 }

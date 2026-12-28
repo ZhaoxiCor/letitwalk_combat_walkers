@@ -183,7 +183,7 @@ public final class PilotAuthority {
             pilot.access().bindAuthenticatedPilot(player, now);
         }
         pilot.access().setPilotAimInput(eye, direction, player.getUUID(), now);
-        CombatWalkerAimPayload.applyAim(pilot.chair(), pilot.access(), hasTarget,
+        CombatWalkerAimPayload.applyAim(pilot.chair(), pilot.core(), pilot.access(), hasTarget,
                 aimPoint == null ? Vec3.ZERO : aimPoint, now);
         return true;
     }
@@ -223,7 +223,7 @@ public final class PilotAuthority {
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
         CombatWalkerAccess access = core instanceof CombatWalkerAccess combatAccess
                 && combatAccess.isCombatWalker() ? combatAccess : null;
-        if (aimAssistEnabled && !WalkerEquipmentRules.hasAuxiliaryLock(access)) {
+        if (aimAssistEnabled && !WalkerEquipmentRules.hasAuxiliaryLock(core)) {
             chair.setAimAssistEnabled(false);
             if (access != null) {
                 access.setAssistAimEnabled(false);
@@ -258,7 +258,7 @@ public final class PilotAuthority {
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
             return false;
         }
-        if (!WalkerEquipmentRules.hasRadar(access)) {
+        if (!WalkerEquipmentRules.hasRadar(core)) {
             sendActionBar(player, Component.translatable(
                     "message.letitwalk_combat_walkers.radar.requires_controller"));
             return false;

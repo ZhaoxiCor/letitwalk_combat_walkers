@@ -18,6 +18,7 @@ import com.combatwalkers.content.WalkerFirearm;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.content.WalkerEquipmentSlot;
+import com.combatwalkers.gametest.WalkerEquipmentTestSupport;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -416,8 +417,8 @@ public final class AssistAimGameTests {
             h.fail("walker without auxiliary lock controller must not enable or publish assist aim");
             return;
         }
-        if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER,
-                new ItemStack(ModRegistry.AUXILIARY_LOCK_CONTROLLER.get()))) {
+        if (!WalkerEquipmentTestSupport.install(level, core, access,
+                WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER)) {
             h.fail("could not install auxiliary lock controller for coordinator assist test");
             return;
         }
@@ -452,7 +453,8 @@ public final class AssistAimGameTests {
             h.fail("disarmed coordinator kept publishing an assist target");
             return;
         }
-        access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER, ItemStack.EMPTY);
+        WalkerEquipmentTestSupport.remove(level, core, access,
+                WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
         access.setFireControlArmed(true);
         access.setAssistAimEnabled(true);
         access.setPilotAimInput(origin, look, null, now);

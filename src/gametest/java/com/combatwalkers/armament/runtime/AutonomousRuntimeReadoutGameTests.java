@@ -18,6 +18,7 @@ import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
+import com.combatwalkers.gametest.WalkerEquipmentTestSupport;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
@@ -108,8 +109,8 @@ public final class AutonomousRuntimeReadoutGameTests {
         CombatWalkerAccess access = (CombatWalkerAccess) core;
         if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
                 || access.getCombatWalkerState() == null
-                || !access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
-                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
+                || !WalkerEquipmentTestSupport.install(level, core, access,
+                WalkerEquipmentSlot.RADAR_CONTROLLER)) {
             h.fail("could not prepare combat walker core for autonomous runtime readout test");
             return;
         }

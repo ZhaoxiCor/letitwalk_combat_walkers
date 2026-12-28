@@ -126,8 +126,8 @@ public final class AutonomousRealMountGameTests {
                 h.fail("weapon state missing for autonomous real-mount test");
                 return;
             }
-            if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
-                    new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
+            if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                    WalkerEquipmentSlot.RADAR_CONTROLLER)) {
                 h.fail("could not install radar controller for autonomous real-mount test");
                 return;
             }
@@ -1053,8 +1053,8 @@ public final class AutonomousRealMountGameTests {
             h.fail("weapon state missing for autonomous real-mount test");
             return null;
         }
-        if (!access.getOrCreateEquipmentState().set(WalkerEquipmentSlot.RADAR_CONTROLLER,
-                new ItemStack(ModRegistry.RADAR_CONTROLLER.get()))) {
+        if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                WalkerEquipmentSlot.RADAR_CONTROLLER)) {
             h.fail("could not install radar controller for autonomous real-mount rig");
             return null;
         }
