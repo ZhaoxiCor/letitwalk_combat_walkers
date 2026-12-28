@@ -8,6 +8,7 @@ import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.ChairInputAccess;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.content.WalkerWeaponState;
@@ -50,7 +51,7 @@ import java.util.UUID;
  * effective keys/drive/turn are merged instead of last-writer-wins.
  */
 @Mixin(WalkerCoreBlockEntity.class)
-public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, CombatWalkerAccess {
+public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, CombatWalkerAccess, ChairInputAccess {
     @Unique
     private static final String CBW_TORSO_HEIGHT_STABILIZED_TAG = "cbwTorsoHeightStabilized";
     @Unique
@@ -132,6 +133,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private static final int CBW_GEAR_BITS = 7 << 8;
     @Unique
     private static final int CBW_LATCH_BIT = 524288;
+    // Left/right changes from steering to drive only in crab mode.
+    @Unique
+    private static final int CBW_DRIVE_KEYS = 0x03;
+    @Unique
+    private static final int CBW_TURN_KEYS = 0x0C;
+    @Unique
+    private static final int CBW_CRAB_BIT = 1 << 18;
     @Unique
     private static final int CBW_LATCH_MASK = 263951;
     @Unique
@@ -165,6 +173,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private double cbw$analogTurn;
     @Unique
+    private int cbw$analogLatchedInput;
+    @Unique
     private boolean cbw$inAnalogCall;
 
     @Inject(method = "receiveAnalog", at = @At("HEAD"))
@@ -175,6 +185,9 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "receiveAnalog", at = @At("RETURN"))
     private void cbw$afterAnalog(int keys, double drive, double turn, long time, CallbackInfo ci) {
         cbw$inAnalogCall = false;
+        // At RETURN the upstream implementation has clamped both axes.
+        cbw$analogDrive = Double.isFinite(analogDrive) ? analogDrive : 0.0;
+        cbw$analogTurn = Double.isFinite(analogTurn) ? analogTurn : 0.0;
         cbw$applyMerged(time);
     }
 
@@ -184,6 +197,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         int effective = cbw$clampRequestedGear(latched ? keys & CBW_LATCH_MASK : keys);
         latchedInput = latched ? effective : 0;
         if (cbw$inAnalogCall) {
+            cbw$analogLatchedInput = latched ? effective : 0;
             cbw$analogKeys = effective;
             cbw$analogTime = time;
             cbw$analogActive = true;
@@ -210,6 +224,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
         if (!cbw$directActive && !cbw$analogActive) {
             input = latchedInput;
+            analogDrive = 0.0;
+            analogTurn = 0.0;
             return;
         }
         int direct = cbw$directActive ? cbw$directKeys : 0;
@@ -226,9 +242,28 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             gearBits = analog & CBW_GEAR_BITS;
         }
         input = cbw$clampRequestedGear(merged | gearBits);
-        analogDrive = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogDrive : 0.0);
-        analogTurn = Math.max(cbw$directActive ? 1.0 : 0.0, cbw$analogActive ? cbw$analogTurn : 0.0);
+        boolean crab = (input & CBW_CRAB_BIT) != 0;
+        boolean lateral = (direct & CBW_TURN_KEYS) != 0;
+        boolean drive = (direct & CBW_DRIVE_KEYS) != 0 || (crab && lateral);
+        analogDrive = drive ? 1.0 : cbw$analogActive ? cbw$analogDrive : 0.0;
+        analogTurn = !crab && lateral ? 1.0 : cbw$analogActive ? cbw$analogTurn : 0.0;
         lastInputTime = now;
+    }
+
+    @Override
+    @Unique
+    public void clearChairInput() {
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        self.receiveLean(0.0D, 0.0D);
+        self.receiveLimb(0, 0, 0);
+        self.mouseTurn = 0.0D;
+        self.mouseTurnRate = 0.0D;
+        self.mouseTurnTicks = 0;
+        cbw$directActive = false;
+        cbw$directKeys = 0;
+        cbw$directTime = Long.MIN_VALUE;
+        latchedInput = cbw$analogLatchedInput;
+        cbw$applyMerged(cbw$currentGameTime());
     }
 
     @Override
@@ -543,6 +578,10 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             clearFireHeld();
             clearAimTarget();
             clearAssistAim();
+            cbw$pilotAimOrigin = null;
+            cbw$pilotAimDirection = null;
+            cbw$pilotAimPlayer = null;
+            cbw$pilotAimTime = Long.MIN_VALUE;
             cbw$authenticatedPilot = null;
             cbw$authenticatedPilotTime = Long.MIN_VALUE;
         }

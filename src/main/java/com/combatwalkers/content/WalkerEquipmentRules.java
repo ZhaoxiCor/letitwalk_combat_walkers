@@ -83,6 +83,19 @@ public final class WalkerEquipmentRules {
         return has(core, WalkerEquipmentSlot.RADAR_CONTROLLER);
     }
 
+    /** An unloaded part on a known walker still occupies its slot, but supplies no capability. */
+    static boolean slotOccupied(WalkerCoreBlockEntity core, WalkerEquipmentSlot slot) {
+        if (!(core instanceof CombatWalkerAccess access) || !(core.getLevel() instanceof ServerLevel level)) {
+            return false;
+        }
+        WalkerEquipmentState equipment = access.getEquipmentState();
+        BlockPos cached = equipment == null ? null : equipment.position(slot);
+        if (cached != null && !level.isLoaded(cached)) {
+            return WalkerWeaponSystem.isOwnWalkerBlock(core, level, cached);
+        }
+        return resolveSlot(level, core, equipment, slot) != null;
+    }
+
     public static boolean hasAuxiliaryLock(@Nullable WalkerCoreBlockEntity core) {
         return has(core, WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
     }
@@ -108,15 +121,14 @@ public final class WalkerEquipmentRules {
     /** Core-addressed binding used after placement has resolved its walker. */
     public static void bindPlaced(WalkerCoreBlockEntity core, BlockPos pos, WalkerEquipmentSlot slot) {
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()
-                || !(core.getLevel() instanceof ServerLevel server)) {
+                || !(core.getLevel() instanceof ServerLevel)) {
             return;
         }
         WalkerEquipmentState equipment = access.getOrCreateEquipmentState();
         if (equipment == null) {
             return;
         }
-        BlockPos existing = equipment.position(slot);
-        if (existing != null && isValidInstalledBlock(server, core, existing, slot)) {
+        if (slotOccupied(core, slot)) {
             return;
         }
         if (equipment.setPosition(slot, pos)) {
@@ -153,10 +165,14 @@ public final class WalkerEquipmentRules {
             return null;
         }
         BlockPos cached = equipment.position(slot);
-        if (cached != null && isValidInstalledBlock(level, core, cached, slot)) {
+        // A missing chunk is not evidence that the controller was removed.
+        if (cached == null || !level.isLoaded(cached)) {
+            return null;
+        }
+        if (isValidInstalledBlock(level, core, cached, slot)) {
             return cached;
         }
-        if (cached != null && equipment.setPosition(slot, null)) {
+        if (equipment.setPosition(slot, null)) {
             core.setChanged();
         }
         return null;
@@ -164,8 +180,7 @@ public final class WalkerEquipmentRules {
 
     private static boolean isValidInstalledBlock(ServerLevel level, WalkerCoreBlockEntity core,
                                                  BlockPos pos, WalkerEquipmentSlot slot) {
-        if (!level.isLoaded(pos)
-                || !(level.getBlockState(pos).getBlock() instanceof CombatWalkerEquipmentBlock block)
+        if (!(level.getBlockState(pos).getBlock() instanceof CombatWalkerEquipmentBlock block)
                 || block.slot() != slot) {
             return false;
         }

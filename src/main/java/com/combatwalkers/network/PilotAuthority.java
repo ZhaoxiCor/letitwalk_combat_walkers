@@ -74,12 +74,23 @@ public final class PilotAuthority {
     }
 
     /**
-     * Verifies only the seated-chair relationship. Used by chair settings that
-     * remain editable while the chair has no linked walker yet.
+     * An unlinked chair can still be configured. On a linked walker only the
+     * first seated pilot may start a HUD session or change chair controls.
      */
     @Nullable
     public static ControlChairBlockEntity requireSeatedChair(ServerLevel level, ServerPlayer player,
                                                              @Nullable BlockPos chairPos) {
+        ControlChairBlockEntity chair = seatedChair(level, player, chairPos);
+        if (chair == null) {
+            return null;
+        }
+        WalkerCoreBlockEntity core = chair.resolveWalker(level);
+        return core == null || PilotQueue.isDriver(player, core) ? chair : null;
+    }
+
+    /** Physical seat validation for queue maintenance, independent of driver rank. */
+    @Nullable
+    static ControlChairBlockEntity seatedChair(ServerLevel level, ServerPlayer player, @Nullable BlockPos chairPos) {
         if (level == null || player == null || chairPos == null
                 || player.level() != level || player.isRemoved() || !player.isAlive() || player.isSpectator()) {
             return null;
@@ -93,11 +104,19 @@ public final class PilotAuthority {
                 Vec3.atCenterOf(chairPos)) > MAX_CHAIR_DISTANCE_SQR) {
             return null;
         }
-        if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)
+        if (!level.hasChunkAt(chairPos) || !(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)
                 || !chair.canPlayerUse(player)) {
             return null;
         }
         return chair;
+    }
+
+    /** Also guards the upstream movement packet, which otherwise bypasses fire control. */
+    public static boolean canDriveChair(ServerPlayer player, BlockPos pos) {
+        ServerLevel level = player.serverLevel();
+        ControlChairBlockEntity chair = seatedChair(level, player, pos);
+        WalkerCoreBlockEntity core = chair == null ? null : chair.resolveWalker(level);
+        return core != null && PilotQueue.isDriver(player, core);
     }
 
     /**
@@ -108,12 +127,13 @@ public final class PilotAuthority {
     @Nullable
     public static SeatedPilot requireSeatedPilot(ServerLevel level, ServerPlayer player,
                                                  @Nullable BlockPos chairPos) {
-        ControlChairBlockEntity chair = requireSeatedChair(level, player, chairPos);
+        ControlChairBlockEntity chair = seatedChair(level, player, chairPos);
         if (chair == null) {
             return null;
         }
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
-        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
+        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()
+                || !PilotQueue.isDriver(player, core)) {
             return null;
         }
         return new SeatedPilot(chair, core, access);
@@ -202,10 +222,6 @@ public final class PilotAuthority {
         WalkerCoreBlockEntity core = CombatWalkerAimPayload.resolveChairWalker(level, chair);
         if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
             access.setFireControlArmed(fireControlUnlocked);
-            if (!fireControlUnlocked) {
-                access.clearAimTarget();
-                access.clearFireHeld();
-            }
         }
         return true;
     }
@@ -341,6 +357,15 @@ public final class PilotAuthority {
         return true;
     }
 
+    /** Release the exact seat's inputs even if its block or link has already gone away. */
+    public static void onSeatDismount(ServerPlayer player, ServerLevel oldLevel, BlockPos chairPos, UUID seatId) {
+        UUID playerId = player.getUUID();
+        PilotQueue.leave(playerId, seatId);
+        ChairFaceSignals.clear(oldLevel, new ChairFaceSignals.Owner(playerId, chairPos));
+        ChairRedstoneChannels.clear(oldLevel, new ChairRedstoneChannels.Owner(playerId, chairPos));
+        PilotHudSession.endForSeat(playerId, chairPos);
+    }
+
     /**
      * Applies wireless redstone outputs for the seated pilot. The request is
      * bounded, de-duplicated and every surviving pair contains only live,
@@ -382,11 +407,13 @@ public final class PilotAuthority {
     /** Drops the token bucket when a player disconnects. */
     public static void clearPlayer(UUID playerId) {
         REQUEST_BUCKETS.remove(playerId);
+        PilotQueue.leave(playerId, null);
     }
 
     /** Drops all per-player buckets when the server stops. */
     public static void clearAll() {
         REQUEST_BUCKETS.clear();
+        PilotQueue.clear();
     }
 
     @Nullable

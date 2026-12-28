@@ -37,7 +37,8 @@ public class CombatWalkerControllerItem extends BlockItem {
             }
             return InteractionResult.FAIL;
         }
-        if (core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+        boolean wasCombatWalker = core instanceof CombatWalkerAccess access && access.isCombatWalker();
+        if (wasCombatWalker && CombatWalkerControllerBlock.hasMainController(level, core)) {
             if (player != null && !level.isClientSide) {
                 player.displayClientMessage(
                         Component.translatable("message.letitwalk_combat_walkers.controller_already_combat"), true);
@@ -49,7 +50,7 @@ public class CombatWalkerControllerItem extends BlockItem {
         if (result.consumesAction() && core instanceof CombatWalkerAccess access) {
             // onPlace may already have converted; convertToCombatWalker is idempotent.
             access.convertToCombatWalker();
-            if (player != null && !level.isClientSide && access.isCombatWalker()) {
+            if (!wasCombatWalker && player != null && !level.isClientSide && access.isCombatWalker()) {
                 player.displayClientMessage(
                         Component.translatable("message.letitwalk_combat_walkers.controller_converted"), false);
             }

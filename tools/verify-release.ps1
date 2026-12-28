@@ -23,8 +23,12 @@ function Invoke-GradleTask {
 Push-Location $root
 try {
     Invoke-GradleTask @("fetchDependencies", "verifyDependencies")
-    Invoke-GradleTask @("clean", "build")
+    Invoke-GradleTask @("clean", "build", "writeReleaseJarPath")
     New-Item -ItemType Directory -Path $reportRoot -Force | Out-Null
+    $jar = (Get-Content -LiteralPath (Join-Path $reportRoot "release-jar.txt") -Raw -Encoding UTF8).Trim()
+    if (-not (Test-Path -LiteralPath $jar -PathType Leaf)) {
+        throw "Gradle did not produce the expected release JAR: $jar"
+    }
 
     $expected = $null
     for ($i = 1; $i -le $Runs; $i++) {
@@ -50,7 +54,6 @@ try {
         Copy-Item -LiteralPath $log -Destination (Join-Path $reportRoot "gametest-run-$i.log") -Force
     }
 
-    $jar = Join-Path $root "build\libs\letitwalk_combat_walkers-0.0.43.jar"
     $hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash
     $summary = [ordered]@{
         timestamp = (Get-Date).ToString("o")

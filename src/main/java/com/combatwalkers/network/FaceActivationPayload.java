@@ -71,7 +71,7 @@ public record FaceActivationPayload(BlockPos chairPos, List<FaceRef> faces) impl
     }
 
     public static boolean isValidWalkerFace(ServerLevel level, ControlChairBlockEntity chair, BlockPos pos) {
-        if (level.getBlockState(pos).isAir()) {
+        if (!level.hasChunkAt(pos) || level.getBlockState(pos).isAir()) {
             return false;
         }
         SubLevel target = Sable.HELPER.getContaining(level, pos);
@@ -80,8 +80,8 @@ public record FaceActivationPayload(BlockPos chairPos, List<FaceRef> faces) impl
         }
         SubLevel root = Sable.HELPER.getContaining(level, chair.getBlockPos());
         if (root == null && chair.linkedWalker != null) {
-            WalkerCoreBlockEntity core = WalkerCoreBlockEntity.linked(level.getServer(), chair.linkedWalker);
-            if (core != null && !core.isRemoved()) {
+            WalkerCoreBlockEntity core = chair.resolveWalker(level);
+            if (core != null) {
                 root = Sable.HELPER.getContaining(level, core.getBlockPos());
             }
         }

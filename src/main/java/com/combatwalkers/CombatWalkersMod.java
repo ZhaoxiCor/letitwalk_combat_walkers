@@ -29,6 +29,7 @@ import com.combatwalkers.network.FaceActivationPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
 import com.combatwalkers.network.PilotAuthority;
 import com.combatwalkers.network.PilotHudSession;
+import com.combatwalkers.network.PilotQueue;
 import com.combatwalkers.network.PilotSessionPayload;
 import com.combatwalkers.network.RedstoneChannelPayload;
 import com.combatwalkers.network.WeaponProxyLayoutPayload;
@@ -78,6 +79,7 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Pre event) -> PilotQueue.tick());
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onReload);
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
@@ -144,11 +146,13 @@ public final class CombatWalkersMod {
 
     private static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
+            PilotQueue.unload(level);
             ArmamentCoordinator.releaseLevel(level);
         }
     }
 
     private static void onServerTick(ServerTickEvent.Post event) {
+        ChairFaceSignals.tick();
         ChairRedstoneChannels.tick();
     }
 

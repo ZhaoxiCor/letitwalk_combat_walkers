@@ -1,5 +1,6 @@
 package com.combatwalkers.content;
 
+import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -24,6 +25,38 @@ import java.util.List;
  */
 public final class WalkerWeaponRefund {
     private WalkerWeaponRefund() {
+    }
+
+    static boolean returnHand(ServerPlayer player, ServerLevel level, WalkerCoreBlockEntity core,
+                              WalkerWeaponState state, BlockPos hand, @Nullable BlockPos proxy) {
+        List<ItemStack> contents = state.takeHandContents(hand);
+        if (contents.isEmpty()) {
+            return false;
+        }
+        core.setChanged();
+        returnToPlayerOrWorld(player, level, proxy, contents);
+        return true;
+    }
+
+    /** Explicit recovery for old saves and hands removed by non-player edits. */
+    static int recoverDetachedHands(ServerPlayer player, ServerLevel level, WalkerCoreBlockEntity core,
+                                    WalkerWeaponState state, BlockPos proxy) {
+        List<BlockPos> active = WalkerWeaponSystem.liveHands(core);
+        int recovered = 0;
+        for (BlockPos pos : state.handPositions()) {
+            if (active.contains(pos)) {
+                continue;
+            }
+            // A hand may be present but not currently assigned a left/right slot.
+            if (WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos)
+                    && (!level.isLoaded(pos) || level.getBlockState(pos).getBlock() instanceof WalkerHandBlock)) {
+                continue;
+            }
+            if (returnHand(player, level, core, state, pos, proxy)) {
+                recovered++;
+            }
+        }
+        return recovered;
     }
 
     public static void returnToPlayerOrWorld(@Nullable ServerPlayer player, ServerLevel level,

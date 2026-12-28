@@ -115,3 +115,16 @@ tasks.named("runGameTestServer").configure {
 tasks.named("test").configure {
     useJUnitPlatform()
 }
+
+// The release script needs the exact primary artifact even if the version,
+// archive base name or additional classified jars change.
+tasks.register("writeReleaseJarPath") {
+    def archive = tasks.named("jar", Jar).flatMap { it.archiveFile }
+    def report = layout.buildDirectory.file("verification/release-jar.txt")
+    dependsOn tasks.named("jar")
+    inputs.property("archivePath", archive.map { it.asFile.absolutePath })
+    outputs.file(report)
+    doLast {
+        report.get().asFile.setText(archive.get().asFile.absolutePath, "UTF-8")
+    }
+}

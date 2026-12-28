@@ -67,6 +67,15 @@ public final class PilotHudSession {
         return true;
     }
 
+    /** Ends only the session belonging to a seat that has just ejected its rider. */
+    public static void endForSeat(UUID playerId, BlockPos chairPos) {
+        Active active = ACTIVE.get(playerId);
+        if (active != null && active.chairPos.equals(chairPos)) {
+            ACTIVE.remove(playerId);
+            invalidate(playerId);
+        }
+    }
+
     /**
      * Current server epoch for a live, still-valid session, or {@code 0} when
      * the player has no session, moved to another seat/dimension, died or the

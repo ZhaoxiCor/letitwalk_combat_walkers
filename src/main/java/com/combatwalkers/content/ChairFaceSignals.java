@@ -35,11 +35,25 @@ public final class ChairFaceSignals {
 
     private static final Map<ServerLevel, Map<Owner, Map<SignalFace, Integer>>> SOURCES = new WeakHashMap<>();
     private static final Map<ServerLevel, Map<SignalFace, Map<Owner, Integer>>> INDEX = new WeakHashMap<>();
+    private static final Map<ServerLevel, Map<Owner, Long>> EXPIRY = new WeakHashMap<>();
+    private static final int TIMEOUT_TICKS = 30;
 
     private ChairFaceSignals() {
     }
 
     public static void setActive(ServerLevel level, Owner owner, Map<SignalFace, Integer> faces) {
+        if (faces.isEmpty()) {
+            Map<Owner, Long> expiry = EXPIRY.get(level);
+            if (expiry != null) {
+                expiry.remove(owner);
+                if (expiry.isEmpty()) {
+                    EXPIRY.remove(level);
+                }
+            }
+        } else {
+            EXPIRY.computeIfAbsent(level, ignored -> new HashMap<>())
+                    .put(owner, level.getGameTime() + TIMEOUT_TICKS);
+        }
         Map<Owner, Map<SignalFace, Integer>> owners = SOURCES.computeIfAbsent(level, ignored -> new HashMap<>());
         Map<SignalFace, Integer> old = owners.getOrDefault(owner, Map.of());
         Map<SignalFace, Integer> next = faces.isEmpty() ? Map.of() : Map.copyOf(faces);
@@ -80,6 +94,25 @@ public final class ChairFaceSignals {
         }
         if (index.isEmpty()) {
             INDEX.remove(level);
+        }
+    }
+
+    /** Drops marked-face outputs whose client stopped refreshing its held set. */
+    public static void tick() {
+        if (EXPIRY.isEmpty()) {
+            return;
+        }
+        for (ServerLevel level : Set.copyOf(EXPIRY.keySet())) {
+            Map<Owner, Long> expiry = EXPIRY.get(level);
+            if (expiry == null) {
+                continue;
+            }
+            long now = level.getGameTime();
+            for (Map.Entry<Owner, Long> entry : Map.copyOf(expiry).entrySet()) {
+                if (entry.getValue() <= now) {
+                    clear(level, entry.getKey());
+                }
+            }
         }
     }
 
@@ -146,5 +179,6 @@ public final class ChairFaceSignals {
     public static void clearAll() {
         SOURCES.clear();
         INDEX.clear();
+        EXPIRY.clear();
     }
 }

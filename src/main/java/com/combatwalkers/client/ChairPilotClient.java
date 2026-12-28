@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
@@ -20,6 +21,7 @@ public final class ChairPilotClient {
     private static boolean exiting;
     private static boolean resumeSoundNextTick;
     private static BlockPos pilotedChair;
+    private static int waitingPosition;
 
     private ChairPilotClient() {
     }
@@ -39,6 +41,7 @@ public final class ChairPilotClient {
 
     private static void exitChair(Minecraft mc) {
         exiting = true;
+        waitingPosition = 0;
         piloting = false;
         pilotedChair = null;
         ChairPilotControl.stop();
@@ -56,6 +59,7 @@ public final class ChairPilotClient {
         LocalPlayer player = mc.player;
         if (player == null) {
             stopPiloting();
+            waitingPosition = 0;
             exiting = false;
             return;
         }
@@ -69,6 +73,17 @@ public final class ChairPilotClient {
                 exitChair(mc);
                 return;
             }
+            if (seat.pilotPosition() > 1) {
+                if (piloting) {
+                    stopPiloting();
+                }
+                if (waitingPosition != seat.pilotPosition() || player.tickCount % 40 == 0) {
+                    waitingPosition = seat.pilotPosition();
+                    player.displayClientMessage(Component.translatable(
+                            "message.letitwalk_combat_walkers.pilot.waiting", waitingPosition - 1), true);
+                }
+                return;
+            }
             BlockPos chair = seat.chairPos();
             if (chair == null || mc.screen != null) {
                 return;
@@ -77,12 +92,19 @@ public final class ChairPilotClient {
                 if (ChairPilotControl.isActive()) {
                     ChairPilotControl.stop();
                 }
-                ChairPilotControl.start(chair);
+                boolean promoted = waitingPosition > 1 && seat.pilotPosition() == 1;
+                ChairPilotControl.start(chair, promoted);
+                if (promoted) {
+                    player.displayClientMessage(Component.translatable(
+                            "message.letitwalk_combat_walkers.pilot.promoted"), true);
+                }
+                waitingPosition = 0;
                 piloting = true;
                 pilotedChair = chair;
             }
         } else {
             exiting = false;
+            waitingPosition = 0;
             stopPiloting();
         }
     }

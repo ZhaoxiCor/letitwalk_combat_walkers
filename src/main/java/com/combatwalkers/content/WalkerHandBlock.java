@@ -1,8 +1,12 @@
 package com.combatwalkers.content;
 
+import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.BuiltLegAssembler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -21,6 +25,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -107,6 +112,25 @@ public class WalkerHandBlock extends Block implements EntityBlock {
         if (!level.isClientSide && !movedByPiston && !state.is(newState.getBlock())) {
             BuiltLegAssembler.markEdited();
         }
+    }
+
+    @Override
+    public boolean onDestroyedByPlayer(BlockState state, Level level, BlockPos pos, Player player,
+                                       boolean willHarvest, FluidState fluid) {
+        // Resolve the owner before the arm is edited. Only a successful player
+        // removal can refund items. Sable moving a plot must not mint a copy.
+        WalkerCoreBlockEntity core = level instanceof ServerLevel
+                ? CombatWalkerControllerBlock.findWalkerCore(level, pos) : null;
+        boolean removed = super.onDestroyedByPlayer(state, level, pos, player, willHarvest, fluid);
+        if (removed && level instanceof ServerLevel server && player instanceof ServerPlayer recipient
+                && core instanceof CombatWalkerAccess access && access.isCombatWalker()) {
+            WalkerWeaponState weapons = access.getWeaponState();
+            if (weapons != null && weapons.handEntry(pos) != null) {
+                BlockPos proxy = WalkerWeaponSystem.resolveSupplyProxy(server, core, weapons);
+                WalkerWeaponRefund.returnHand(recipient, server, core, weapons, pos, proxy);
+            }
+        }
+        return removed;
     }
 
     @Nullable

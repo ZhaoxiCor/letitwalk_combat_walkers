@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.network.ControlChairConfigPayload;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -62,14 +63,10 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
     private final ControlChairMenu menu;
     @Nullable
     private KeyboardLayout.KeyDef selectedKey;
-    private boolean fireControlUnlocked;
-    private boolean lastMenuFireControlUnlocked;
 
     public ControlChairScreen(ControlChairMenu menu, Inventory inventory, Component title) {
         super(title);
         this.menu = menu;
-        this.fireControlUnlocked = menu.fireControlUnlocked();
-        this.lastMenuFireControlUnlocked = this.fireControlUnlocked;
     }
 
     @Override
@@ -105,10 +102,6 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         if (this.minecraft != null && this.minecraft.player != null && !this.menu.stillValid(this.minecraft.player)) {
             this.onClose();
             return;
-        }
-        if (this.menu.fireControlUnlocked() != this.lastMenuFireControlUnlocked) {
-            this.lastMenuFireControlUnlocked = this.menu.fireControlUnlocked();
-            this.fireControlUnlocked = this.lastMenuFireControlUnlocked;
         }
     }
 
@@ -254,14 +247,20 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
                 Component.translatable("gui.letitwalk_combat_walkers.chair.fire_control"),
                 x + 10, y + 12, 0.85F, 0xFFE4EDF8);
 
+        boolean seatedHere = isSeatedHere();
+        boolean editable = seatedHere && !isWaiting();
         boolean hovered = fireControlToggleHit(uiMouseX, uiMouseY);
-        int fill = fireControlUnlocked
+        boolean fireControlUnlocked = menu.fireControlUnlocked();
+        int fill = !editable ? 0xFF363E48 : fireControlUnlocked
                 ? (hovered ? 0xFF2E7D5B : 0xFF25634A)
                 : (hovered ? 0xFF6A3B3B : 0xFF553030);
-        int toggleBorder = fireControlUnlocked ? 0xFF6FE0A0 : 0xFFE07A7A;
+        int toggleBorder = !editable ? 0xFF687586 : fireControlUnlocked ? 0xFF6FE0A0 : 0xFFE07A7A;
         drawBox(graphics, FIRE_CONTROL_TOGGLE_X, FIRE_CONTROL_TOGGLE_Y,
                 FIRE_CONTROL_TOGGLE_W, FIRE_CONTROL_TOGGLE_H, fill, toggleBorder);
-        Component stateLabel = Component.translatable(fireControlUnlocked
+        String disabledLabel = seatedHere ? "gui.letitwalk_combat_walkers.chair.fire_control.waiting"
+                : "gui.letitwalk_combat_walkers.chair.fire_control.seat_required";
+        Component stateLabel = Component.translatable(!editable && hovered
+                ? disabledLabel : fireControlUnlocked
                 ? "gui.letitwalk_combat_walkers.chair.fire_control.on"
                 : "gui.letitwalk_combat_walkers.chair.fire_control.off");
         float scale = Math.min(0.8F,
@@ -443,7 +442,10 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
             }
         }
         if (button == 0 && fireControlToggleHit(uiMouseX, uiMouseY)) {
-            setFireControlUnlocked(!fireControlUnlocked);
+            if (isSeatedHere() && !isWaiting()) {
+                PacketDistributor.sendToServer(new ControlChairConfigPayload(
+                        menu.chairPos(), !menu.fireControlUnlocked()));
+            }
             return true;
         }
         mouseX = uiMouseX;
@@ -505,12 +507,15 @@ public class ControlChairScreen extends Screen implements MenuAccess<ControlChai
         return false;
     }
 
-    private void setFireControlUnlocked(boolean value) {
-        if (fireControlUnlocked == value) {
-            return;
-        }
-        fireControlUnlocked = value;
-        PacketDistributor.sendToServer(new ControlChairConfigPayload(menu.chairPos(), value));
+    private boolean isSeatedHere() {
+        return minecraft != null && minecraft.player != null
+                && minecraft.player.getVehicle() instanceof ControlChairSeatEntity seat
+                && menu.chairPos().equals(seat.chairPos());
+    }
+
+    private boolean isWaiting() {
+        return minecraft != null && minecraft.player != null
+                && minecraft.player.getVehicle() instanceof ControlChairSeatEntity seat && seat.pilotPosition() > 1;
     }
 
     @Nullable

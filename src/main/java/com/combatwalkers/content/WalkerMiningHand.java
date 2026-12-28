@@ -69,6 +69,7 @@ public final class WalkerMiningHand {
         int outputCursor;
         float visualAngle;
         List<BlockPos> wheelPlots = List.of();
+        Set<BlockPos> cutting = Set.of();
         @Nullable
         ServerLevel level;
         @Nullable
@@ -84,7 +85,7 @@ public final class WalkerMiningHand {
         }
 
         boolean isActive() {
-            return live && powered && rpm >= WalkerMiningRules.MIN_MINING_RPM
+            return live && powered && !cutting.isEmpty() && rpm >= WalkerMiningRules.MIN_MINING_RPM
                     && !core.isRemoved()
                     && level != null && !level.isClientSide;
         }
@@ -93,10 +94,14 @@ public final class WalkerMiningHand {
         public Object invoke(Object proxy, Method method, Object[] args) {
             return switch (method.getName()) {
                 case "getBreakingSpeed" -> {
-                    BlockState state = args != null && args.length > 2 && args[2] instanceof BlockState s
-                            ? s : null;
-                    yield state == null ? 0.0F
-                            : WalkerMiningRules.breakingSpeed(rpm, state, visitedCount);
+                    // Offroad can retain the supplier for several ticks after a
+                    // wheel moves away. Only the current contact set can cut.
+                    if (!isActive() || args == null || args.length < 3 || args[0] != level
+                            || !(args[1] instanceof BlockPos pos) || !cutting.contains(pos)
+                            || !(args[2] instanceof BlockState state)) {
+                        yield 0.0F;
+                    }
+                    yield WalkerMiningRules.breakingSpeed(rpm, state, visitedCount);
                 }
                 case "isActive" -> isActive();
                 case "getLocation" -> location;
@@ -137,6 +142,7 @@ public final class WalkerMiningHand {
                 broadcastSpin(runtime.level, runtime, 0.0F, 0.0F, List.of());
             }
             runtime.live = false;
+            runtime.cutting = Set.of();
             runtime.powered = false;
             runtime.rpm = 0.0F;
             runtime.activeTargets = 0;
@@ -172,7 +178,9 @@ public final class WalkerMiningHand {
         Runtime runtime = runtime(core, handPos);
         runtime.level = server;
         runtime.live = true;
-        runtime.location = BlockPos.containing(Vec3.atCenterOf(handPos));
+        // Invalidate old contacts before any early return. Keep the last real
+        // world-space drop point until a new wheel centre becomes available.
+        runtime.cutting = Set.of();
 
         LegRuntime leg = legForHand(core, handPos);
         if (leg == null) {
@@ -287,16 +295,13 @@ public final class WalkerMiningHand {
             }
         }
 
-        int visited = 0;
+        candidates.removeIf(pos -> !isMineableAt(server, core, pos));
+        runtime.cutting = candidates;
+        runtime.visitedCount = candidates.size();
+        runtime.activeTargets = candidates.size();
         for (BlockPos pos : candidates) {
-            if (!isMineableAt(server, core, pos)) {
-                continue;
-            }
-            visited++;
             OffroadMiningBridge.addOrRefreshPos(server, pos, runtime.supplier);
         }
-        runtime.visitedCount = visited;
-        runtime.activeTargets = visited;
         return ExecutionResult.active(false);
     }
 

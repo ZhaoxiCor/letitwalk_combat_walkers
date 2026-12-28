@@ -452,6 +452,26 @@ public final class WalkerWeaponState {
         return getOrCreateHand(pos).replaceAmmoFilter(stack);
     }
 
+    /** Take the real contents once. Neither the ammo filter nor the hand's render copy is inventory. */
+    List<ItemStack> takeHandContents(BlockPos pos) {
+        HandEntry entry = hands.get(pos);
+        if (entry == null) {
+            return List.of();
+        }
+        if (entry.magazine > 0 && entry.magazineRound.isEmpty()
+                && entry.ammoBuffer.isEmpty() && entry.ammoFilter.isEmpty()) {
+            // Preserve legacy entries with an unidentified magazine for repair.
+            return List.of();
+        }
+        List<ItemStack> contents = new ArrayList<>();
+        if (!entry.weapon.isEmpty()) {
+            contents.add(entry.weapon.copy());
+        }
+        contents.addAll(entry.liveRounds());
+        hands.remove(pos);
+        return contents;
+    }
+
     public boolean setAmmoBuffer(BlockPos pos, ItemStack stack) {
         return getOrCreateHand(pos).setAmmoBuffer(stack);
     }

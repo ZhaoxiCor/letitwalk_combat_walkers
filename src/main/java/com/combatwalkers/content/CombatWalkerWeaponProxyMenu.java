@@ -291,6 +291,12 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                     Component.translatable("message.letitwalk_combat_walkers.weapon_proxy_not_bound"), true);
             return;
         }
+        if (player.isShiftKeyDown() && player.getMainHandItem().isEmpty()) {
+            int recovered = WalkerWeaponRefund.recoverDetachedHands(player, level, core, state, pos);
+            player.displayClientMessage(Component.translatable(
+                    "message.letitwalk_combat_walkers.recovered_hands", recovered), true);
+            return;
+        }
         WalkerWeaponSystem.syncHands(level, core, state);
         state.setProxyPos(pos);
         WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
@@ -339,13 +345,12 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                 player.closeContainer();
                 continue;
             }
-            WalkerWeaponState state = access.getOrCreateWeaponState();
-            if (state == null) {
+            // Do not redirect an open menu's cached slots to a replacement walker.
+            WalkerWeaponState state = access.getWeaponState();
+            if (core != menu.serverCore || state == null || state != menu.serverState) {
                 player.closeContainer();
                 continue;
             }
-            menu.serverCore = core;
-            menu.serverState = state;
             WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
             List<BlockPos> mounted = menu.mountedWeapons;
             if (core.structureSignature != menu.structureSignature || menu.layoutScanTicker++ % 20 == 0) {
@@ -382,15 +387,15 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static void publishCannonLayout(ServerLevel level, WalkerWeaponState state, BlockPos proxyPos,
                                            List<CannonMountInfo> rows, int totalCannons,
                                            @Nullable CombatWalkerWeaponProxyMenu origin) {
-        broadcastCannonLayout(level.getServer().getPlayerList().getPlayers(), state, proxyPos, rows, totalCannons,
+        broadcastCannonLayout(level.players(), state, proxyPos, rows, totalCannons,
                 origin,
                 (viewer, payload) -> PacketDistributor.sendToPlayer(viewer, payload));
     }
 
     /**
      * Fan-out core of {@link #publishCannonLayout}: every viewer whose open
-     * menu is bound to {@code proxyPos} gets its cached cannon list replaced by
-     * the published one and receives the payload; viewers of another proxy (or
+     * menu is bound to this exact state, dimension and {@code proxyPos} gets
+     * its cached cannon list replaced by the published one and receives the payload; viewers of another proxy (or
      * with another menu open) are untouched. The origin menu is always updated
      * so server-side button handling starts from the newest effective binding.
      * Generic over the viewer type so the fan-out can be exercised without a
@@ -410,7 +415,10 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         CannonProxyLayoutPayload payload = null;
         for (P viewer : viewers) {
             if (viewer != null && viewer.containerMenu instanceof CombatWalkerWeaponProxyMenu menu
-                    && menu.proxyPos().equals(proxyPos)) {
+                    && menu.proxyPos().equals(proxyPos)
+                    && menu.serverState == state
+                    && menu.serverCore != null
+                    && menu.serverCore.getLevel() == viewer.level()) {
                 menu.applyServerCannonState(shown, total, revision);
                 if (payload == null) {
                     payload = new CannonProxyLayoutPayload(proxyPos, shown);
@@ -868,7 +876,12 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return player.level().getBlockEntity(proxyPos) instanceof CombatWalkerWeaponProxyBlockEntity
+        if (serverSide && (serverCore == null || serverCore.isRemoved() || serverCore.getLevel() != player.level()
+                || !(serverCore instanceof CombatWalkerAccess access) || access.getWeaponState() != serverState)) {
+            return false;
+        }
+        return player.level().hasChunkAt(proxyPos)
+                && player.level().getBlockEntity(proxyPos) instanceof CombatWalkerWeaponProxyBlockEntity
                 && Sable.HELPER.distanceSquaredWithSubLevels(player.level(), player.position(),
                 Vec3.atCenterOf(proxyPos)) <= 4096.0;
     }

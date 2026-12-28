@@ -55,5 +55,7 @@ public class CombatWalkerWeaponProxyItem extends BlockItem {
                 .withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_weapon_proxy.ammo")
                 .withStyle(ChatFormatting.DARK_GRAY));
+        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_weapon_proxy.recover")
+                .withStyle(ChatFormatting.GRAY));
     }
 }

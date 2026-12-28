@@ -40,6 +40,12 @@ public final class OffroadBoreheadStation implements WeaponStation {
     }
 
     @Override
+    public boolean hasSameAdapterIdentity(WeaponStation candidate) {
+        return candidate instanceof OffroadBoreheadStation other && handPos.equals(other.handPos)
+                && WeaponStation.super.hasSameAdapterIdentity(other);
+    }
+
+    @Override
     public ExecutionResult tick(StationTickContext context, TriggerIntent trigger) {
         return WalkerMiningHand.tickHand(context, trigger, handPos);
     }

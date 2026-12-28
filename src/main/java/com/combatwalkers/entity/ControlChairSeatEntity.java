@@ -1,6 +1,8 @@
 package com.combatwalkers.entity;
 
 import com.combatwalkers.content.ControlChairBlock;
+import com.combatwalkers.network.PilotAuthority;
+import com.combatwalkers.network.PilotQueue;
 import com.simibubi.create.content.contraptions.actors.seat.SeatEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -10,6 +12,8 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -28,6 +32,8 @@ public class ControlChairSeatEntity extends SeatEntity {
 
     private static final EntityDataAccessor<Optional<BlockPos>> DATA_CHAIR_POS =
             SynchedEntityData.defineId(ControlChairSeatEntity.class, EntityDataSerializers.OPTIONAL_BLOCK_POS);
+    private static final EntityDataAccessor<Integer> DATA_PILOT_POSITION =
+            SynchedEntityData.defineId(ControlChairSeatEntity.class, EntityDataSerializers.INT);
 
     public ControlChairSeatEntity(EntityType<?> type, Level level) {
         super(type, level);
@@ -38,6 +44,16 @@ public class ControlChairSeatEntity extends SeatEntity {
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(DATA_CHAIR_POS, Optional.empty());
+        builder.define(DATA_PILOT_POSITION, 0);
+    }
+
+    /** Zero for an unlinked chair, one for the driver, higher numbers for waiting riders. */
+    public int pilotPosition() {
+        return entityData.get(DATA_PILOT_POSITION);
+    }
+
+    public void setPilotPosition(int position) {
+        entityData.set(DATA_PILOT_POSITION, position);
     }
 
     @Nullable
@@ -60,6 +76,23 @@ public class ControlChairSeatEntity extends SeatEntity {
                 this.discard();
             }
         }
+    }
+
+    @Override
+    protected void addPassenger(Entity passenger) {
+        super.addPassenger(passenger);
+        if (passenger instanceof ServerPlayer player && level() instanceof ServerLevel server && chairPos() != null) {
+            PilotQueue.mounted(player, this, server, chairPos());
+        }
+    }
+
+    @Override
+    protected void removePassenger(Entity passenger) {
+        if (!this.level().isClientSide && passenger instanceof ServerPlayer player
+                && this.level() instanceof ServerLevel level && chairPos() != null) {
+            PilotAuthority.onSeatDismount(player, level, chairPos(), getUUID());
+        }
+        super.removePassenger(passenger);
     }
 
     @Override

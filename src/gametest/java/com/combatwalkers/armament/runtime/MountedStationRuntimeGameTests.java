@@ -333,16 +333,18 @@ public final class MountedStationRuntimeGameTests {
             h.fail("real autocannon rig missing for core-removal lease test");
             return;
         }
-        TestWalkerCore core = combatCore(h, level);
-        if (core == null) {
-            h.fail("combat core missing for core-removal lease test");
+        // No proxy menu, saved weapons or targeting equipment before the first tick.
+        TestWalkerCore core = new TestWalkerCore(h.absolutePos(new BlockPos(1, 1, 1)));
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        if (!access.convertToCombatWalker() || access.getWeaponState() != null) {
+            h.fail("expected a freshly converted walker without weapon state");
             return;
         }
-        CombatWalkerAccess access = (CombatWalkerAccess) core;
-        WalkerWeaponState weapon = access.getWeaponState();
+        access.setFireControlArmed(true);
         CbcCannonHeadClassifier.Head head = CbcCannonHeadClassifier.classify(rig.auto());
-        if (weapon == null || head == null) {
-            h.fail("weapon state or real cannon head missing for core-removal lease test");
+        if (head == null) {
+            h.fail("real cannon head missing for core-removal lease test");
             return;
         }
         CbcCannonMountStation station = new CbcCannonMountStation(
@@ -356,9 +358,9 @@ public final class MountedStationRuntimeGameTests {
         Vec3 target = rig.mount().getContraption().position().add(-8.0D, 3.0D, 4.0D);
         access.setAimTarget(target, now);
         access.setFireHeld(false, false, now);
-        runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        ArmamentCoordinator.tick(core);
         CombatWalkerState state = access.getCombatWalkerState();
-        if (!rig.control().cbw$isFireControlTakeover() || state == null
+        if (access.getWeaponState() == null || !rig.control().cbw$isFireControlTakeover() || state == null
                 || Math.abs(state.cpu() - EXPECTED_CPU) > EPS
                 || Math.abs(state.powerGrid() - EXPECTED_PG) > EPS) {
             h.fail("production coordinator did not arm/reserve the real mounted turret: takeover="

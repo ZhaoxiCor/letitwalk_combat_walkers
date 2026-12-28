@@ -86,7 +86,8 @@ public class ControlChairBlockEntity extends PilotControlsBlockEntity {
         }
         if (linkedWalker != null) {
             WalkerCoreBlockEntity linked = WalkerCoreBlockEntity.linked(level.getServer(), linkedWalker);
-            return linked != null && !linked.isRemoved() && linked.isAssembled() ? linked : null;
+            return linked != null && linked.getLevel() == level && !linked.isRemoved() && linked.isAssembled()
+                    ? linked : null;
         }
         SubLevel sub = Sable.HELPER.getContaining(level, getBlockPos());
         BlockPos corePos = sub != null ? WalkerTracker.coreOf(sub) : null;

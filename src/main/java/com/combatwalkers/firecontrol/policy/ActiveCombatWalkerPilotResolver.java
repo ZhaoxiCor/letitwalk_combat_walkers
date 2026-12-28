@@ -21,9 +21,8 @@ import java.util.UUID;
  * <p>Only loaded, live server players directly riding this mod's
  * {@link ControlChairSeatEntity} are considered. The seat must reference an
  * existing {@link ControlChairBlockEntity} whose resolved walker id equals the
- * requested id. The lookup is transient and cached nowhere; no pilot identity
- * is persisted, sent to clients or used for anything except the caller's
- * policy decision.</p>
+ * requested id. Waiting riders do not supply the walker's team, even if
+ * they appear earlier in the server player list.</p>
  */
 public final class ActiveCombatWalkerPilotResolver {
     private ActiveCombatWalkerPilotResolver() {
@@ -70,7 +69,7 @@ public final class ActiveCombatWalkerPilotResolver {
             return false;
         }
         if (!(player.getVehicle() instanceof ControlChairSeatEntity seat)
-                || seat.level() != level || seat.isRemoved() || !seat.isAlive()) {
+                || seat.level() != level || seat.isRemoved() || !seat.isAlive() || seat.pilotPosition() > 1) {
             return false;
         }
         BlockPos chairPos = seat.chairPos();

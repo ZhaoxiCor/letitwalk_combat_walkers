@@ -56,8 +56,9 @@ public final class WalkerArmAim {
 
     private static final Map<LegRuntime, HandInfo> HAND_CACHE =
             Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Set<LegRuntime> NO_HAND =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private record HandMiss(long structureSignature, long tick) {}
+    private static final Map<LegRuntime, HandMiss> NO_HAND =
+            Collections.synchronizedMap(new WeakHashMap<>());
     private static final Set<LegRuntime> ACTIVE_AIMED =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     /** Borehead tool hands currently within pressing range of the crosshair. */
@@ -898,14 +899,20 @@ public final class WalkerArmAim {
             }
             HAND_CACHE.remove(leg);
         }
-        if (NO_HAND.contains(leg)) {
+        // The first discovery pass can run before Sable has restored the
+        // terminal segment. A miss is only valid briefly on an unchanged rig.
+        long now = core.getLevel().getGameTime();
+        HandMiss miss = NO_HAND.get(leg);
+        if (miss != null && miss.structureSignature() == core.structureSignature
+                && now >= miss.tick() && now - miss.tick() < 20L) {
             return null;
         }
         BlockPos found = findHandPlot(core.getLevel(), leg);
         if (found == null) {
-            NO_HAND.add(leg);
+            NO_HAND.put(leg, new HandMiss(core.structureSignature, now));
             return null;
         }
+        NO_HAND.remove(leg);
         BlockState state = core.getLevel().getBlockState(found);
         Direction facing;
         Direction outward;
@@ -918,7 +925,6 @@ public final class WalkerArmAim {
             outward = coreFacing != null && coreFacing.getAxis().isHorizontal()
                     ? coreFacing.getClockWise() : Direction.NORTH;
         } else {
-            NO_HAND.add(leg);
             return null;
         }
         Vec3 footPlot = leg.built.footPlot;

@@ -99,6 +99,12 @@ public final class TrainingFirearmStation implements WeaponStation {
     }
 
     @Override
+    public boolean hasSameAdapterIdentity(WeaponStation candidate) {
+        return candidate instanceof TrainingFirearmStation other && handPos.equals(other.handPos)
+                && state == other.state && WeaponStation.super.hasSameAdapterIdentity(other);
+    }
+
+    @Override
     public ExecutionResult tick(StationTickContext context, TriggerIntent trigger) {
         ServerLevel server = context.level();
         WalkerCoreBlockEntity core = context.core();

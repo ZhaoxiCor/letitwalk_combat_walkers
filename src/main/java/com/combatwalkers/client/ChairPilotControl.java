@@ -6,6 +6,7 @@ import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
+import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
@@ -103,6 +104,8 @@ public final class ChairPilotControl {
     private static boolean[] downNow = new boolean[0];
     private static final Set<FaceRef> activeFaces = new LinkedHashSet<>();
     private static final Set<FaceRef> lastSentFaces = new LinkedHashSet<>();
+    private static int faceRefreshTicks;
+    private static int suppressedOnPromotion;
     private static final Set<RedstoneChannelPair> activeRedstoneChannels = new LinkedHashSet<>();
     private static final Set<RedstoneChannelPair> lastSentRedstoneChannels = new LinkedHashSet<>();
     private static int redstoneRefreshTicks;
@@ -128,6 +131,10 @@ public final class ChairPilotControl {
     }
 
     public static void start(BlockPos chair) {
+        start(chair, false);
+    }
+
+    static void start(BlockPos chair, boolean promoted) {
         ensureBuffers();
         active = chair.immutable();
         int generation = nextSessionGeneration++;
@@ -139,7 +146,8 @@ public final class ChairPilotControl {
         // after acceptance sends a full snapshot even if every value is idle.
         PacketDistributor.sendToServer(new PilotSessionPayload(active, sessionGeneration, true));
         lastSent = -1;
-        messageTimer = 0;
+        messageTimer = promoted ? 40 : 0;
+        suppressedOnPromotion = promoted ? TriggerGroup.ALL_MASK : 0;
         pilotTicks = 0;
         jumpTicks = 0;
         dashTicks = 0;
@@ -149,6 +157,7 @@ public final class ChairPilotControl {
         lastMouseX = Double.NaN;
         activeFaces.clear();
         lastSentFaces.clear();
+        faceRefreshTicks = 0;
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
         redstoneRefreshTicks = 0;
@@ -212,6 +221,7 @@ public final class ChairPilotControl {
         }
         activeFaces.clear();
         lastSentFaces.clear();
+        faceRefreshTicks = 0;
         activeRedstoneChannels.clear();
         lastSentRedstoneChannels.clear();
         redstoneRefreshTicks = 0;
@@ -554,6 +564,9 @@ public final class ChairPilotControl {
             fireRight = false;
         }
         int triggerMask = triggerMask(fireLeft, fireRight) & TriggerGroup.ALL_MASK;
+        // A group key already down while waiting must not arm a toggle on promotion.
+        suppressedOnPromotion &= triggerMask;
+        triggerMask &= ~suppressedOnPromotion;
         sinceTriggerSend++;
         if (triggerMask != lastTriggerMask || sinceTriggerSend >= 5) {
             // Change, or the 5-tick heartbeat (sent even when all zero so the
@@ -645,10 +658,13 @@ public final class ChairPilotControl {
                 activeFaces.add(face);
             }
         }
-        if (!activeFaces.equals(lastSentFaces)) {
+        boolean changed = !activeFaces.equals(lastSentFaces);
+        faceRefreshTicks++;
+        if (changed || (!activeFaces.isEmpty() && faceRefreshTicks >= 5)) {
             lastSentFaces.clear();
             lastSentFaces.addAll(activeFaces);
             PacketDistributor.sendToServer(new FaceActivationPayload(active, new ArrayList<>(lastSentFaces)));
+            faceRefreshTicks = 0;
         }
     }
 
@@ -740,7 +756,7 @@ public final class ChairPilotControl {
     }
 
     public static void onMovementInput(MovementInputUpdateEvent event) {
-        if (active != null) {
+        if (active != null || event.getEntity().getVehicle() instanceof ControlChairSeatEntity) {
             Input in = event.getInput();
             in.forwardImpulse = 0.0F;
             in.leftImpulse = 0.0F;

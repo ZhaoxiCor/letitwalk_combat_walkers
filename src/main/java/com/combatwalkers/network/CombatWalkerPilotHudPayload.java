@@ -12,7 +12,6 @@ import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
-import dev.letitwalk.walker.WalkerTracker;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import io.netty.buffer.ByteBuf;
@@ -300,14 +299,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
 
     @Nullable
     static WalkerCoreBlockEntity resolveChairWalker(ServerLevel level, ControlChairBlockEntity chair) {
-        if (chair.linkedWalker != null) {
-            WalkerCoreBlockEntity linked = WalkerCoreBlockEntity.linked(level.getServer(), chair.linkedWalker);
-            return linked != null && !linked.isRemoved() && linked.isAssembled() ? linked : null;
-        }
-        SubLevel sub = Sable.HELPER.getContaining(level, chair.getBlockPos());
-        BlockPos corePos = sub != null ? WalkerTracker.coreOf(sub) : null;
-        WalkerCoreBlockEntity found = corePos != null ? WalkerCoreBlockEntity.at(level, corePos) : null;
-        return found != null && !found.isRemoved() && found.isAssembled() ? found : null;
+        return chair.resolveWalker(level);
     }
 
     @Override

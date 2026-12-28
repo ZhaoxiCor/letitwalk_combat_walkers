@@ -402,6 +402,26 @@ public final class ChairGameTests {
             h.fail("release of both sources did not clear input: " + core.input);
             return;
         }
+        core.receiveAnalog(1 | 4, 0.375D, 0.625D, 123L);
+        if (core.analogDrive != 0.375D || core.analogTurn != 0.625D) {
+            h.fail("analog strengths did not survive merging");
+            return;
+        }
+        core.receiveInput(4, 124L);
+        if (core.analogDrive != 0.375D || core.analogTurn != 1.0D) {
+            h.fail("direct steering should override only the turn axis");
+            return;
+        }
+        core.receiveInput(1, 125L);
+        if (core.analogDrive != 1.0D || core.analogTurn != 0.625D) {
+            h.fail("direct movement should override only the drive axis");
+            return;
+        }
+        core.receiveInput(4 | (1 << 18), 126L);
+        if (core.analogDrive != 1.0D || core.analogTurn != 0.625D) {
+            h.fail("crab steering should use the drive axis");
+            return;
+        }
         h.succeed();
     }
 

@@ -18,7 +18,8 @@
     "WalkerFlightMixin",
     "WalkerGaitBodyMixin",
     "WalkerPhysicsMixin",
-    "WalkerCoreBlockEntityMixin"
+    "WalkerCoreBlockEntityMixin",
+    "WalkerControlPayloadMixin"
   ],
   "client": [
     "client.MinecraftMixin"

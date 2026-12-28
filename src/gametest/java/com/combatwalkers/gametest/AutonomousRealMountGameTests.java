@@ -80,6 +80,28 @@ public final class AutonomousRealMountGameTests {
     private AutonomousRealMountGameTests() {
     }
 
+    /** FakePlayer cannot call startRiding; this routes through the real seat hooks. */
+    private static final class TestSeat extends ControlChairSeatEntity {
+        private TestSeat(ServerLevel level) {
+            super(ModRegistry.CONTROL_CHAIR_SEAT.get(), level);
+        }
+
+        private boolean mount(SeatedTestPlayer player) {
+            if (player.getVehicle() != null || player.isPassenger()) {
+                return false;
+            }
+            player.setReportedVehicle(this);
+            super.addPassenger(player);
+            return player.getVehicle() == this && getPassengers().contains(player);
+        }
+
+        private void unmount(SeatedTestPlayer player) {
+            player.setReportedVehicle(null);
+            super.removePassenger(player);
+        }
+
+    }
+
     @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
     public static void realAutocannonAutonomousFireParkAndSafetyRelock(GameTestHelper h) {
         ServerLevel level = h.getLevel();
@@ -904,7 +926,7 @@ public final class AutonomousRealMountGameTests {
             chair.linkedWalker = rig.core().walkerId();
             chair.setChanged();
             Vec3 center = Vec3.atCenterOf(chairPos);
-            ControlChairSeatEntity seat = new ControlChairSeatEntity(ModRegistry.CONTROL_CHAIR_SEAT.get(), level);
+            TestSeat seat = new TestSeat(level);
             seat.setChairPos(chairPos);
             seat.setPos(center.x, center.y + ControlChairSeatEntity.SEAT_Y_OFFSET, center.z);
             if (!level.addFreshEntity(seat)) {
@@ -915,7 +937,10 @@ public final class AutonomousRealMountGameTests {
             SeatedTestPlayer bystander = new SeatedTestPlayer(level, new GameProfile(UUID.randomUUID(), "real-bystander"));
             pilot.setPos(center.x, center.y, center.z);
             bystander.setPos(center.x, center.y, center.z);
-            pilot.setReportedVehicle(seat);
+            if (!seat.mount(pilot)) {
+                h.fail("real authority-test pilot could not board the chair seat");
+                return;
+            }
             PilotAuthority.SeatedPilot seated = PilotAuthority.requireSeatedPilot(level, pilot, chairPos);
             if (seated == null || seated.access() != rig.access()
                     || PilotAuthority.requireSeatedPilot(level, bystander, chairPos) != null) {
@@ -982,10 +1007,222 @@ public final class AutonomousRealMountGameTests {
             PilotAuthority.clearPlayer(pilot.getUUID());
             PilotAuthority.clearPlayer(bystander.getUUID());
             rig.access().clearAimTarget();
+            seat.unmount(pilot);
             seat.discard();
-            pilot.setReportedVehicle(null);
             h.succeed();
         });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "pilot_authority_queue")
+    public static void firstSeatedPilotKeepsControlUntilDismount(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 181);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 0);
+            if (rig == null) {
+                return;
+            }
+            ServerLevel level = rig.level();
+            BlockPos[] chairPositions = findWorldChairPositions(level, start.pad(), 3);
+            if (chairPositions == null) {
+                h.fail("could not find three loaded world cells for linked pilot chairs");
+                return;
+            }
+            ControlChairBlockEntity[] chairs = new ControlChairBlockEntity[chairPositions.length];
+            TestSeat[] seats = new TestSeat[chairPositions.length];
+            for (int i = 0; i < seats.length; i++) {
+                BlockPos pos = chairPositions[i];
+                level.setBlockAndUpdate(pos, ModRegistry.CONTROL_CHAIR.get().defaultBlockState());
+                if (!(level.getBlockEntity(pos) instanceof ControlChairBlockEntity chair)) {
+                    h.fail("linked pilot chair block entity missing at " + pos);
+                    return;
+                }
+                chair.linkedWalker = rig.core().walkerId();
+                if (i == 1) {
+                    chair.setFireControlUnlocked(true);
+                }
+                chair.setChanged();
+                Vec3 center = Vec3.atCenterOf(pos);
+                TestSeat seat = new TestSeat(level);
+                seat.setChairPos(pos);
+                seat.setPos(center.x, center.y + ControlChairSeatEntity.SEAT_Y_OFFSET, center.z);
+                if (!level.addFreshEntity(seat)) {
+                    h.fail("could not spawn linked pilot seat at " + pos);
+                    return;
+                }
+                chairs[i] = chair;
+                seats[i] = seat;
+            }
+
+            SeatedTestPlayer main = new SeatedTestPlayer(level,
+                    new GameProfile(UUID.randomUUID(), "queue-main-pilot"));
+            SeatedTestPlayer reserve = new SeatedTestPlayer(level,
+                    new GameProfile(UUID.randomUUID(), "queue-reserve"));
+            SeatedTestPlayer third = new SeatedTestPlayer(level,
+                    new GameProfile(UUID.randomUUID(), "queue-third"));
+            SeatedTestPlayer[] riders = {main, reserve, third};
+            for (int i = 0; i < seats.length; i++) {
+                Vec3 center = Vec3.atCenterOf(chairPositions[i]);
+                SeatedTestPlayer player = riders[i];
+                player.setPos(center.x, center.y, center.z);
+                if (!seats[i].mount(player) || seats[i].pilotPosition() != i + 1) {
+                    h.fail("pilot could not actually board seat " + i);
+                    return;
+                }
+            }
+
+            BlockPos mainChair = chairPositions[0];
+            BlockPos reserveChair = chairPositions[1];
+            if (!PilotAuthority.canDriveChair(main, mainChair)
+                    || PilotAuthority.canDriveChair(reserve, reserveChair)) {
+                h.fail("successful seat order did not grant movement only to the first pilot");
+                return;
+            }
+            if (!PilotAuthority.applyChairConfig(main, mainChair, true)
+                    || !chairs[0].isFireControlUnlocked()
+                    || !PilotAuthority.applyTrigger(main, mainChair, TRIGGER_AUTONOMOUS_1, false)
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1) {
+                h.fail("first seated pilot could not claim and hold walker trigger input");
+                return;
+            }
+
+            if (PilotAuthority.applyAim(reserve, reserveChair, false, Vec3.ZERO)
+                    || PilotAuthority.applyTrigger(reserve, reserveChair, 0, true)
+                    || !rig.access().isFireControlArmed()
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1) {
+                h.fail("queued pilot aim/release affected the main pilot's active trigger");
+                return;
+            }
+
+            seats[2].unmount(third);
+            if (!rig.access().isFireControlArmed() || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1
+                    || !seats[2].mount(third) || seats[2].pilotPosition() != 3) {
+                h.fail("leaving and rejoining the queue interrupted the current driver");
+                return;
+            }
+
+            // Locking insurance and sending a release are valid for the seated
+            // driver, but neither action promotes the already seated reserve.
+            if (!PilotAuthority.applyChairConfig(main, mainChair, false)
+                    || chairs[0].isFireControlUnlocked()
+                    || rig.access().isFireControlArmed()
+                    || !PilotAuthority.applyTrigger(main, mainChair, 0, true)
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != 0) {
+                h.fail("main pilot could not lock insurance and release held inputs");
+                return;
+            }
+
+            long now = level.getGameTime();
+            if (PilotAuthority.applyAim(reserve, reserveChair, false, Vec3.ZERO)) {
+                h.fail("queued pilot aim was accepted before the first pilot dismounted");
+                return;
+            }
+            if (PilotAuthority.applyTrigger(reserve, reserveChair, TRIGGER_AUTONOMOUS_1, false)) {
+                h.fail("queued pilot trigger was accepted before the first pilot dismounted");
+                return;
+            }
+            if (PilotAuthority.applyChairConfig(reserve, reserveChair, false) || !chairs[1].isFireControlUnlocked()) {
+                h.fail("queued pilot changed chair fire-control insurance");
+                return;
+            }
+            if (PilotAuthority.cycleRadarMode(reserve, reserveChair)) {
+                h.fail("queued pilot changed the walker's radar mode");
+                return;
+            }
+            if (PilotAuthority.applyChairAimMode(reserve, reserveChair, false)) {
+                h.fail("queued pilot changed chair aim-assist mode");
+                return;
+            }
+            if (PilotAuthority.applyFaceActivation(reserve, reserveChair, List.of())) {
+                h.fail("queued pilot changed marked-face outputs");
+                return;
+            }
+            if (PilotAuthority.applyRedstoneChannels(reserve, reserveChair, List.of())) {
+                h.fail("queued pilot changed wireless redstone outputs");
+                return;
+            }
+            if (rig.access().pilotTriggerMask(now) != 0) {
+                h.fail("queued pilot changed the main pilot's held trigger mask");
+                return;
+            }
+
+            // The first pilot remains authorized after locking and releasing,
+            // then leaves through the seat's passenger removal hook.
+            if (!PilotAuthority.applyChairConfig(main, mainChair, true)
+                    || !PilotAuthority.applyAim(main, mainChair, false, Vec3.ZERO)
+                    || !PilotAuthority.applyTrigger(main, mainChair, TRIGGER_AUTONOMOUS_1, false)) {
+                h.fail("main pilot lost authority after a safety lock/release cycle");
+                return;
+            }
+            rig.core().receiveInput(1, now);
+            seats[0].unmount(main);
+            if (main.getVehicle() != null || seats[0].getPassengers().contains(main)
+                    || (rig.core().input & 1) != 0
+                    || seats[1].pilotPosition() != 1 || seats[2].pilotPosition() != 2
+                    || PilotAuthority.canDriveChair(third, chairPositions[2])
+                    || PilotAuthority.canDriveChair(main, mainChair)
+                    || !PilotAuthority.canDriveChair(reserve, reserveChair)
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != 0
+                    || rig.access().isFireControlArmed()) {
+                h.fail("main dismount left riding state or trigger/armed input behind");
+                return;
+            }
+
+            if (!PilotAuthority.applyChairConfig(reserve, reserveChair, true)
+                    || !chairs[1].isFireControlUnlocked()
+                    || !PilotAuthority.applyAim(reserve, reserveChair, false, Vec3.ZERO)
+                    || !PilotAuthority.applyTrigger(reserve, reserveChair, TRIGGER_AUTONOMOUS_1, false)
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1) {
+                h.fail("next seated pilot did not receive clean control after the main pilot left");
+                return;
+            }
+            if (PilotAuthority.applyTrigger(main, mainChair, 0, true)
+                    || !rig.access().isFireControlArmed()
+                    || rig.access().pilotTriggerMask(level.getGameTime()) != TRIGGER_AUTONOMOUS_1) {
+                h.fail("former pilot's delayed release cleared the new pilot's inputs");
+                return;
+            }
+            if (!seats[0].mount(main) || seats[0].pilotPosition() != 3) {
+                h.fail("a returning driver did not join at the back of the queue");
+                return;
+            }
+            PilotAuthority.clearPlayer(reserve.getUUID());
+            if (!PilotAuthority.canDriveChair(third, chairPositions[2])
+                    || PilotAuthority.canDriveChair(main, mainChair)
+                    || seats[0].pilotPosition() != 2 || rig.access().isFireControlArmed()) {
+                h.fail("driver disconnect did not promote the longest waiting pilot");
+                return;
+            }
+            for (int i = 0; i < seats.length; i++) {
+                seats[i].unmount(riders[i]);
+                seats[i].discard();
+                PilotAuthority.clearPlayer(riders[i].getUUID());
+            }
+            h.succeed();
+        });
+    }
+
+    @Nullable
+    private static BlockPos[] findWorldChairPositions(ServerLevel level, BlockPos pad, int count) {
+        BlockPos[] result = new BlockPos[count];
+        int found = 0;
+        for (int dx = -19; dx <= -15; dx++) {
+            for (int dz = -19; dz <= -15; dz++) {
+                BlockPos candidate = pad.offset(dx, 1, dz);
+                if (!level.getBlockState(candidate).isAir()
+                        || Sable.HELPER.getContaining(level, candidate) != null) {
+                    continue;
+                }
+                result[found++] = candidate.immutable();
+                if (found == count) {
+                    return result;
+                }
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

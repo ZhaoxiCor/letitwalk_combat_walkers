@@ -55,7 +55,7 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
             }
             return InteractionResult.FAIL;
         }
-        if (level instanceof ServerLevel && WalkerEquipmentRules.has(core, slot)) {
+        if (level instanceof ServerLevel && WalkerEquipmentRules.slotOccupied(core, slot)) {
             if (player != null) {
                 sendMessage(player, Component.translatable(alreadyInstalledKey()), true);
             }

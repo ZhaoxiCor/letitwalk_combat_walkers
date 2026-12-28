@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
@@ -214,5 +215,50 @@ public class CombatWalkerControllerBlock extends Block {
             }
         }
         return core.carried.containsKey(subLevelId);
+    }
+
+    /**
+     * Checks the loaded sub-levels owned by this walker for its main controller.
+     * This is only used during item placement, so legacy saves without an
+     * installation marker are handled without adding a per-tick structure scan.
+     */
+    public static boolean hasMainController(Level level, WalkerCoreBlockEntity core) {
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        Set<SubLevel> owned = WalkerWeaponSystem.walkerSubLevels(core, level);
+        if (container != null) {
+            for (UUID id : core.carried.keySet()) {
+                SubLevel sub = container.getSubLevel(id);
+                if (sub != null && !sub.isRemoved()) {
+                    owned.add(sub);
+                }
+            }
+        }
+        for (SubLevel sub : owned) {
+            if (containsController(sub)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsController(SubLevel sub) {
+        for (PlotChunkHolder holder : sub.getPlot().getLoadedChunks()) {
+            for (LevelChunkSection section : holder.getChunk().getSections()) {
+                if (!section.maybeHas(state -> state.getBlock() instanceof CombatWalkerControllerBlock)) {
+                    continue;
+                }
+                // A palette can retain entries for blocks already removed.
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                            if (section.getBlockState(x, y, z).getBlock() instanceof CombatWalkerControllerBlock) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 }

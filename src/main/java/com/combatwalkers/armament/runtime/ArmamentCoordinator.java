@@ -100,40 +100,23 @@ public final class ArmamentCoordinator {
             release(core);
             return;
         }
-        Runtime runtime = RUNTIMES.get(core);
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
-            if (runtime != null) {
-                runtime.detachAll(core);
-                RUNTIMES.remove(core);
-            }
+            release(core);
             return;
         }
         CombatWalkerState combat = access.getCombatWalkerState();
-        WalkerWeaponState state = access.getWeaponState();
         if (combat == null || combat.isDestroyed()) {
-            if (runtime != null) {
-                runtime.detachAll(core);
-                RUNTIMES.remove(core);
-            }
+            release(core);
             return;
         }
+        // A native mount or borehead needs no saved configuration. Start discovery
+        // even before a proxy menu has been opened. Empty state is omitted from NBT.
+        WalkerWeaponState state = access.getOrCreateWeaponState();
         if (state == null) {
-            if (WalkerEquipmentRules.resolve(core).isEmpty()) {
-                if (runtime != null) {
-                    runtime.detachAll(core);
-                    RUNTIMES.remove(core);
-                }
-                return;
-            }
-            // Equipment must keep reserving CPU/PG even when no weapon state
-            // was ever created on this walker (for example just-installed
-            // controllers or a reload with equipment only).
-            state = access.getOrCreateWeaponState();
-            if (state == null) {
-                return;
-            }
+            release(core);
+            return;
         }
-        runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
+        Runtime runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
         runtime.tick(server, core, access, state, combat);
     }
 
@@ -284,6 +267,8 @@ public final class ArmamentCoordinator {
         private long lastScanTick = Long.MIN_VALUE;
         private long scanCount;
         private long mountedRevisionSeen = Long.MIN_VALUE;
+        private long structureSignatureSeen = Long.MIN_VALUE;
+        private WalkerWeaponState weaponStateSeen;
         private long cannonConfigRevisionSeen = Long.MIN_VALUE;
         private long triggerResetRevisionSeen = Long.MIN_VALUE;
 
@@ -311,10 +296,8 @@ public final class ArmamentCoordinator {
                 for (WeaponStation candidate : ArmamentStations.resolveHand(discovery)) {
                     StationId id = candidate.descriptor().id();
                     WeaponStation existing = stations.get(id);
-                    // Hand adapters are stateless views over the live hand
-                    // state. Keep the established instance across ticks while
-                    // its driver/descriptor identity is unchanged. A station
-                    // owned by the mounted cache is never reused as a hand one.
+                    // The logical side can stay the same across a hand replacement.
+                    // Each adapter checks the physical bindings it retains.
                     boolean mountedOwner = existing != null && mountedStations.get(id) == existing;
                     WeaponStation selected = existing != null && !mountedOwner
                             && existing.hasSameAdapterIdentity(candidate) ? existing : candidate;
@@ -324,8 +307,12 @@ public final class ArmamentCoordinator {
             long mountedRevisionNow = mountedRevision.applyAsLong(server);
             long cannonConfigRevisionNow = state.cannonConfigRevision();
             if (mountedRevisionNow != mountedRevisionSeen
+                    || core.structureSignature != structureSignatureSeen
+                    || state != weaponStateSeen
                     || cannonConfigRevisionNow != cannonConfigRevisionSeen) {
                 mountedRevisionSeen = mountedRevisionNow;
+                structureSignatureSeen = core.structureSignature;
+                weaponStateSeen = state;
                 cannonConfigRevisionSeen = cannonConfigRevisionNow;
                 if (refreshMountedStations(server, core, access)) {
                     // Added, removed or rebound mounted stations (mount
@@ -344,8 +331,7 @@ public final class ArmamentCoordinator {
 
             for (Map.Entry<StationId, WeaponStation> previous : stations.entrySet()) {
                 WeaponStation next = discovered.get(previous.getKey());
-                if (next == null
-                        || !next.descriptor().driverId().equals(previous.getValue().descriptor().driverId())) {
+                if (next != previous.getValue()) {
                     previous.getValue().onDetached(core);
                 }
             }
@@ -365,6 +351,22 @@ public final class ArmamentCoordinator {
             // stations use the remaining budget. A station that does not fit
             // reserves nothing and receives no authorized trigger.
             WalkerEquipmentRules.Snapshot equipment = WalkerEquipmentRules.resolve(core);
+            if (stations.isEmpty() && equipment.isEmpty() && !authorized) {
+                // Keep discovery revisions, but don't run targeting or enumerate
+                // online pilots for an idle, unequipped walker.
+                if (combat.setLoadReservations(0.0D, 0.0D)) {
+                    core.setChanged();
+                }
+                access.setAssistAimEnabled(false);
+                access.clearAssistAim();
+                access.clearArmamentReadout();
+                triggers.reset();
+                assistAim.reset();
+                tracks.clear();
+                allocator.clear();
+                clearRadar();
+                return;
+            }
             LoadRequirement equipmentLoad = equipment.load();
             LoadAdmission.Result reservation = LoadAdmission.evaluateReserving(stations.values(),
                     equipmentLoad.cpu(), equipmentLoad.powerGrid(),
@@ -748,6 +750,8 @@ public final class ArmamentCoordinator {
             allocator.clear();
             fireReceipts.clear();
             mountedRevisionSeen = Long.MIN_VALUE;
+            structureSignatureSeen = Long.MIN_VALUE;
+            weaponStateSeen = null;
             cannonConfigRevisionSeen = Long.MIN_VALUE;
             triggerResetRevisionSeen = Long.MIN_VALUE;
             if (core instanceof CombatWalkerAccess access) {
