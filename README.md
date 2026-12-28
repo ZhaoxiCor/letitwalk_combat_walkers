@@ -7,10 +7,10 @@
 - Minecraft：`1.21.1`
 - NeoForge：`21.1.248`
 - Java：`21`
-- 模组版本：`0.0.48`（候选版；基于 `main` 的 `0.0.47`，精简控制器、控制椅、武器代理器的方块界面介绍文本与冗余本地化，并新增玩家说明 `docs/战斗步行机模组说明.txt`；玩法逻辑沿用 `0.0.47`）
-- 当前验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空测试世界后的完整 GameTest `135/135`（19.26s）
-- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.48.jar`
-- SHA-256：`DD9C7023B51E0EAE805CAFE527964D0C499B3B7AD0D040E949D88A79587F2BF1`
+- 模组版本：`0.0.49`（候选版；基于 `main` 的 `0.0.48`，机炮炮口初速/提前量改用与 CBC `fireShot` 相同的 `barrelTravelled` 节数口径（含复进簧），显示长度与 CPU/PG 负载口径不变）
+- 当前验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空测试世界后的完整 GameTest `137/137`（31.97s）
+- 构建产物：`build/libs/letitwalk_combat_walkers-0.0.49.jar`
+- SHA-256：`219F292336D934EFD3A1B0C70858B28596A8973C5D77D4DF622C2668B0492216`
 
 当前状态以本文件、`CHANGELOG.md` 和最近的 CI/本地发布门禁记录为准。`docs/` 中的阶段记录保留历史上下文，其中旧版本号和旧测试数字不代表当前基线。
 
@@ -23,6 +23,12 @@
 - **弹道档案缓存**：核验后的 CBC 弹种档案按“解析后的实际单发弹 + 维度”跨站点共享，不再每个站点每 20 tick 构造临时弹体。数据包重载与服务器停止时失效；未知弹种仍保持未解算。
 - **提交门禁与跟踪解算**：自律站点在射速信用未满时复用最多 4 tick 的跟踪解算，不做炮口视线射线；信用窗口打开后每 tick 使用当前弹种与几何新鲜解算并做视线检查。安全、准入、目标资格、对准和原生发射条件不被缓存替代。
 - **协调器与展示节流**：没有激活自律站时不再扫描航迹或调用 IFF/分配器；手部适配器保持实例直到驱动或描述变化；站点读数只收集一次。HUD 武装快照在会话内按 5 Hz 重建，新会话代次仍立即完整重发；开火回执走独立事件通道。
+
+### CBC 机炮初速口径对齐（0.0.49）
+
+- **问题**：CBC 5.11.7 `MountedAutocannonContraption#fireShot` 把炮闩后每个可装弹的 `IAutocannonBlockEntity` 节（炮管、复进簧等）都计入 `barrelTravelled` 并用于初速/散布；本模组此前只数 `AutocannonBarrelBlock`，装有复进簧的青铜/钢机炮会把炮口初速算少 1 节（如青铜“复进簧+2炮管”按 6.0 而非 7.5）。
+- **修正**：新增 `CbcCannonHeadClassifier.countAutocannonBarrelTravelled` 与 `Head.autocannonBarrelTravelled`，按 CBC 的 `startPos`/`initialOrientation`/`presentBlockEntities`/`ItemCannonBehavior.canLoadItem` 逐节行走；`Head.autocannonLeadSpeed` 与 `CbcCannonMountStation` 两处实时初速重算改用该节数。`barrelLength`/`barrelCount` 仍为实际炮管方块数，`displayLength()` 与 `autocannonLoad` CPU/PG 公式不变。
+- **验证**：JUnit `11/11`；离线构建通过；清空 `run/world` 后完整 GameTest `137/137`（31.97s）。新增真实装配用例 `autocannonMuzzleSpeedCountsRecoilSpringAsCbcBarrelSection`（青铜+复进簧+2 炮管：节数 3、初速 7.5、显示长度 4、负载 1.2/1.4）与 `autocannonMuzzleSpeedWithoutRecoilSpringCountsOnlyBarrels`（青铜+2 炮管无复进簧：节数 2、初速 6.0、显示长度 3）；既有真实铸铁机炮与大炮用例分别追加节数 3 / 0 断言。
 
 ### 战斗步行机目标锁定开关（0.0.47）
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.49 — CBC 机炮初速口径对齐（候选版）
+
+- 机炮炮口初速/提前量改为与 CBC 5.11.7 `MountedAutocannonContraption#fireShot` 的 `barrelTravelled` 完全同口径：从炮闩（`startPos`）沿炮口方向（`initialOrientation`）逐节检查装配体的 `presentBlockEntities`，每个可装弹的 `IAutocannonBlockEntity` 节（炮管、复进簧等）计 1 节；炮闩不计，遇到缺失/非机炮/已被占用（`ItemCannonBehavior.canLoadItem` 为假）的节停止。新增 `CbcCannonHeadClassifier.countAutocannonBarrelTravelled(MountedAutocannonContraption)` 与 `Head.autocannonBarrelTravelled` 字段；`Head.autocannonLeadSpeed` 与 `CbcCannonMountStation` 两处实时初速重算都改用该节数（此前用只数 `AutocannonBarrelBlock` 的 `barrelLength`，漏掉复进簧）。
+- `Head.barrelLength`/`barrelCount` 仍是实际炮管方块数，`displayLength()` 与 CPU/PG 负载公式 `autocannonLoad` 不变（本模组自己的显示与平衡口径，不是 CBC 算法）。例：“复进簧 + 2 炮管 + 炮闩”的青铜机炮现在按 3 节算初速 `3.0 + 3 × 1.5 = 7.5` 格/刻（旧口径 6.0），显示长度仍为 4、负载仍为 CPU 1.2 / PG 1.4。铸铁同构型仍为 9.0（`max_speed_increases=2` 封顶，旧口径碰巧一致）；大炮的 `autocannonBarrelTravelled` 恒为 0。
+- 兼容性：`Head` 记录末尾追加字段，旧的 5 参数构造器保留（新字段为 0、初速为 0，行为不变）；`barrelLength`、`load`、`displayLength` 等既有访问器不变。
+- 验证：NeoForge `21.1.248` 下离线构建通过；JUnit `11/11`；清空 `run/world` 后完整 GameTest `137/137`（31.97 s）。新增真实装配用例 `autocannonMuzzleSpeedCountsRecoilSpringAsCbcBarrelSection`（青铜 + 复进簧 + 2 炮管：真实炮管 2、CBC 节数 3、初速 7.5、显示长度 4、负载 1.2/1.4）与 `autocannonMuzzleSpeedWithoutRecoilSpringCountsOnlyBarrels`（青铜 + 2 炮管无复进簧：节数 2、初速 6.0、显示长度 3）；既有铸铁真实机炮用例追加 `autocannonBarrelTravelled=3` 断言，大炮用例追加其为 0。实机脚本自行开火/命中的手感仍需客户端实机确认。
+
 ## 0.0.48 — 方块界面精简与玩家说明（候选版）
 
 - 精简三个带界面的功能方块，只保留可操作控件、状态、必要页码与简短悬浮提示：

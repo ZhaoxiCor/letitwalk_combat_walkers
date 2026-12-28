@@ -485,7 +485,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             logBallisticUnresolvedIfChanged(context.gameTime());
             return ExecutionResult.blocked(ExecutionReason.BALLISTICS_UNRESOLVED, changed);
         }
-        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
+        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.autocannonBarrelTravelled(),
                 properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
         int lifetime = properties.projectileLifetime();
         double maxRange = autonomousEngagementRange(speed, lifetime);
@@ -754,7 +754,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         if (properties == null) {
             return null;
         }
-        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.barrelLength(),
+        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.autocannonBarrelTravelled(),
                 properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
         if (!(speed > 0.0D)) {
             return null;

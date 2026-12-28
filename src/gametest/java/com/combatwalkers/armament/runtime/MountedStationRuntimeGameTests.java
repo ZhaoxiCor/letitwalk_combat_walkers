@@ -271,7 +271,8 @@ public final class MountedStationRuntimeGameTests {
                 originalHead.family(), originalHead.nativeType(), originalHead.barrelLength(),
                 originalHead.mode(), originalHead.load(), cbc("bronze"), originalHead.chamberCount(),
                 originalHead.muzzleCount(), originalHead.breechCount(), originalHead.recoilSpringCount(),
-                originalHead.breechKind(), originalHead.autoLoadable(), 7.0D);
+                originalHead.breechKind(), originalHead.autoLoadable(), 7.0D,
+                originalHead.autocannonBarrelTravelled());
         StationId stationId = new StationId("cbc_mount:" + mountPos.asLong());
         CbcCannonMountStation original = new CbcCannonMountStation(stationId, FireAssignment.FOLLOW_LEFT,
                 rig.mount(), originalHead, AimSource.FOLLOW_MOUSE);
