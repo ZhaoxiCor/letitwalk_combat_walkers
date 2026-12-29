@@ -860,7 +860,7 @@ public final class CombatWalkerPilotHud {
     }
 
     @Nullable
-    static double[] projectToGui(double x, double y, double z, int width, int height) {
+    private static Vector4f cameraSpace(double x, double y, double z) {
         if (worldModelView == null || worldProjection == null) {
             return null;
         }
@@ -868,7 +868,24 @@ public final class CombatWalkerPilotHud {
                 (float) (x - assistCameraX),
                 (float) (y - assistCameraY),
                 (float) (z - assistCameraZ), 1.0F);
-        worldModelView.transform(view);
+        return worldModelView.transform(view);
+    }
+
+    /** Use clip-space direction before perspective division so targets behind us don't flip. */
+    static double targetBearing(double x, double y, double z, int width, int height) {
+        Vector4f view = cameraSpace(x, y, z);
+        if (view == null) return Double.NaN;
+        if (Math.hypot(view.x, view.y) < Math.abs(view.z) * 1.0e-6) {
+            return view.z > 0 ? Math.PI / 2 : Double.NaN;
+        }
+        Vector4f clip = worldProjection.transform(view);
+        return Math.atan2(-clip.y * height, clip.x * width);
+    }
+
+    @Nullable
+    static double[] projectToGui(double x, double y, double z, int width, int height) {
+        Vector4f view = cameraSpace(x, y, z);
+        if (view == null) return null;
         if (view.z >= -0.05F || !Float.isFinite(view.x) || !Float.isFinite(view.y)) {
             return null;
         }

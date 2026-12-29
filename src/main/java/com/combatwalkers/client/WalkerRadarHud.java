@@ -18,9 +18,11 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Green radar scope drawn immediately left of the unchanged capacitance bar.
@@ -46,6 +48,9 @@ public final class WalkerRadarHud {
     private static float fovDegrees;
     private static float frameYaw;
     private static List<RadarHudContact> contacts = List.of();
+    @Nullable private static Integer primaryId;
+    private static boolean allowFriendlyTargets;
+    private static Set<Integer> friendlyIds = Set.of();
     private static List<MissileLock> missileLocks = List.of();
     private static List<SubLevelContact> subLevelContacts = List.of();
 
@@ -62,6 +67,9 @@ public final class WalkerRadarHud {
         fovDegrees = payload.fovDegrees();
         frameYaw = payload.frameYaw();
         contacts = List.copyOf(payload.contacts());
+        primaryId = payload.primaryId();
+        allowFriendlyTargets = payload.allowFriendlyTargets();
+        friendlyIds = payload.friendlyIds();
         MissileLockSounds.update(missileLocks, payload.locks());
         missileLocks = List.copyOf(payload.locks());
         subLevelContacts = List.copyOf(payload.subLevels());
@@ -75,6 +83,9 @@ public final class WalkerRadarHud {
         fovDegrees = 0.0F;
         frameYaw = 0.0F;
         contacts = List.of();
+        primaryId = null;
+        allowFriendlyTargets = false;
+        friendlyIds = Set.of();
         missileLocks = List.of();
         subLevelContacts = List.of();
     }
@@ -97,6 +108,16 @@ public final class WalkerRadarHud {
 
     public static List<RadarHudContact> contacts() {
         return contacts;
+    }
+
+    @Nullable
+    public static Integer primaryId() { return primaryId; }
+
+    public static boolean isFriendly(int id) { return friendlyIds.contains(id); }
+
+    public static boolean isFriendly(Entity entity) {
+        var pilot = Minecraft.getInstance().player;
+        return pilot != null && MissileTargets.friendly(entity, pilot, allowFriendlyTargets);
     }
 
     public static List<MissileLock> missileLocks() { return missileLocks; }

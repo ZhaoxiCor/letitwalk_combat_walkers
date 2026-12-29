@@ -471,7 +471,8 @@ public final class ArmamentCoordinator {
             RadarMode radarMode = state.radarMode();
             if (radarMode != radarModeSeen) {
                 radarModeSeen = radarMode;
-                clearRadar();
+                // Changing the scope sweep must not drop the pilot's designated target.
+                clearRadarSweep();
             }
             RadarCapability radarCapability = radarMode.capability();
             var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
@@ -730,6 +731,10 @@ public final class ArmamentCoordinator {
 
         private void clearRadar() {
             missiles.clear();
+            clearRadarSweep();
+        }
+
+        private void clearRadarSweep() {
             radarScan = null;
             radarHud = null;
             radarKnown.clear();

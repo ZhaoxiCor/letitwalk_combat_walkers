@@ -3,6 +3,7 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.client.WalkerRadarHud;
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
@@ -10,7 +11,6 @@ import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
 import com.combatwalkers.missile.MissileLock;
-import com.combatwalkers.missile.MissileSettings;
 import com.combatwalkers.missile.MissileTracker;
 import com.combatwalkers.missile.SubLevelContact;
 import net.minecraft.world.phys.Vec3;
@@ -33,8 +33,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -44,12 +46,12 @@ import java.util.UUID;
  * Sent only while seated when the snapshot changes.
  */
 public record CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
-                                          List<RadarHudContact> contacts, double lockRange,
-                                          List<Integer> candidates, List<MissileLock> locks,
+                                          List<RadarHudContact> contacts, @Nullable Integer primaryId,
+                                          boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
                                           List<SubLevelContact> subLevels) implements CustomPacketPayload {
     public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
                                        List<RadarHudContact> contacts) {
-        this(active, range, fovDegrees, frameYaw, contacts, MissileSettings.DEFAULT_RANGE, List.of(), List.of(), List.of());
+        this(active, range, fovDegrees, frameYaw, contacts, null, false, Set.of(), List.of(), List.of());
     }
     public static final int MAX_CONTACTS = RadarCapability.DEFAULT_MAX_TRACKS;
     public static final Type<CombatWalkerRadarHudPayload> TYPE =
@@ -65,16 +67,17 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             fovDegrees = 0.0F;
             frameYaw = 0.0F;
             contacts = List.of();
-            lockRange = 0;
-            candidates = List.of();
+            primaryId = null;
+            allowFriendlyTargets = false;
+            friendlyIds = Set.of();
             locks = List.of();
             subLevels = List.of();
         } else {
-            if (!Double.isFinite(lockRange) || lockRange <= 0 || candidates.size() > MissileTracker.MAX_TARGETS
-                    || locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS) {
+            if (locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS
+                    || friendlyIds.size() > subLevels.size()) {
                 throw new IllegalArgumentException("Invalid missile HUD snapshot");
             }
-            candidates = List.copyOf(candidates);
+            friendlyIds = Set.copyOf(friendlyIds);
             locks = List.copyOf(locks);
             subLevels = List.copyOf(subLevels);
             if (!Double.isFinite(range) || range <= 0.0D) {
@@ -110,9 +113,9 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             buf.writeFloat(contact.right());
             buf.writeFloat(contact.forward());
         }
-        buf.writeDouble(payload.lockRange());
-        buf.writeShort(payload.candidates().size());
-        for (int id : payload.candidates()) buf.writeInt(id);
+        buf.writeBoolean(payload.primaryId() != null);
+        if (payload.primaryId() != null) buf.writeInt(payload.primaryId());
+        buf.writeBoolean(payload.allowFriendlyTargets());
         buf.writeShort(payload.locks().size());
         for (MissileLock lock : payload.locks()) {
             buf.writeInt(lock.entityId());
@@ -122,6 +125,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         buf.writeShort(payload.subLevels().size());
         for (SubLevelContact sub : payload.subLevels()) {
             buf.writeInt(sub.id());
+            buf.writeBoolean(payload.friendlyIds().contains(sub.id()));
             buf.writeLong(sub.member().getMostSignificantBits());
             buf.writeLong(sub.member().getLeastSignificantBits());
             buf.writeDouble(sub.localPoint().x);
@@ -156,11 +160,8 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             }
         }
         try {
-            double lockRange = buf.readDouble();
-            int candidateCount = buf.readUnsignedShort();
-            if (candidateCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many missile candidates");
-            List<Integer> candidates = new ArrayList<>(candidateCount);
-            for (int i = 0; i < candidateCount; i++) candidates.add(buf.readInt());
+            Integer primaryId = buf.readBoolean() ? buf.readInt() : null;
+            boolean allowFriendlyTargets = buf.readBoolean();
             int lockCount = buf.readUnsignedShort();
             if (lockCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many missile locks");
             List<MissileLock> locks = new ArrayList<>(lockCount);
@@ -170,19 +171,22 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             int subCount = buf.readUnsignedShort();
             if (subCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many sub-level contacts");
             List<SubLevelContact> subs = new ArrayList<>(subCount);
+            Set<Integer> friendlyIds = new HashSet<>();
             for (int i = 0; i < subCount; i++) {
-                subs.add(new SubLevelContact(buf.readInt(), new UUID(buf.readLong(), buf.readLong()),
+                int id = buf.readInt();
+                if (buf.readBoolean()) friendlyIds.add(id);
+                subs.add(new SubLevelContact(id, new UUID(buf.readLong(), buf.readLong()),
                         new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble())));
             }
             return new CombatWalkerRadarHudPayload(active, range, fovDegrees, frameYaw, contacts,
-                    lockRange, candidates, locks, subs);
+                    primaryId, allowFriendlyTargets, friendlyIds, locks, subs);
         } catch (RuntimeException ex) {
             throw new DecoderException("Invalid radar HUD payload: " + ex.getMessage(), ex);
         }
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("3");
+        PayloadRegistrar registrar = event.registrar("4");
         registrar.playToClient(TYPE, STREAM_CODEC, CombatWalkerRadarHudPayload::handle);
     }
 
@@ -264,8 +268,8 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         MissileTracker tracker = ArmamentCoordinator.missileTracker(core);
         if (tracker == null) return fromSnapshot(snapshot);
         return new CombatWalkerRadarHudPayload(true, snapshot.range(), snapshot.fovDegrees(),
-                snapshot.frameYaw(), snapshot.contacts(), MissileSettings.range(level), tracker.candidates(), tracker.locks(),
-                tracker.subLevels());
+                snapshot.frameYaw(), snapshot.contacts(), tracker.primaryId(), CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(),
+                tracker.friendlyIds(), tracker.locks(), tracker.subLevels());
     }
 
     static CombatWalkerRadarHudPayload fromSnapshot(@Nullable RadarHudSnapshot snapshot) {
