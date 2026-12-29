@@ -446,11 +446,20 @@ public final class WalkerMinerRuntime {
 
     private static Vec3 logicalCenter(ServerLevel server, WalkerCoreBlockEntity core, BlockPos pos) {
         Vec3 local = Vec3.atCenterOf(pos);
-        SubLevel hull = Sable.HELPER.getContaining(server, core.getBlockPos());
-        if (hull == null || hull.isRemoved()) {
+        // The miner may be mounted on any walker sub-level (hull, arm or
+        // hand segment). Each Sable sub-level has its own plot coordinates,
+        // so the position must be transformed with the pose of the sub-level
+        // actually containing the miner, not with the hull's pose. Using the
+        // hull pose for an arm-mounted miner lands far away from the visible
+        // block and the scan finds no targets at all.
+        SubLevel owner = Sable.HELPER.getContaining(server, pos);
+        if (owner == null || owner.isRemoved()) {
+            owner = Sable.HELPER.getContaining(server, core.getBlockPos());
+        }
+        if (owner == null || owner.isRemoved()) {
             return local;
         }
-        return hull.logicalPose().transformPosition(local);
+        return owner.logicalPose().transformPosition(local);
     }
 
     private static void deliverDrops(ServerLevel server, WalkerCoreBlockEntity core,

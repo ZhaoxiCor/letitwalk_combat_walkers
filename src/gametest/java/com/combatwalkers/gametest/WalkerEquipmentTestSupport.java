@@ -123,15 +123,59 @@ public final class WalkerEquipmentTestSupport {
         if (box == null) {
             return null;
         }
+        return findFreeSubLevelCell(level, hull, box);
+    }
+
+    /**
+     * Free cell of a limb sub-level plot with a second free cell directly
+     * above it (used to place a redstone block next to equipment mounted on
+     * an arm segment).
+     */
+    @Nullable
+    public static BlockPos findFreeSegmentCell(ServerLevel level, SubLevel segment) {
+        BoundingBox3ic box = segment.getPlot().getBoundingBox();
+        if (box == null) {
+            return null;
+        }
+        for (int x = box.minX() - 4; x <= box.maxX() + 4; x++) {
+            for (int y = box.minY() - 4; y <= box.maxY() + 4; y++) {
+                for (int z = box.minZ() - 4; z <= box.maxZ() + 4; z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null
+                            && segment.equals(Sable.HELPER.getContaining(level, pos))
+                            && freeNeighbor(level, segment, pos) != null) {
+                        return pos.immutable();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static BlockPos findFreeSubLevelCell(ServerLevel level, SubLevel sub, BoundingBox3ic box) {
         for (int x = box.minX(); x <= box.maxX(); x++) {
             for (int y = box.minY(); y <= box.maxY(); y++) {
                 for (int z = box.minZ(); z <= box.maxZ(); z++) {
                     BlockPos pos = new BlockPos(x, y, z);
                     if (level.getBlockState(pos).isAir() && level.getBlockEntity(pos) == null
-                            && hull.equals(Sable.HELPER.getContaining(level, pos))) {
+                            && sub.equals(Sable.HELPER.getContaining(level, pos))) {
                         return pos.immutable();
                     }
                 }
+            }
+        }
+        return null;
+    }
+
+    /** An adjacent free cell in the same sub-level plot, or null. */
+    @Nullable
+    public static BlockPos freeNeighbor(ServerLevel level, SubLevel sub, BlockPos pos) {
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
+            BlockPos neighbor = pos.relative(direction);
+            if (level.getBlockState(neighbor).isAir() && level.getBlockEntity(neighbor) == null
+                    && sub.equals(Sable.HELPER.getContaining(level, neighbor))) {
+                return neighbor.immutable();
             }
         }
         return null;

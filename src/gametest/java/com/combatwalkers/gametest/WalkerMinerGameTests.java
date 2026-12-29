@@ -18,8 +18,16 @@ import com.combatwalkers.network.CannonProxyLayoutPayload;
 import com.combatwalkers.network.CombatWalkerMinerLaserPayload;
 import com.combatwalkers.network.MinerProxyLayoutPayload;
 import com.combatwalkers.network.WeaponProxyLayoutPayload;
+import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.content.SimpleFacingBlock;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.walker.LegRuntime;
+import dev.letitwalk.walker.WalkerAssembler;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,6 +36,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -50,6 +59,8 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
@@ -775,5 +786,180 @@ public final class WalkerMinerGameTests {
         ArmamentCoordinator.release(core);
         WalkerMinerRuntime.release(core);
         h.succeed();
+    }
+
+    /**
+     * Real Sable walker: both miners are placed inside the arm segment plots
+     * (where players mount them on the walker's hands), bound through the
+     * production onPlace hook, powered by an adjacent redstone block in the
+     * same sub-level and pointed at world-space targets by item filter. This
+     * exercises the per-sub-level logical pose conversion: using the hull's
+     * pose for an arm block scans an unrelated location and never mines.
+     */
+    @GameTest(template = "walker_arena", batch = "walker_miners_sable", timeoutTicks = 300)
+    public static void armMountedMinersMineWorldTargets(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos pad = giantPad(level, 100);
+        BlockPos at = pad.above();
+        int groundY = pad.getY() + 1;
+        BlockPos corePos = DemoWalkers.place(level, at, Direction.SOUTH,
+                DemoWalkers.Type.BUILT_GIANT, groundY);
+        Component assembled = WalkerAssembler.assemble(level, corePos);
+        if (assembled == null || assembled.getString().toLowerCase(Locale.ROOT).contains("could not")
+                || assembled.getString().toLowerCase(Locale.ROOT).contains("need")) {
+            h.fail("walker assembly for arm-mounted miner test failed: " + assembled);
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            SubLevel hull = findWalker(h, pad);
+            WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+            if (core == null || !(core instanceof CombatWalkerAccess access)) {
+                h.fail("assembled Sable walker/core missing for arm-mounted miner test");
+                return;
+            }
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker for arm-mounted miner test");
+                return;
+            }
+            access.setInstalledCore(new ItemStack(ModRegistry.COMBAT_WALKER_CORE_STANDARD.get()));
+            WalkerWeaponState state = access.getOrCreateWeaponState();
+            if (state == null) {
+                h.fail("weapon state missing for arm-mounted miner test");
+                return;
+            }
+            SubLevelContainer container = SubLevelContainer.getContainer(level);
+            WalkerEquipmentSlot[] slots = {LASER, SURFACE};
+            Item[] filterItems = {Items.ANCIENT_DEBRIS, Items.DIAMOND_ORE};
+            net.minecraft.world.level.block.Block[] targetBlocks = {
+                    Blocks.ANCIENT_DEBRIS, Blocks.DIAMOND_ORE};
+            BlockPos[] targets = new BlockPos[2];
+            BlockPos[] miners = new BlockPos[2];
+            int index = 0;
+            for (LegRuntime leg : core.legs) {
+                if (index >= slots.length) {
+                    break;
+                }
+                if (leg == null || !leg.arm || leg.built == null || leg.built.segments.isEmpty()) {
+                    continue;
+                }
+                UUID lastId = leg.built.segments.get(leg.built.segments.size() - 1);
+                SubLevel segment = container == null ? null : container.getSubLevel(lastId);
+                if (segment == null || segment.isRemoved()) {
+                    continue;
+                }
+                BlockPos minerPos = WalkerEquipmentTestSupport.findFreeSegmentCell(level, segment);
+                if (minerPos == null) {
+                    h.fail("no free arm-segment cell for miner " + slots[index]);
+                    return;
+                }
+                WalkerEquipmentSlot slot = slots[index];
+                level.setBlock(minerPos, WalkerEquipmentTestSupport.stateFor(slot), 3);
+                if (!level.getBlockState(minerPos).is(WalkerEquipmentTestSupport.blockFor(slot))
+                        || !WalkerEquipmentRules.has(core, slot)) {
+                    h.fail("miner placed in arm segment was not bound: slot=" + slot
+                            + " pos=" + minerPos + " subLevel=" + Sable.HELPER.getContaining(level, minerPos));
+                    return;
+                }
+                BlockPos signalPos = WalkerEquipmentTestSupport.freeNeighbor(level, segment, minerPos);
+                if (signalPos == null) {
+                    h.fail("no adjacent free cell for redstone power next to miner " + slot);
+                    return;
+                }
+                level.setBlock(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+                if (!level.hasNeighborSignal(minerPos)) {
+                    h.fail("adjacent redstone block in the arm segment did not power " + slot);
+                    return;
+                }
+                if (!state.setMinerFilter(slot, 0, new ItemStack(filterItems[index]))) {
+                    h.fail("could not set miner filter for " + slot);
+                    return;
+                }
+                Vec3 origin = segment.logicalPose().transformPosition(Vec3.atCenterOf(minerPos));
+                Vec3 hullPoseOrigin = hull.logicalPose().transformPosition(Vec3.atCenterOf(minerPos));
+                if (origin.distanceTo(hullPoseOrigin) < 2.0D) {
+                    h.fail("arm segment and hull poses should differ for an arm-mounted miner: "
+                            + "segmentOrigin=" + origin + " hullOrigin=" + hullPoseOrigin);
+                    return;
+                }
+                BlockPos target = BlockPos.containing(origin).offset(0, -2, 2);
+                level.setBlockAndUpdate(target, targetBlocks[index].defaultBlockState());
+                targets[index] = target;
+                miners[index] = minerPos;
+                index++;
+            }
+            if (index != 2) {
+                h.fail("expected two arm segments to receive miners, placed " + index);
+                return;
+            }
+            ArmamentCoordinator.tick(core);
+            CombatWalkerState combat = access.getCombatWalkerState();
+            if (combat == null || combat.cpu() < 7.0D || combat.powerGrid() < 14.0D) {
+                h.fail("standard core did not reserve both miners' 7 CPU / 14 PG load: "
+                        + (combat == null ? "null" : combat.cpu() + "/" + combat.powerGrid()));
+                return;
+            }
+            double startEnergy = combat.capacitance();
+            for (int i = 0; i < 160; i++) {
+                WalkerMinerRuntime.tick(core);
+            }
+            for (int i = 0; i < 2; i++) {
+                if (!level.getBlockState(targets[i]).isAir()) {
+                    h.fail("arm-mounted " + slots[i] + " did not mine world target " + targets[i]
+                            + ": state=" + level.getBlockState(targets[i])
+                            + " miner=" + miners[i]
+                            + " active=" + WalkerMinerRuntime.activeTargets(core, slots[i]));
+                    return;
+                }
+            }
+            double spent = startEnergy - combat.capacitance();
+            if (Math.abs(spent - 0.3D) > 1.0E-6D) {
+                h.fail("arm-mounted miners spent unexpected energy: expected 0.3, spent " + spent);
+                return;
+            }
+            ArmamentCoordinator.release(core);
+            WalkerMinerRuntime.release(core);
+            h.succeed();
+        });
+    }
+
+    private static BlockPos giantPad(ServerLevel level, int slot) {
+        BlockPos pad = new BlockPos(slot * 96, 100, 0);
+        forceChunks(level, pad, true);
+        for (int x = -20; x < 20; x++) {
+            for (int z = -20; z < 160; z++) {
+                level.setBlock(pad.offset(x, 0, z), Blocks.STONE.defaultBlockState(), 3);
+                for (int y = 1; y < 42; y++) {
+                    level.setBlock(pad.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
+        return pad;
+    }
+
+    private static void forceChunks(ServerLevel level, BlockPos pad, boolean force) {
+        for (int cx = pad.getX() - 40 >> 4; cx <= pad.getX() + 40 >> 4; cx++) {
+            for (int cz = pad.getZ() - 40 >> 4; cz <= pad.getZ() + 130 >> 4; cz++) {
+                level.setChunkForced(cx, cz, force);
+            }
+        }
+    }
+
+    @org.jetbrains.annotations.Nullable
+    private static SubLevel findWalker(GameTestHelper h, BlockPos pad) {
+        BoundingBox3d box = new BoundingBox3d(pad.getX() - 30, pad.getY() - 4, pad.getZ() - 30,
+                pad.getX() + 30, pad.getY() + 40, pad.getZ() + 140);
+        for (SubLevel sub : Sable.HELPER.getAllIntersecting(h.getLevel(), box)) {
+            if (WalkerTracker.coreOf(sub) != null) {
+                return sub;
+            }
+        }
+        return null;
+    }
+
+    @org.jetbrains.annotations.Nullable
+    private static WalkerCoreBlockEntity coreAt(ServerLevel level, SubLevel sub) {
+        BlockPos pos = WalkerTracker.coreOf(sub);
+        return pos != null ? WalkerCoreBlockEntity.at(level, pos) : null;
     }
 }

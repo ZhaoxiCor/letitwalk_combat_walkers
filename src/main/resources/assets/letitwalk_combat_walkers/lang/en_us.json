@@ -176,7 +176,7 @@
   "block.letitwalk_combat_walkers.combat_walker_voltage_nanofilm": "Voltage Nanofilm",
   "tooltip.letitwalk_combat_walkers.health.summary": "Redstone-driven recharging and repair equipment installed on a combat walker",
   "tooltip.letitwalk_combat_walkers.health.shield": "Redstone ON: immediately spends %s energy to restore %s shield, then cools down for %s seconds. Repeats while powered; losing redstone power does not reset the current cooldown",
-  "tooltip.letitwalk_combat_walkers.health.armor": "Redstone ON: winds up for %s seconds, then spends %s energy to restore %s armor. Losing redstone power does not cancel the current windup or repair; repeats while powered",
+  "tooltip.letitwalk_combat_walkers.health.armor": "Redstone ON: immediately spends %s energy to start a %s-second cooldown, then restores %s armor when it ends. Losing redstone power does not cancel the paid cycle; repeats while powered and affordable",
   "tooltip.letitwalk_combat_walkers.health.load": "CPU load: %s | Power Grid load: %s",
   "tooltip.letitwalk_combat_walkers.health.standby": "A full target still pays energy and completes its cooldown cycle, with restoration capped at the maximum; insufficient energy restores nothing; removing the block disables it immediately",
   "tooltip.letitwalk_combat_walkers.health.placement": "Place on a converted combat walker structure; one of each type per walker",

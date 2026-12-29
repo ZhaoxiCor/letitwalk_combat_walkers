@@ -63,27 +63,32 @@ class WalkerHealthEquipmentTest {
     }
 
     @Test
-    void armorRepairersWindUpThenRepeatEveryFortyTicks() {
+    void armorRepairersPayOnStartThenRestoreAfterWindup() {
         for (WalkerEquipmentSlot slot : ARMOR_SLOTS) {
             CombatWalkerState state = damagedArmor(9.0D); // armor 1 / shield 0 / energy 10
             int cooldown = WalkerHealthEquipment.tick(state, slot, 0, true);
             assertEquals(40, cooldown, slot.name());
             assertEquals(1.0D, state.armor(), EPS, slot.name());
-            assertEquals(10.0D, state.capacitance(), EPS, slot.name());
+            // The full energy cost is paid when the cycle starts, before the
+            // armor is restored at the end of the windup.
+            assertEquals(10.0D - slot.energyCost(), state.capacitance(), EPS, slot.name());
 
             for (int i = 1; i < 40; i++) {
                 cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
                 assertEquals(1.0D, state.armor(), EPS, slot.name() + " tick " + i);
-                assertEquals(10.0D, state.capacitance(), EPS, slot.name() + " tick " + i);
+                assertEquals(10.0D - slot.energyCost(), state.capacitance(), EPS, slot.name() + " tick " + i);
             }
             assertEquals(1, cooldown, slot.name());
+            // Enough energy for the next upfront payment so the completion
+            // tick restores armor and immediately starts the next paid cycle.
+            refillEnergy(state);
             cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
             assertEquals(40, cooldown, slot.name());
             assertEquals(Math.min(10.0D, 1.0D + slot.restoreAmount()), state.armor(), EPS, slot.name());
             assertEquals(10.0D - slot.energyCost(), state.capacitance(), EPS, slot.name());
 
-            // The next activation is another full two-second wind-up, not an
-            // immediate heal on the following tick.
+            // The next activation is another full two-second wind-up with its
+            // own upfront payment, not an immediate heal on the following tick.
             reduceArmorTo(state, 1.0D);
             refillEnergy(state);
             for (int i = 1; i < 40; i++) {
@@ -124,12 +129,12 @@ class WalkerHealthEquipmentTest {
             CombatWalkerState state = new CombatWalkerState();
             int cooldown = WalkerHealthEquipment.tick(state, slot, 0, true);
             assertEquals(40, cooldown, slot.name());
-            assertEquals(10.0D, state.capacitance(), EPS, slot.name());
+            assertEquals(10.0D - slot.energyCost(), state.capacitance(), EPS, slot.name());
             for (int i = 1; i < 40; i++) {
                 cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
             }
             assertEquals(1, cooldown, slot.name());
-            assertEquals(10.0D, state.capacitance(), EPS, slot.name());
+            refillEnergy(state);
             cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
             assertEquals(40, cooldown, slot.name());
             assertEquals(10.0D, state.armor(), EPS, slot.name());
@@ -159,13 +164,26 @@ class WalkerHealthEquipmentTest {
             CombatWalkerState state = damagedArmor(9.0D); // armor 1
             double shortByHalf = slot.energyCost() - 0.5D;
             assertTrue(state.spendCapacitance(10.0D - shortByHalf));
-            int cooldown = WalkerHealthEquipment.tick(state, slot, 0, true);
-            for (int i = 0; i < 40; i++) {
-                cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
-            }
-            assertEquals(40, cooldown, slot.name());
+            // No cycle starts and nothing is charged or partially restored.
+            assertEquals(0, WalkerHealthEquipment.tick(state, slot, 0, true), slot.name());
             assertEquals(1.0D, state.armor(), EPS, slot.name());
             assertEquals(shortByHalf, state.capacitance(), EPS, slot.name());
+            state.addCapacitance(slot.energyCost());
+            double energyBefore = state.capacitance();
+            int cooldown = WalkerHealthEquipment.tick(state, slot, 0, true);
+            assertEquals(40, cooldown, slot.name());
+            assertEquals(1.0D, state.armor(), EPS, slot.name());
+            assertEquals(energyBefore - slot.energyCost(), state.capacitance(), EPS, slot.name());
+            for (int i = 1; i < 40; i++) {
+                cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
+            }
+            assertEquals(1, cooldown, slot.name());
+            // Completion restores armor; the leftover energy cannot pay for
+            // another full cycle, so the next cycle does not start.
+            cooldown = WalkerHealthEquipment.tick(state, slot, cooldown, true);
+            assertEquals(0, cooldown, slot.name());
+            assertEquals(Math.min(10.0D, 1.0D + slot.restoreAmount()), state.armor(), EPS, slot.name());
+            assertEquals(energyBefore - slot.energyCost(), state.capacitance(), EPS, slot.name());
         }
     }
 
@@ -178,10 +196,17 @@ class WalkerHealthEquipmentTest {
 
         CombatWalkerState armor = damagedArmor(1.0D); // armor 9
         int cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, 0, true);
-        for (int i = 0; i < 40; i++) {
+        assertEquals(40, cooldown);
+        assertEquals(9.0D, armor.armor(), EPS);
+        assertEquals(6.0D, armor.capacitance(), EPS);
+        for (int i = 1; i < 40; i++) {
             cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, cooldown, true);
         }
-        assertEquals(40, cooldown);
+        assertEquals(1, cooldown);
+        // Signal is gone when the paid windup ends: armor restores (clipped to
+        // 10) and no further cycle starts.
+        cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, cooldown, false);
+        assertEquals(0, cooldown);
         assertEquals(10.0D, armor.armor(), EPS);
         assertEquals(6.0D, armor.capacitance(), EPS);
 
@@ -205,6 +230,7 @@ class WalkerHealthEquipmentTest {
         CombatWalkerState armor = damagedArmor(9.0D);
         int cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, 0, true);
         assertEquals(40, cooldown);
+        assertEquals(6.0D, armor.capacitance(), EPS);
         for (int i = 0; i < 10; i++) {
             cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, cooldown, true);
         }
@@ -214,9 +240,10 @@ class WalkerHealthEquipmentTest {
         }
         assertEquals(1, cooldown);
         assertEquals(1.0D, armor.armor(), EPS);
-        assertEquals(10.0D, armor.capacitance(), EPS);
+        assertEquals(6.0D, armor.capacitance(), EPS);
 
-        // The signal is off, but the repair already in its windup completes.
+        // The signal is off, but the already-paid repair completes; no new
+        // cycle starts (and no second payment is taken).
         cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, cooldown, false);
         assertEquals(0, cooldown);
         assertEquals(6.0D, armor.armor(), EPS);
@@ -225,7 +252,9 @@ class WalkerHealthEquipmentTest {
         assertEquals(0, WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, 0, false));
         assertEquals(6.0D, armor.armor(), EPS);
         assertEquals(6.0D, armor.capacitance(), EPS);
-        // Re-powering starts a fresh windup without an immediate repair.
+        // Re-powering starts a fresh windup: it pays immediately but restores
+        // nothing until the windup ends.
+        refillEnergy(armor);
         cooldown = WalkerHealthEquipment.tick(armor, WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER, 0, true);
         assertEquals(40, cooldown);
         assertEquals(6.0D, armor.armor(), EPS);
@@ -284,21 +313,25 @@ class WalkerHealthEquipmentTest {
         WalkerEquipmentSlot armorSlot = WalkerEquipmentSlot.SMALL_ARMOR_REPAIRER;
         cooldown = WalkerHealthEquipment.tick(armor, armorSlot, 0, true);
         assertEquals(40, cooldown);
+        // Small armor repairer cost 2 is paid at cycle start.
+        assertEquals(8.0D, armor.capacitance(), EPS);
         for (int i = 1; i < 40; i++) {
             cooldown = WalkerHealthEquipment.tick(armor, armorSlot, cooldown, i % 2 == 0);
             assertEquals(1.0D, armor.armor(), EPS, "armor changed on tick " + i);
-            assertEquals(10.0D, armor.capacitance(), EPS, "armor paid early on tick " + i);
+            assertEquals(8.0D, armor.capacitance(), EPS, "armor paid again on tick " + i);
         }
         assertEquals(1, cooldown);
-        // The existing windup still completes while the signal is off, and
-        // starts no further cycle until power returns.
+        // The already-paid windup still completes while the signal is off,
+        // and starts no further cycle until power returns.
         assertEquals(0, WalkerHealthEquipment.tick(armor, armorSlot, cooldown, false));
         assertEquals(3.0D, armor.armor(), EPS);
         assertEquals(8.0D, armor.capacitance(), EPS);
+        // Re-powering pays upfront for the next cycle (8 - 2 = 6) without
+        // restoring armor before that cycle's windup ends.
         assertEquals(0, WalkerHealthEquipment.tick(armor, armorSlot, 0, false));
         assertEquals(40, WalkerHealthEquipment.tick(armor, armorSlot, 0, true));
         assertEquals(3.0D, armor.armor(), EPS);
-        assertEquals(8.0D, armor.capacitance(), EPS);
+        assertEquals(6.0D, armor.capacitance(), EPS);
     }
 
     @Test
