@@ -314,6 +314,19 @@ public final class AssistAimGameTests {
         TrainingFirearmStation alignedStation = new TrainingFirearmStation(
                 WalkerWeaponSystem.HAND_LEFT, alignedHand, state);
         TriggerIntent held = new TriggerIntent(TriggerGroup.PRIMARY, true, true, false, true, true);
+        // This fixture has no articulated arm. Even a perfectly aligned synthetic
+        // muzzle must not fire with assistance enabled, including during lock loss.
+        access.setAssistAimEnabled(true);
+        for (AimIntent aim : new AimIntent[]{moving, new AimIntent.Direct(targetPoint), AimIntent.NONE}) {
+            ExecutionResult unsolved = alignedStation.tick(new StationTickContext(
+                    level, core, access, 100L, aim), held);
+            if (unsolved.status() != ExecutionStatus.BLOCKED || unsolved.reason() != ExecutionReason.NOT_ALIGNED
+                    || alignedEntry.magazine() != 30 || alignedEntry.fireCooldown() != 0) {
+                h.fail("assisted hand without a current IK solution fired or consumed a shot: " + unsolved);
+                return;
+            }
+        }
+        access.setAssistAimEnabled(false);
         ExecutionResult alignedResult = alignedStation.tick(new StationTickContext(
                 level, core, access, 100L, moving), held);
         if (alignedResult.status() != ExecutionStatus.FIRED || alignedResult.reason() != ExecutionReason.NONE

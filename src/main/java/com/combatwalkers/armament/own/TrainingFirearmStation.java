@@ -157,7 +157,14 @@ public final class TrainingFirearmStation implements WeaponStation {
         if (entry.fireCooldown() > 0) {
             return ExecutionResult.idle(ExecutionReason.COOLDOWN, dirty);
         }
-        Shot shot = aimShot(server, core, handPos);
+        LegRuntime leg = legForHand(core, handPos);
+        // The assist switch remains on when lock is lost and the station falls back
+        // to direct aim. A held or unreachable pose must not fire in either case.
+        if (access.isAssistAimEnabled() && (context.aimIntent() instanceof AimIntent.None
+                || !WalkerArmAim.hasFireSolution(leg, context.gameTime()))) {
+            return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, dirty);
+        }
+        Shot shot = aimShot(server, core, handPos, leg);
         if (shot == null) {
             return ExecutionResult.blocked(ExecutionReason.NO_AIM_TARGET, dirty);
         }
@@ -393,16 +400,17 @@ public final class TrainingFirearmStation implements WeaponStation {
     }
 
     @Nullable
-    private static Shot aimShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos) {
+    private static Shot aimShot(ServerLevel server, WalkerCoreBlockEntity core, BlockPos handPos,
+                                @Nullable LegRuntime leg) {
         Vec3 localMuzzle = Vec3.atLowerCornerOf(handPos).add(0.5D, 0.5D, 0.5D);
         Vec3 localDirection = new Vec3(0.0D, 0.0D, 1.0D);
-        LegRuntime leg = legForHand(core, handPos);
         if (leg != null) {
             WalkerArmAim.HandPose pose = WalkerArmAim.currentAimPose(core, leg);
-            if (pose != null) {
-                localMuzzle = Vec3.atLowerCornerOf(core.getBlockPos()).add(pose.position());
-                localDirection = pose.direction();
+            if (pose == null) {
+                return null;
             }
+            localMuzzle = Vec3.atLowerCornerOf(core.getBlockPos()).add(pose.position());
+            localDirection = pose.direction();
         }
         Vec3 muzzle;
         Vec3 direction;
@@ -415,9 +423,7 @@ public final class TrainingFirearmStation implements WeaponStation {
             direction = localDirection.normalize();
         }
         // Always fire along the hand/gun's current forward axis. Do NOT redirect
-        // toward the pilot's crosshair target here: when an arm is in a dead zone
-        // or swinging naturally its muzzle points down/away, and the shot must
-        // follow that muzzle (hitting the ground) instead of homing to the aim point.
+        // toward the pilot's crosshair target, even at the limits of direct aim.
         if (direction.lengthSqr() < 1.0E-8D || !isFinite(direction)) {
             return null;
         }

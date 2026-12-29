@@ -379,8 +379,7 @@ public final class WalkerHandGameTests {
                         + " angles=" + formatAngles(arm.built.angles));
                 return;
             }
-            // An off-hinge-plane target cannot be reached by this arm: it must give up
-            // aiming and fall back to normal motion instead of forcing the arm.
+            // An off-hinge-plane target should hold the best pose without granting fire.
             WalkerArmAim.HandPose pose = WalkerArmAim.currentHandPose(core, arm);
             SubLevel hull = Sable.HELPER.getContaining(level, core.getBlockPos());
             if (pose == null || hull == null) {
@@ -403,8 +402,9 @@ public final class WalkerHandGameTests {
                 h.fail("unreachable aim setup was lost");
                 return;
             }
-            if (WalkerArmAim.isActivelyAiming(arm)) {
-                h.fail("arm kept aiming at an unreachable target");
+            if (WalkerArmAim.isActivelyAiming(arm) || arm.built.freedom != 0.0D
+                    || WalkerArmAim.hasFireSolution(arm, level.getGameTime())) {
+                h.fail("unreachable hand lost its stabilized pose or granted assisted fire");
                 return;
             }
             double error = handAimError(level, core, arm, unreachableRef[0]);
@@ -438,6 +438,19 @@ public final class WalkerHandGameTests {
                         + " active=" + active
                         + " strict<=" + RECOVERY_AIM_STRICT_DEGREES + "deg=" + strictPass
                         + " relaxed<=" + RECOVERY_AIM_RELAXED_DEGREES + "deg=" + relaxedPass);
+                return;
+            }
+            CombatWalkerAccess access = (CombatWalkerAccess) core;
+            access.setFireControlArmed(true);
+            access.clearAimTarget();
+        }).thenExecuteFor(4, () -> {
+            // Simulate a short gap after the direct point has expired.
+        }).thenExecute(() -> {
+            WalkerCoreBlockEntity core = coreRef[0];
+            LegRuntime arm = armRef[0];
+            if (WalkerArmAim.isActivelyAiming(arm) || WalkerArmAim.hasFireSolution(arm, level.getGameTime())
+                    || handAimError(level, core, arm, targetRef[0]) > Math.toRadians(15.0D)) {
+                h.fail("input gap should retain the last hand pose without authorizing assisted fire");
                 return;
             }
             stepsRef[0] = core.stepCount;
