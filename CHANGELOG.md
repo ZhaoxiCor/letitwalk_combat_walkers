@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.63 — 控制椅标记面红石控制支持肢体子层（候选版）
+
+- **根因**：`FaceActivationPayload.isValidWalkerFace` 只允许船体子层或 `SubLevelHelper.getConnectedChain(hull)` 内的子层。手臂、手部与腿是 Let It Walk 通过运动学肢体链驱动的独立 Sable 子层，不在 Sable 的连接依赖链中，因此标记在手臂/腿部方块面上的红石输出请求在服务端被过滤，按住“标记面”键对肢体上的红石装置无效。
+- **修复**：`isValidWalkerFace` 在原有 Sable 连接链判断之外，接受 `WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos)` 判定的本步行机所属全部子层（船体与所有 `leg.built.segments` 肢体段：手臂、手部、腿、足）。仍需方块位于已加载的 Sable 子层内且非空气；其他步行机、世界方块或其他结构不生效。信号按标记面所在子层的 plot 坐标记录并通知同子层相邻方块，因此手部/手臂/腿上的红石灯、红石粉、中继器、采矿器等均能按标记面收到 15 级弱信号。
+- **测试**：新增真实 Sable 步行机 GameTest `seatedPilotMarkedFacesPowerHullArmAndLegSubLevels`（`AutonomousRealMountGameTests`）：真实装配并转换步行机，放置真实控制椅与座位、由 `SeatedTestPlayer` 就座，在船体、手臂末端段、腿末端段三个子层各放一盏红石灯并标记其相邻面；`PilotAuthority.applyFaceActivation` 后三处 `getSignal` 均为 15、`hasNeighborSignal` 为真且红石灯 `LIT` 为真；空列表释放后三处均断电。另已确认真实装配下 Sable `getConnectedChain(hull)` 不包含手臂/腿子层，旧校验必然拒绝这些标记面。JUnit `35/35`；完整 GameTest `159/159`（47.27 s）。
+
 ## 0.0.62 — 采矿器红石触发恢复为仅同子层（候选版）
 
 - **回退外部红石供电**：`WalkerMinerRuntime.tickMiner` 的通电判定恢复为仅 `server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos)`（采矿器所在 Sable 子层 plot 坐标的六个相邻面）；删除 `hasWorldNeighborSignal`（不再检查采矿器逻辑世界位置所在格及其主世界相邻格）。放在主世界或步行机其他子层、即使紧贴采矿器可见位置的红石块/拉杆也不再触发采矿器。
