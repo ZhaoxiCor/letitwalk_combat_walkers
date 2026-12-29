@@ -56,7 +56,13 @@ public final class WalkerMiningGameTests {
         check(h, "heat full load", WalkerMiningRules.heatPerTick(64.0F, 27), 0.04D);
         check(h, "energy idle", WalkerMiningRules.energyPerTick(0.0F, 27), 0.0D);
         check(h, "one-wheel spin up", WalkerMiningRules.spinUp(0.0F, 1), 3.2D);
-        check(h, "four-wheel spin up", WalkerMiningRules.spinUp(0.0F, 4), 1.28D);
+        check(h, "two-wheel spin up", WalkerMiningRules.spinUp(0.0F, 2), 3.2D / 1.5D);
+        check(h, "three-wheel spin up", WalkerMiningRules.spinUp(0.0F, 3), 1.6D);
+        check(h, "extra wheels are not counted", WalkerMiningRules.spinUp(0.0F, 4), 1.6D);
+        if (WalkerMiningRules.MAX_WHEELS != 3) {
+            h.fail("cutter wheel cap must be 3, was " + WalkerMiningRules.MAX_WHEELS);
+            return;
+        }
         check(h, "spin up clamps at max", WalkerMiningRules.spinUp(63.0F, 1), 64.0D);
         check(h, "spin down floors at zero", WalkerMiningRules.spinDown(1.0F, 1), 0.0D);
 

@@ -37,7 +37,7 @@ public final class WalkerMiningRules {
     /** Same default as Offroad's borehead_bearing_search_radius. */
     public static final double SEARCH_RADIUS = 1.5D;
     /** Hard cap on cutter wheels counted on one hand. */
-    public static final int MAX_WHEELS = 32;
+    public static final int MAX_WHEELS = 3;
 
     /** Capacitor charge per tick at full speed with no work load. */
     public static final double BASE_ROTATION_DRAW_PER_TICK = 0.02D;
@@ -96,7 +96,8 @@ public final class WalkerMiningRules {
 
     /** Heavier heads (more wheels) accelerate and spin down more slowly. */
     public static float massFactor(int wheels) {
-        return 1.0F + 0.5F * Math.max(0, wheels - 1);
+        int counted = Math.max(1, Math.min(MAX_WHEELS, wheels));
+        return 1.0F + 0.5F * (counted - 1);
     }
 
     public static float spinUp(float rpm, int wheels) {
