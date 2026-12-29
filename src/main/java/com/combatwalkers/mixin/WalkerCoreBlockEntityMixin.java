@@ -890,12 +890,10 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
                 ? WalkerEquipmentState.load(tag.getCompound(CBW_EQUIPMENT_STATE_TAG), registries)
                 : null;
         if (cbw$combatState != null) {
-            // Version 3 introduced the 10-point baseline and capacity-only cores.
-            // Old saves reset to that baseline; if they had a core installed, its
-            // capacities are applied again without inheriting old full current values.
+            // Only pre-v3 saves reset to controller defaults and need the core reapplied.
             boolean legacyState = tag.contains(CBW_COMBAT_STATE_TAG, 10)
                     && tag.getCompound(CBW_COMBAT_STATE_TAG).getInt("StatModelVersion")
-                    < CombatWalkerState.STAT_MODEL_VERSION;
+                    < CombatWalkerState.CAPACITY_ONLY_CORES_VERSION;
             if (legacyState && !cbw$installedCore.isEmpty()
                     && cbw$installedCore.getItem() instanceof CombatWalkerCoreItem coreItem) {
                 cbw$combatState.installCoreProfile(coreItem.profile());

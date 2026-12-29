@@ -154,22 +154,22 @@ public final class ModRegistry {
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_LIGHT = ITEMS.register(
             "combat_walker_core_light",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.capacities(16.0D, 12.0D, 24.0D, 16.0D, 16.0D, 26.0D, 4)));
+                    CombatWalkerCoreProfile.capacities(320.0D, 240.0D, 24.0D, 16.0D, 16.0D, 26.0D, 4)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_STANDARD = ITEMS.register(
             "combat_walker_core_standard",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.capacities(20.0D, 20.0D, 20.0D, 20.0D, 20.0D, 20.0D, 3)));
+                    CombatWalkerCoreProfile.capacities(400.0D, 400.0D, 20.0D, 20.0D, 20.0D, 20.0D, 3)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_HEAVY = ITEMS.register(
             "combat_walker_core_heavy",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.capacities(32.0D, 40.0D, 16.0D, 30.0D, 24.0D, 14.0D, 2)));
+                    CombatWalkerCoreProfile.capacities(640.0D, 800.0D, 16.0D, 30.0D, 24.0D, 14.0D, 2)));
 
     public static final DeferredItem<CombatWalkerCoreItem> COMBAT_WALKER_CORE_EXPERIMENTAL = ITEMS.register(
             "combat_walker_core_experimental",
             () -> new CombatWalkerCoreItem(new Item.Properties().stacksTo(1),
-                    CombatWalkerCoreProfile.capacities(14.0D, 10.0D, 42.0D, 36.0D, 38.0D, 44.0D, 5)));
+                    CombatWalkerCoreProfile.capacities(280.0D, 200.0D, 42.0D, 36.0D, 38.0D, 44.0D, 5)));
 
     // Controller blocks mounted on a combat walker. Each block reserves
     // 5 CPU / 2 power grid and enables one capability only while physically

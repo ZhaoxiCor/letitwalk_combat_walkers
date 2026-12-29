@@ -20,14 +20,15 @@ import org.jetbrains.annotations.Nullable;
  * for future installed walker equipment: their current load starts at zero,
  * while the maximum is the capacity supplied by the walker or its core.
  *
- * <p>A controller without a core starts at 10.0 for every maximum, with shield,
- * armor and capacitance full (10.0), heat and loads at zero, and a maximum speed
+ * <p>A controller without a core starts with full shield and armor (200 each),
+ * other maxima and capacitance at 10, heat and loads at zero, and a maximum speed
  * gear of 1. Installing a core only changes the maxima and gear ceiling, leaving
  * current values untouched (over-cap values are clamped). Removing the core
  * resets every numeric value to these controller defaults.</p>
  */
 public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 10.0D;
+    public static final double DEFAULT_MAX_ARMOR_AND_SHIELD = 200.0D;
     public static final double SHIELD_REGEN_PER_SECOND = 0.2D;
     /** Capacitor recharge per second without lava supplied by an energy proxy. */
     public static final double BASE_CAPACITOR_RECHARGE_PER_SECOND = 0.1D;
@@ -48,16 +49,18 @@ public final class CombatWalkerState {
      * and per-core speed-gear ceilings. Pre-version-3 saves migrate to the new
      * baseline; the walker core read hook re-applies an installed core's capacities.
      */
-    public static final int STAT_MODEL_VERSION = 3;
+    public static final int CAPACITY_ONLY_CORES_VERSION = 3;
+    /** Version 4 scales stock armor and shield pools while preserving damage. */
+    public static final int STAT_MODEL_VERSION = 4;
     private static final String STAT_MODEL_TAG = "StatModelVersion";
     private static final String ENERGY_PROXY_POS_TAG = "EnergyProxyPos";
     private static final double SHIELD_REGEN_PER_TICK = SHIELD_REGEN_PER_SECOND / TICKS_PER_SECOND;
     private static final double EPSILON = 1.0E-9D;
 
-    private double armor = DEFAULT_MAX_STAT;
-    private double maxArmor = DEFAULT_MAX_STAT;
-    private double shield = DEFAULT_MAX_STAT;
-    private double maxShield = DEFAULT_MAX_STAT;
+    private double armor = DEFAULT_MAX_ARMOR_AND_SHIELD;
+    private double maxArmor = DEFAULT_MAX_ARMOR_AND_SHIELD;
+    private double shield = DEFAULT_MAX_ARMOR_AND_SHIELD;
+    private double maxShield = DEFAULT_MAX_ARMOR_AND_SHIELD;
     private double capacitance = DEFAULT_MAX_STAT;
     private double maxCapacitance = DEFAULT_MAX_STAT;
     private double cpu = 0.0D;
@@ -410,15 +413,15 @@ public final class CombatWalkerState {
      * not a numeric stat, and is preserved.
      */
     public void resetToControllerDefaults() {
-        this.maxArmor = DEFAULT_MAX_STAT;
-        this.maxShield = DEFAULT_MAX_STAT;
+        this.maxArmor = DEFAULT_MAX_ARMOR_AND_SHIELD;
+        this.maxShield = DEFAULT_MAX_ARMOR_AND_SHIELD;
         this.maxCapacitance = DEFAULT_MAX_STAT;
         this.maxHeat = DEFAULT_MAX_STAT;
         this.maxPowerGrid = DEFAULT_MAX_STAT;
         this.maxCpu = DEFAULT_MAX_STAT;
         this.maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
-        this.armor = DEFAULT_MAX_STAT;
-        this.shield = DEFAULT_MAX_STAT;
+        this.armor = maxArmor;
+        this.shield = maxShield;
         this.capacitance = DEFAULT_MAX_STAT;
         this.heat = 0.0D;
         this.powerGrid = 0.0D;
@@ -433,8 +436,8 @@ public final class CombatWalkerState {
      * except that a current value above a newly lowered maximum is clamped.
      */
     public void installCoreProfile(CombatWalkerCoreProfile profile) {
-        this.maxShield = Math.max(DEFAULT_MAX_STAT, profile.maxHealth());
-        this.maxArmor = Math.max(DEFAULT_MAX_STAT, profile.maxArmor());
+        this.maxShield = Math.max(DEFAULT_MAX_ARMOR_AND_SHIELD, profile.maxHealth());
+        this.maxArmor = Math.max(DEFAULT_MAX_ARMOR_AND_SHIELD, profile.maxArmor());
         this.maxCapacitance = Math.max(DEFAULT_MAX_STAT, profile.maxCapacitance());
         this.maxHeat = Math.max(DEFAULT_MAX_STAT, profile.maxHeat());
         this.maxPowerGrid = Math.max(DEFAULT_MAX_STAT, profile.maxPowerGrid());
@@ -492,23 +495,29 @@ public final class CombatWalkerState {
 
     public static CombatWalkerState load(CompoundTag tag) {
         CombatWalkerState state = new CombatWalkerState();
-        state.maxArmor = readMax(tag, "MaxArmor");
-        state.maxShield = readMax(tag, "MaxShield");
-        state.maxCapacitance = readMax(tag, "MaxCapacitance");
-        state.maxCpu = readMax(tag, "MaxCpu");
-        state.maxPowerGrid = readMax(tag, "MaxPowerGrid");
-        state.maxHeat = readMax(tag, "MaxHeat");
         int modelVersion = tag.getInt(STAT_MODEL_TAG);
-        if (modelVersion < STAT_MODEL_VERSION) {
-            state.resetToControllerDefaults();
+        if (modelVersion < CAPACITY_ONLY_CORES_VERSION) {
             state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
             return state;
         }
+        double defaultPool = modelVersion == 3 ? 10.0D : DEFAULT_MAX_ARMOR_AND_SHIELD;
+        state.maxArmor = readMax(tag, "MaxArmor", defaultPool);
+        state.maxShield = readMax(tag, "MaxShield", defaultPool);
+        state.maxCapacitance = readMax(tag, "MaxCapacitance", DEFAULT_MAX_STAT);
+        state.maxCpu = readMax(tag, "MaxCpu", DEFAULT_MAX_STAT);
+        state.maxPowerGrid = readMax(tag, "MaxPowerGrid", DEFAULT_MAX_STAT);
+        state.maxHeat = readMax(tag, "MaxHeat", DEFAULT_MAX_STAT);
         state.maxSpeedGear = CombatWalkerGear.sanitizeMaxSpeedGear(
                 tag.contains("MaxSpeedGear") ? tag.getInt("MaxSpeedGear")
                         : CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR);
         state.armor = readClamped(tag, "Armor", state.maxArmor, state.maxArmor);
         state.shield = readClamped(tag, "Shield", state.maxShield, state.maxShield);
+        if (modelVersion == 3 && state.hasStockV3Capacities()) {
+            state.armor *= 20.0D;
+            state.maxArmor *= 20.0D;
+            state.shield *= 20.0D;
+            state.maxShield *= 20.0D;
+        }
         state.capacitance = readClamped(tag, "Capacitance", state.maxCapacitance, state.maxCapacitance);
         state.cpu = readClamped(tag, "Cpu", state.maxCpu, 0.0D);
         state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, 0.0D);
@@ -525,9 +534,18 @@ public final class CombatWalkerState {
         return state;
     }
 
-    private static double readMax(CompoundTag tag, String key) {
-        double value = tag.contains(key) ? tag.getDouble(key) : DEFAULT_MAX_STAT;
-        return Double.isFinite(value) && value > 0.0D ? value : DEFAULT_MAX_STAT;
+    // Only migrate the shipped v3 pairs. Keep custom capacities as saved.
+    private boolean hasStockV3Capacities() {
+        return (maxArmor == 10 && maxShield == 10)  // Controller
+                || (maxArmor == 12 && maxShield == 16)  // Light
+                || (maxArmor == 20 && maxShield == 20)  // Standard
+                || (maxArmor == 40 && maxShield == 32)  // Heavy
+                || (maxArmor == 10 && maxShield == 14); // Experimental
+    }
+
+    private static double readMax(CompoundTag tag, String key, double fallback) {
+        double value = tag.contains(key) ? tag.getDouble(key) : fallback;
+        return Double.isFinite(value) && value > 0.0D ? value : fallback;
     }
 
     private static double readClamped(CompoundTag tag, String key, double maximum, double fallback) {
