@@ -218,7 +218,7 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
         BlockPos signalPos = equipmentPos.above();
-        combat.hurt(6.0D); // shield 4 / armor 10 / energy 10
+        combat.hurt(combat.maxShield() - 4.0D); // shield 4, armor full
 
         // No redstone signal: no new cycle, no energy, no cooldown.
         WalkerHealthEquipmentRuntime.tick(core);
@@ -315,10 +315,10 @@ public final class WalkerHealthEquipmentGameTests {
 
         // A full shield still pays and starts a fresh cooldown once the old
         // cooldown has finished and power is present.
-        combat.addShield(100.0D); // clamp back to full
+        combat.addShield(combat.maxShield()); // clamp back to full
         level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
         WalkerHealthEquipmentRuntime.tick(core);
-        if (!close(combat.shield(), 10.0D) || !close(combat.capacitance(), 4.0D)
+        if (!close(combat.shield(), combat.maxShield()) || !close(combat.capacitance(), 4.0D)
                 || equipment.cooldownTicks(slot) != 40) {
             h.fail("full-shield cycle at ready state did not pay and enter cooldown: shield="
                     + combat.shield() + " energy=" + combat.capacitance()
@@ -352,7 +352,7 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
         BlockPos signalPos = equipmentPos.above();
-        combat.hurt(19.0D); // shield 0 / armor 1 / energy 10
+        combat.hurt(combat.maxShield() + combat.maxArmor() - 1.0D); // leave one armor point
 
         // Unpowered at idle: no new cycle.
         WalkerHealthEquipmentRuntime.tick(core);

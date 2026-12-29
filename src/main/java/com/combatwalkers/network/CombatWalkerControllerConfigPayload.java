@@ -12,12 +12,10 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /**
- * Client -> server: the combat walker controller GUI changed the construction
- * mode and/or the gait optimization switch. {@code gaitOptimization == true}
- * selects the mod's optimized gait; false selects stock Let it Walk gait.
+ * Controller settings for construction, gait and movement after dismount.
  */
 public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolean constructionMode,
-                                                  boolean gaitOptimization) implements CustomPacketPayload {
+                                                  boolean gaitOptimization, boolean rememberWalkKeys) implements CustomPacketPayload {
     public static final Type<CombatWalkerControllerConfigPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_controller_config"));
 
@@ -26,6 +24,7 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
                     BlockPos.STREAM_CODEC, CombatWalkerControllerConfigPayload::controllerPos,
                     ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::constructionMode,
                     ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::gaitOptimization,
+                    ByteBufCodecs.BOOL, CombatWalkerControllerConfigPayload::rememberWalkKeys,
                     CombatWalkerControllerConfigPayload::new);
 
     public static void register(RegisterPayloadHandlersEvent event) {
@@ -37,7 +36,7 @@ public record CombatWalkerControllerConfigPayload(BlockPos controllerPos, boolea
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
                 PilotAuthority.applyControllerConfig(player, payload.controllerPos(),
-                        payload.constructionMode(), payload.gaitOptimization());
+                        payload.constructionMode(), payload.gaitOptimization(), payload.rememberWalkKeys());
             }
         });
     }

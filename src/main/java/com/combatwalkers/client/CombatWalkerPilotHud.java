@@ -172,6 +172,7 @@ public final class CombatWalkerPilotHud {
         if (!active) {
             clearArmament();
             WalkerRadarHud.clear();
+            MissileThreatHud.clear();
             return;
         }
         CombatWalkerPilotHud.armor = armor;
@@ -333,6 +334,7 @@ public final class CombatWalkerPilotHud {
         rightReloadTicks = 0;
         clearArmament();
         WalkerRadarHud.clear();
+        MissileThreatHud.clear();
     }
 
     public static boolean isActive() {
@@ -343,7 +345,7 @@ public final class CombatWalkerPilotHud {
         return active && flying;
     }
 
-    public static void render(GuiGraphics graphics) {
+    public static void render(GuiGraphics graphics, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         if (!active || mc.options.hideGui) {
             return;
@@ -371,7 +373,7 @@ public final class CombatWalkerPilotHud {
         drawVerticalBar(graphics, heatX, verticalY, verticalW, verticalH, heat, maxHeat, 0xFFFF8C1A);
         // Radar sits immediately left of the capacitance bar; the capacity
         // bar keeps its established position and size.
-        WalkerRadarHud.render(graphics, capacityX, verticalY, verticalH);
+        WalkerRadarHud.render(graphics, capacityX, verticalY, verticalH, partialTick);
 
         drawHorizontalBar(graphics, font, x, shieldY, barW, barH, shield, maxShield,
                 "hud.letitwalk_combat_walkers.shield", 0xFF3A8DFF);
@@ -382,6 +384,7 @@ public final class CombatWalkerPilotHud {
         renderCenterInstrumentHud(graphics, font, width, height);
         renderHandWeaponIndicators(graphics, font, width, height);
         renderAimAssistOverlay(graphics, mc, width, height);
+        MissileThreatHud.render(graphics, partialTick);
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
@@ -860,7 +863,7 @@ public final class CombatWalkerPilotHud {
     }
 
     @Nullable
-    private static double[] projectToGui(double x, double y, double z, int width, int height) {
+    private static Vector4f cameraSpace(double x, double y, double z) {
         if (worldModelView == null || worldProjection == null) {
             return null;
         }
@@ -868,7 +871,24 @@ public final class CombatWalkerPilotHud {
                 (float) (x - assistCameraX),
                 (float) (y - assistCameraY),
                 (float) (z - assistCameraZ), 1.0F);
-        worldModelView.transform(view);
+        return worldModelView.transform(view);
+    }
+
+    /** Use clip-space direction before perspective division so targets behind us don't flip. */
+    static double targetBearing(double x, double y, double z, int width, int height) {
+        Vector4f view = cameraSpace(x, y, z);
+        if (view == null) return Double.NaN;
+        if (Math.hypot(view.x, view.y) < Math.abs(view.z) * 1.0e-6) {
+            return view.z > 0 ? Math.PI / 2 : Double.NaN;
+        }
+        Vector4f clip = worldProjection.transform(view);
+        return Math.atan2(-clip.y * height, clip.x * width);
+    }
+
+    @Nullable
+    static double[] projectToGui(double x, double y, double z, int width, int height) {
+        Vector4f view = cameraSpace(x, y, z);
+        if (view == null) return null;
         if (view.z >= -0.05F || !Float.isFinite(view.x) || !Float.isFinite(view.y)) {
             return null;
         }

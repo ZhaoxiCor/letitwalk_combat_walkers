@@ -8,7 +8,6 @@ import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
-import rbasamoyai.createbigcannons.munitions.big_cannon.AbstractBigCannonProjectile;
 
 /**
  * Version-pinned CBC 5.11.7 observation point: {@code fireShot} is void, so a
@@ -22,7 +21,7 @@ public abstract class MountedBigCannonContraptionMixin {
     private boolean combatwalkers$observeAuthorizedProjectile(ServerLevel level, Entity entity,
                                                                Operation<Boolean> original) {
         boolean accepted = original.call(level, entity);
-        CbcNativeFireAttempt.observeEntityAdd(entity instanceof AbstractBigCannonProjectile, accepted);
+        CbcNativeFireAttempt.observeEntityAdd(entity, accepted);
         return accepted;
     }
 }

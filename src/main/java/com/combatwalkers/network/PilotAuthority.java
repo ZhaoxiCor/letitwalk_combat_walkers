@@ -24,6 +24,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -54,10 +55,13 @@ import java.util.UUID;
 public final class PilotAuthority {
     /** Maximum squared chair-interaction distance, in blocks. */
     public static final double MAX_CHAIR_DISTANCE_SQR = 144.0D;
-    /** Matches the client crosshair pick range; longer requests are rejected. */
+    /** Maximum distance of the stored crosshair point from the server eye. */
     public static final double MAX_AIM_RANGE = 256.0D;
-    private static final double MAX_AIM_RANGE_SQR = MAX_AIM_RANGE * MAX_AIM_RANGE;
+    /** Allows the client and server eye positions to differ slightly at the pick-range boundary. */
+    private static final double AIM_RANGE_MOVEMENT_TOLERANCE = 0.5D;
     private static final double AIM_RAY_TOLERANCE_SQR = 1.0E-3D;
+    /** Leaves room for BlockGetter's endpoint expansion while clipping before an unloaded chunk. */
+    private static final double CHUNK_CLIP_BACKOFF_PARAMETER = 1.0E-6D;
     /** Burst size for mutating requests from one player. */
     public static final int REQUEST_BURST = 80;
     /** Sustained request budget per player; a normal client peaks near 30/s. */
@@ -162,9 +166,11 @@ public final class PilotAuthority {
 
     /**
      * Applies one pilot aim packet. The target must be finite, inside the
-     * crosshair range, in a loaded chunk and reachable from the pilot's eye
-     * without passing through a world/walker block. The server derives the
-     * assist ray from its own copy of the pilot eye and this validated point.
+     * crosshair range and reachable through the loaded portion of the path
+     * without passing through a world/walker block. Unloaded chunks are never
+     * queried by the ray clip and do not invalidate the virtual aim point. The
+     * server derives the assist ray from its own copy of the pilot eye and this
+     * validated point.
      */
     public static boolean applyAim(ServerPlayer player, BlockPos chairPos, boolean hasTarget, Vec3 target) {
         ServerLevel level = levelOf(player);
@@ -184,13 +190,19 @@ public final class PilotAuthority {
             }
             Vec3 delta = target.subtract(eye);
             double distanceSqr = delta.lengthSqr();
-            if (!(distanceSqr >= 1.0E-8D) || distanceSqr > MAX_AIM_RANGE_SQR
-                    || !level.hasChunkAt(BlockPos.containing(target))
-                    || !clearAimRay(level, pilot.core(), eye, target)) {
+            double maxAcceptedRange = MAX_AIM_RANGE + AIM_RANGE_MOVEMENT_TOLERANCE;
+            if (!(distanceSqr >= 1.0E-8D) || distanceSqr > maxAcceptedRange * maxAcceptedRange) {
+                return false;
+            }
+            double distance = Math.sqrt(distanceSqr);
+            Vec3 validatedTarget = distance > MAX_AIM_RANGE
+                    ? eye.add(delta.scale(MAX_AIM_RANGE / distance)) : target;
+            Vec3 clipEnd = loadedRayEnd(level, eye, validatedTarget);
+            if (!eye.equals(clipEnd) && !clearLoadedRay(level, pilot.core(), eye, clipEnd)) {
                 return false;
             }
             direction = delta.normalize();
-            aimPoint = target;
+            aimPoint = validatedTarget;
         } else {
             direction = player.getViewVector(1.0F);
             if (!finite(direction) || direction.lengthSqr() < 1.0E-8D) {
@@ -300,11 +312,12 @@ public final class PilotAuthority {
     }
 
     /**
-     * Applies controller construction/gait changes only when the sender has
+     * Applies controller settings only when the sender has
      * the matching controller menu open and it is still valid.
      */
     public static boolean applyControllerConfig(ServerPlayer player, BlockPos controllerPos,
-                                                boolean constructionMode, boolean gaitOptimization) {
+                                                boolean constructionMode, boolean gaitOptimization,
+                                                boolean rememberWalkKeys) {
         ServerLevel level = levelOf(player);
         if (level == null || !allowRequest(player)) {
             return false;
@@ -321,6 +334,7 @@ public final class PilotAuthority {
         }
         access.setConstructionMode(constructionMode);
         WalkerPoseAccess.applyGaitOptimization(core, gaitOptimization);
+        WalkerPoseAccess.applyRememberWalkKeys(core, rememberWalkKeys);
         return true;
     }
 
@@ -425,7 +439,12 @@ public final class PilotAuthority {
         return level;
     }
 
-    private static boolean clearAimRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
+    public static boolean clearAimRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
+        // A lock needs a verified path all the way to the entity, unlike a virtual aim point.
+        return loadedRayEnd(level, eye, target).equals(target) && clearLoadedRay(level, core, eye, target);
+    }
+
+    private static boolean clearLoadedRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
         ClipContext clip = new ClipContext(eye, target, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, CollisionContext.empty());
         Set<UUID> ownSubLevels = WalkerBodyFilter.subLevelIds(core);
@@ -438,6 +457,43 @@ public final class PilotAuthority {
                     >= target.distanceToSqr(eye);
         }
         return true;
+    }
+
+    public static Vec3 loadedRayEnd(ServerLevel level, Vec3 start, Vec3 end) {
+        return loadedAimEnd(start, end, (x, z) -> level.getChunkSource().getChunkNow(x, z) != null);
+    }
+
+    @FunctionalInterface
+    interface LoadedChunks {
+        boolean contains(int x, int z);
+    }
+
+    /**
+     * Use vanilla's ray traversal in chunk coordinates, including its corner
+     * ordering and endpoint expansion. Sable targeting requires a real surface
+     * hit before this endpoint. Entity targeting rejects any truncated path.
+     */
+    static Vec3 loadedAimEnd(Vec3 start, Vec3 end, LoadedChunks loaded) {
+        Vec3 from = new Vec3(start.x / 16.0D, 0, start.z / 16.0D);
+        Vec3 to = new Vec3(end.x / 16.0D, 0, end.z / 16.0D);
+        if (from.equals(to)) {
+            return loaded.contains((int) Math.floor(from.x), (int) Math.floor(from.z)) ? end : start;
+        }
+        return BlockGetter.traverseBlocks(from, to, loaded, (chunks, pos) -> {
+            if (chunks.contains(pos.getX(), pos.getZ())) {
+                return null;
+            }
+            // Entry into a chunk occurs once both horizontal axes are inside.
+            double entry = Math.max(entryTime(from.x, to.x, pos.getX()),
+                    entryTime(from.z, to.z, pos.getZ()));
+            return entry <= CHUNK_CLIP_BACKOFF_PARAMETER ? start
+                    : start.lerp(end, entry - CHUNK_CLIP_BACKOFF_PARAMETER);
+        }, chunks -> end);
+    }
+
+    private static double entryTime(double from, double to, int chunk) {
+        if (from == to) return Double.NEGATIVE_INFINITY;
+        return ((to > from ? chunk : chunk + 1) - from) / (to - from);
     }
 
     private static boolean allowedFrequencyStack(ItemStack stack) {

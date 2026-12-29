@@ -31,12 +31,24 @@ import java.util.Objects;
  *                           propellant loading
  * @param aimSource          legal aim source in effect for this mount (first axis of §14.2);
  *                           never an illegal combination
+ * @param fixedMount         whether the CBC mount is fixed and cannot be aimed by the pilot
  */
 public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation materialId,
                               int barrelCount, int chamberCount, int muzzleCount, int breechCount,
                               int recoilSpringCount, BreechKind breechKind, boolean autoLoadable,
                               FireAssignment effectiveAssignment, ItemStack ammoFilter,
-                              ItemStack propellantFilter, AimSource aimSource) {
+                              ItemStack propellantFilter, AimSource aimSource, boolean fixedMount) {
+
+    /** Compatibility constructor for callers that predate fixed-mount projection. */
+    public CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation materialId,
+                           int barrelCount, int chamberCount, int muzzleCount, int breechCount,
+                           int recoilSpringCount, BreechKind breechKind, boolean autoLoadable,
+                           FireAssignment effectiveAssignment, ItemStack ammoFilter,
+                           ItemStack propellantFilter, AimSource aimSource) {
+        this(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount, breechCount,
+                recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
+                propellantFilter, aimSource, false);
+    }
 
     /**
      * Compatibility constructor for callers that predate the two-axis config:
@@ -48,7 +60,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
                            FireAssignment effectiveAssignment, ItemStack ammoFilter) {
         this(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount, breechCount,
                 recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
-                ItemStack.EMPTY, AimSource.FOLLOW_MOUSE);
+                ItemStack.EMPTY, AimSource.FOLLOW_MOUSE, false);
     }
 
     /** Source-compatible constructor for callers that predate the propellant filter. */
@@ -58,7 +70,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
                            FireAssignment effectiveAssignment, ItemStack ammoFilter, AimSource aimSource) {
         this(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount, breechCount,
                 recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
-                ItemStack.EMPTY, aimSource);
+                ItemStack.EMPTY, aimSource, false);
     }
 
     /** Cannon families recognised by the armament system. */
@@ -130,7 +142,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
         Objects.requireNonNull(assignment, "assignment");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
                 breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter,
-                propellantFilter, aimSource);
+                propellantFilter, aimSource, fixedMount);
     }
 
     /**
@@ -141,7 +153,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
         Objects.requireNonNull(source, "source");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
                 breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
-                propellantFilter, source);
+                propellantFilter, source, fixedMount);
     }
 
     /**
@@ -153,7 +165,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
         Objects.requireNonNull(filter, "filter");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
                 breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, filter,
-                propellantFilter, aimSource);
+                propellantFilter, aimSource, fixedMount);
     }
 
     /**
@@ -164,7 +176,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
         Objects.requireNonNull(filter, "filter");
         return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
                 breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, ammoFilter,
-                filter, aimSource);
+                filter, aimSource, fixedMount);
     }
 
     /**
@@ -197,6 +209,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
                 && breechKind == that.breechKind
                 && effectiveAssignment == that.effectiveAssignment
                 && aimSource == that.aimSource
+                && fixedMount == that.fixedMount
                 && ItemStack.matches(ammoFilter, that.ammoFilter)
                 && ItemStack.matches(propellantFilter, that.propellantFilter);
     }
@@ -204,7 +217,7 @@ public record CannonMountInfo(BlockPos mountPos, Family family, ResourceLocation
     @Override
     public int hashCode() {
         int result = Objects.hash(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
-                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, aimSource);
+                breechCount, recoilSpringCount, breechKind, autoLoadable, effectiveAssignment, aimSource, fixedMount);
         result = 31 * result + ammoFilter.getCount();
         result = 31 * result + (ammoFilter.isEmpty() ? 0 : ItemStack.hashItemAndComponents(ammoFilter));
         result = 31 * result + propellantFilter.getCount();

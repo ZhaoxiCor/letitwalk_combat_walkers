@@ -28,6 +28,7 @@ public enum PilotFunction {
     FIRE_CONTROL_TOGGLE("fire_control_toggle", 0),
     AIM_ASSIST_TOGGLE("aim_assist_toggle", 0),
     RADAR_RANGE("radar_range", 0),
+    SWITCH_MISSILE_TARGET("switch_missile_target", 0),
     LEAN("lean", 0),
     LEAN_MODE("lean_mode", 0),
     LIMB_1("limb_1", 0),

@@ -35,7 +35,7 @@ import java.util.WeakHashMap;
  * gripped by the hand can use the same aim axis for its muzzle.
  *
  * The solver works directly on the arm's rest pivots/axes and applies a
- * damped least-squares orientation step on the joint rotation vector, then
+ * damped least-squares step for both muzzle travel and aim direction, then
  * limits the per-tick joint change so the arm tracks the crosshair smoothly.
  */
 public final class WalkerArmAim {
@@ -51,6 +51,8 @@ public final class WalkerArmAim {
     private static final double ELBOW_NEAR_REST = Math.toRadians(0.05D);
     /** Solved orientation residual above this means the target is in an arm dead zone. */
     private static final double SOLVED_AIM_LIMIT = Math.toRadians(15.0D);
+    /** Extra pose-only grace after both the direct point and assist lock expire. */
+    private static final int POSE_HOLD_TICKS = 10;
     private static final double AIM_DIRECTION_CHANGE_COS = Math.cos(Math.toRadians(3.0D));
     private static final double AIM_DIRECTION_EPSILON = 1.0E-6D;
 
@@ -70,11 +72,15 @@ public final class WalkerArmAim {
     private static final class AimState {
         /** Persistent commanded joint angles; independent of stock swing overrides. */
         double[] angles;
-        /** Latched dead-zone target direction: keep stock motion until crosshair moves. */
-        boolean dead;
+        long lastTargetTick = Long.MIN_VALUE;
+        long poseTick = Long.MIN_VALUE;
+        /** Best reachable angles for a dead-zone direction. Never authorizes a shot. */
+        double[] limitedAngles;
         double deadX;
         double deadY;
         double deadZ;
+        double deadRange;
+        double deadMuzzle;
         /** Latched engagement for tool-hand reach hysteresis. */
         boolean toolEngaged;
     }
@@ -89,6 +95,14 @@ public final class WalkerArmAim {
     }
 
     private record HandInfo(BlockPos plotPos, double[] restCenter, Direction facing, Direction outward) {
+        double[] aimRest(double muzzle) {
+            if (muzzle == 0.0D) return restCenter;
+            // The barrel rides on the hand. Rotate its full offset with the terminal segment.
+            Vec3 tip = WalkerWeaponRules.heldWeaponMuzzle(
+                    new Vec3(restCenter[0], restCenter[1], restCenter[2]),
+                    Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atLowerCornerOf(outward.getNormal()), muzzle);
+            return new double[]{tip.x, tip.y, tip.z};
+        }
     }
 
     /**
@@ -111,7 +125,7 @@ public final class WalkerArmAim {
         Vec3 directWorld = access.getAimTarget(time);
         AssistAimState assistState = access.isAssistAimEnabled()
                 ? access.getAssistAimState(time) : null;
-        if (directWorld == null && assistState == null) {
+        if (directWorld == null && assistState == null && !access.isFireControlArmed()) {
             clearAimTracking(be);
             return;
         }
@@ -155,15 +169,20 @@ public final class WalkerArmAim {
                 targetWorld = directWorld;
             }
             if (targetWorld == null) {
-                aim.dead = false;
-                aim.angles = null;
+                if (!toolHand && aim.lastTargetTick != Long.MIN_VALUE && time >= aim.lastTargetTick
+                        && time - aim.lastTargetTick <= POSE_HOLD_TICKS) {
+                    holdPose(built, aim, time);
+                } else {
+                    AIM_STATES.remove(leg);
+                }
                 continue;
             }
             Vec3 targetLocalVec = pose.transformPositionInverse(targetWorld)
                     .subtract(Vec3.atLowerCornerOf(core));
             if (!finite(targetLocalVec)) {
-                aim.dead = false;
-                aim.angles = null;
+                if (!toolHand) {
+                    holdPose(built, aim, time);
+                }
                 continue;
             }
             double[] target = {targetLocalVec.x, targetLocalVec.y, targetLocalVec.z};
@@ -173,7 +192,8 @@ public final class WalkerArmAim {
             double dirZ = targetLen > AIM_DIRECTION_EPSILON ? targetLocalVec.z / targetLen : 0.0D;
             boolean hasDir = targetLen > AIM_DIRECTION_EPSILON;
             if (toolHand) {
-                aim.dead = false;
+                aim.limitedAngles = null;
+                aim.lastTargetTick = Long.MIN_VALUE;
                 List<double[]> toolPoints = toolRestPoints(be, leg);
                 if (!toolPoints.isEmpty()) {
                     // Solve first, then decide from the solved cutter-front
@@ -192,82 +212,77 @@ public final class WalkerArmAim {
                         continue;
                     }
                     aim.toolEngaged = true;
-                    int n = built.angles.length;
-                    double[] angles = aim.angles;
-                    if (angles == null || angles.length != n) {
-                        angles = built.angles.clone();
-                        aim.angles = angles;
-                    }
-                    for (int i = 0; i < n; i++) {
-                        angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
-                    }
-                    System.arraycopy(angles, 0, built.angles, 0, n);
-                    if (built.wobble != null) {
-                        Arrays.fill(built.wobble, 0.0D);
-                    }
-                    if (built.wobbleRate != null) {
-                        Arrays.fill(built.wobbleRate, 0.0D);
-                    }
-                    built.freedom = 0.0D;
+                    approachPose(built, aim, solved, time);
                     ACTIVE_AIMED.add(leg);
                     TOOL_ENGAGED.add(leg);
                     continue;
                 }
             }
-            if (aim.dead) {
-                if (hasDir && aim.deadX * dirX + aim.deadY * dirY + aim.deadZ * dirZ
-                        < AIM_DIRECTION_CHANGE_COS) {
-                    aim.dead = false;
+            aim.lastTargetTick = time;
+            double muzzle = muzzleOffset(be, info.plotPos);
+            if (aim.limitedAngles != null) {
+                // The same bearing can become reachable as the target closes or the weapon changes.
+                if (!hasDir || aim.limitedAngles.length != built.angles.length || muzzle != aim.deadMuzzle
+                        || Math.abs(targetLen - aim.deadRange) > Math.max(0.25D, aim.deadRange * 0.05D)
+                        || aim.deadX * dirX + aim.deadY * dirY + aim.deadZ * dirZ < AIM_DIRECTION_CHANGE_COS) {
+                    aim.limitedAngles = null;
                 } else {
-                    aim.angles = null;
+                    approachPose(built, aim, aim.limitedAngles, time);
                     continue;
                 }
             }
             double[] facingRest = {info.facing.getStepX(), info.facing.getStepY(), info.facing.getStepZ()};
-            double muzzle = muzzleOffset(be, info.plotPos);
-            double[] solved = solve(built, leg, info.restCenter, facingRest, target,
-                    leg.armBase, aim.angles, muzzle);
-            if (solved == null || !allFinite(solved)
-                    || orientationError(built, solved, info.restCenter, facingRest, target, muzzle)
-                    > SOLVED_AIM_LIMIT) {
-                // Dead zone for this arm (target outside its joint limits or solver
-                // failure): latch the direction, discard the aim pose and let stock
-                // arm motion run instead of forcing/twitching the model.
-                aim.angles = null;
-                aim.dead = hasDir;
+            double[] aimRest = info.aimRest(muzzle);
+            AimSolution solution = solve(built, leg, aimRest, facingRest, target, leg.armBase, aim.angles);
+            if (solution == null || !Double.isFinite(solution.error()) || !allFinite(solution.angles())) {
+                // No usable angles. Keep the last command and retry on the next tick.
+                holdPose(built, aim, time);
+                continue;
+            }
+            approachPose(built, aim, solution.angles(), time);
+            if (solution.error() > SOLVED_AIM_LIMIT) {
+                aim.limitedAngles = hasDir ? solution.angles() : null;
                 aim.deadX = dirX;
                 aim.deadY = dirY;
                 aim.deadZ = dirZ;
+                aim.deadRange = targetLen;
+                aim.deadMuzzle = muzzle;
                 continue;
             }
-            int n = built.angles.length;
-            double[] angles = aim.angles;
-            if (angles == null || angles.length != n) {
-                // Seed from the current stock pose once, then keep our own accumulator:
-                // stock swingArms overwrites built.angles every walking tick, so aiming
-                // must advance from here rather than from the reset stock angle.
-                angles = built.angles.clone();
-                aim.angles = angles;
-            }
-            for (int i = 0; i < n; i++) {
-                angles[i] += clamp(solved[i] - angles[i], -MAX_STEP, MAX_STEP);
-            }
-            System.arraycopy(angles, 0, built.angles, 0, n);
-            if (built.wobble != null) {
-                Arrays.fill(built.wobble, 0.0D);
-            }
-            if (built.wobbleRate != null) {
-                Arrays.fill(built.wobbleRate, 0.0D);
-            }
-            built.freedom = 0.0D;
             ACTIVE_AIMED.add(leg);
         }
+    }
+
+    private static void approachPose(BuiltLeg built, AimState aim, double[] solved, long time) {
+        // Stock swingArms overwrites built.angles, so keep a separate command accumulator.
+        if (aim.angles == null || aim.angles.length != solved.length) {
+            aim.angles = built.angles.clone();
+        }
+        for (int i = 0; i < solved.length; i++) {
+            aim.angles[i] += clamp(solved[i] - aim.angles[i], -MAX_STEP, MAX_STEP);
+        }
+        holdPose(built, aim, time);
+    }
+
+    private static void holdPose(BuiltLeg built, AimState aim, long time) {
+        if (aim.angles == null || aim.angles.length != built.angles.length) {
+            return;
+        }
+        System.arraycopy(aim.angles, 0, built.angles, 0, aim.angles.length);
+        aim.poseTick = time;
+        steady(built);
+    }
+
+    private static void steady(BuiltLeg built) {
+        if (built.wobble != null) Arrays.fill(built.wobble, 0.0D);
+        if (built.wobbleRate != null) Arrays.fill(built.wobbleRate, 0.0D);
+        built.freedom = 0.0D;
     }
 
     /**
      * Removes cosmetic free-arm inertia from aimed arms so the hand stays on
      * target while physics substeps run. Called from LimbInertia.step RETURN.
-     * Arms that gave up aiming are not included, so their stock wobble resumes.
+     * A limited or briefly held pose also needs stabilization.
      */
     public static void steadyAimedArms(WalkerCoreBlockEntity be) {
         if (be == null || be.getLevel() == null || be.legs.isEmpty()) {
@@ -281,26 +296,18 @@ public final class WalkerArmAim {
             return;
         }
         long now = be.getLevel().getGameTime();
-        if (access.getAimTarget(now) == null
-                && (!access.isAssistAimEnabled() || access.getAssistAimState(now) == null)) {
-            return;
-        }
         for (LegRuntime leg : be.legs) {
-            if (leg == null || !ACTIVE_AIMED.contains(leg)) {
-                continue;
+            AimState aim = leg == null ? null : AIM_STATES.get(leg);
+            if (aim != null && aim.poseTick == now && leg.built != null) {
+                steady(leg.built);
             }
-            BuiltLeg built = leg.built;
-            if (built == null) {
-                continue;
-            }
-            if (built.wobble != null) {
-                Arrays.fill(built.wobble, 0.0D);
-            }
-            if (built.wobbleRate != null) {
-                Arrays.fill(built.wobbleRate, 0.0D);
-            }
-            built.freedom = 0.0D;
         }
+    }
+
+    /** Only a successful weapon-hand solve this tick can authorize assisted fire. */
+    public static boolean hasFireSolution(@Nullable LegRuntime leg, long time) {
+        AimState aim = leg == null ? null : AIM_STATES.get(leg);
+        return aim != null && aim.poseTick == time && isActivelyAiming(leg) && !isToolEngaged(leg);
     }
 
     /**
@@ -465,10 +472,13 @@ public final class WalkerArmAim {
         return assist.aimPointFor(projectileSpeed);
     }
 
-    private static double[] solve(BuiltLeg built, LegRuntime leg, double[] handRest, double[] facingRest,
-                                  double[] target, double[] base, double[] initialAngles, double muzzle) {
+    record AimSolution(double[] angles, double error) {}
+
+    @Nullable
+    static AimSolution solve(BuiltLeg built, LegRuntime leg, double[] aimRest, double[] facingRest,
+                             double[] target, double[] base, @Nullable double[] initialAngles) {
         int n = built.joints.size();
-        if (n == 0 || handRest.length < 3 || facingRest.length < 3) {
+        if (n == 0 || aimRest.length < 3 || facingRest.length < 3) {
             return null;
         }
         double[] lo = new double[n];
@@ -498,10 +508,32 @@ public final class WalkerArmAim {
         }
 
         double[] seed = initialAngles != null && initialAngles.length == n ? initialAngles : built.angles;
-        double[] angles = new double[n];
-        for (int i = 0; i < n; i++) {
-            angles[i] = clamp(seed[i], lo[i], hi[i]);
+        double[] best = new double[n];
+        double bestError = refine(built, aimRest, facingRest, target, seed, lo, hi, pref, best, Double.POSITIVE_INFINITY);
+        if (bestError > SOLVED_AIM_LIMIT && n > 1) {
+            // A straight arm can hide a swivel's effect until a downstream hinge bends.
+            // Try both sides of that singularity before latching a dead zone.
+            double[][] axes = new double[n][];
+            built.chain.forward(base, axes);
+            for (int i = 0; i < n - 1; i++) {
+                double[] a = axes[i], b = axes[i + 1];
+                if (Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) > 0.999D) continue;
+                double[] trial = pref.clone();
+                for (int sign = -1; sign <= 1; sign += 2) {
+                    trial[i] = base[i] + sign * Math.toRadians(60);
+                    bestError = refine(built, aimRest, facingRest, target, trial, lo, hi, pref, best, bestError);
+                }
+                break;
+            }
         }
+        return Double.isFinite(bestError) ? new AimSolution(best, bestError) : null;
+    }
+
+    private static double refine(BuiltLeg built, double[] aimRest, double[] facingRest, double[] target,
+                                 double[] seed, double[] lo, double[] hi, double[] pref,
+                                 double[] best, double bestError) {
+        int n = seed.length;
+        double[] angles = new double[n];
         double[][] pts = new double[n][3];
         double[][] axes = new double[n][3];
         double[] p = new double[3];
@@ -514,14 +546,16 @@ public final class WalkerArmAim {
         double[] jz = new double[3];
         double[] yz = new double[3];
 
-        for (int it = 0; it < ITERATIONS; it++) {
-            kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
-            double dx = target[0] - (p[0] + d[0] * muzzle);
-            double dy = target[1] - (p[1] + d[1] * muzzle);
-            double dz = target[2] - (p[2] + d[2] * muzzle);
+        for (int i = 0; i < n; i++) angles[i] = clamp(seed[i], lo[i], hi[i]);
+        for (int it = 0; it <= ITERATIONS; it++) {
+            kinematics(built, angles, aimRest, facingRest, p, d, pts, axes);
+            double dx = target[0] - p[0];
+            double dy = target[1] - p[1];
+            double dz = target[2] - p[2];
             double targetLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (targetLen < 1.0E-6D) {
-                break;
+                System.arraycopy(angles, 0, best, 0, n);
+                return 0.0D;
             }
             u[0] = dx / targetLen;
             u[1] = dy / targetLen;
@@ -533,7 +567,11 @@ public final class WalkerArmAim {
             double cz = d[0] * u[1] - d[1] * u[0];
             double sin = Math.sqrt(cx * cx + cy * cy + cz * cz);
             double angle = Math.atan2(sin, dot);
-            if (angle < ANGLE_EPSILON) {
+            if (angle < bestError) {
+                bestError = angle;
+                System.arraycopy(angles, 0, best, 0, n);
+            }
+            if (angle < ANGLE_EPSILON || it == ITERATIONS) {
                 break;
             }
             if (sin > 1.0E-5D) {
@@ -572,6 +610,12 @@ public final class WalkerArmAim {
                 break;
             }
 
+            // A joint can move the muzzle sideways without turning the barrel.
+            // Replace the raw axes with relative pointing velocities for both
+            // the aim step and the posture projection. FK rebuilds them next pass.
+            for (int i = 0; i < n; i++) {
+                pointingColumn(axes[i], pts[i], p, d, u, targetLen);
+            }
             double m00 = DAMPING2;
             double m01 = 0.0D;
             double m02 = 0.0D;
@@ -626,7 +670,26 @@ public final class WalkerArmAim {
                 angles[i] = clamp(angles[i] + delta, lo[i], hi[i]);
             }
         }
-        return angles;
+        return bestError;
+    }
+
+    /**
+     * A unit joint rotation moves the muzzle by v = axis × (muzzle - pivot).
+     * Ignore roll about the bore d and subtract the resulting line-of-sight
+     * rotation -u × v / distance. This also works for mirrored joint axes.
+     */
+    private static void pointingColumn(double[] axis, double[] pivot, double[] muzzle,
+                                       double[] d, double[] u, double distance) {
+        double rx = muzzle[0] - pivot[0];
+        double ry = muzzle[1] - pivot[1];
+        double rz = muzzle[2] - pivot[2];
+        double vx = axis[1] * rz - axis[2] * ry;
+        double vy = axis[2] * rx - axis[0] * rz;
+        double vz = axis[0] * ry - axis[1] * rx;
+        double roll = axis[0] * d[0] + axis[1] * d[1] + axis[2] * d[2];
+        axis[0] += (u[1] * vz - u[2] * vy) / distance - d[0] * roll;
+        axis[1] += (u[2] * vx - u[0] * vz) / distance - d[1] * roll;
+        axis[2] += (u[0] * vy - u[1] * vx) / distance - d[2] * roll;
     }
 
     /**
@@ -1021,32 +1084,6 @@ public final class WalkerArmAim {
             }
         }
         return true;
-    }
-
-    /**
-     * Angle between the hand's FACING aim axis and the direction from the hand
-     * to the target for the given joint angles.
-     */
-    private static double orientationError(BuiltLeg built, double[] angles, double[] handRest,
-                                           double[] facingRest, double[] target, double muzzle) {
-        int n = angles.length;
-        if (n == 0) {
-            return Math.PI;
-        }
-        double[][] pts = new double[n][3];
-        double[][] axes = new double[n][3];
-        double[] p = new double[3];
-        double[] d = new double[3];
-        kinematics(built, angles, handRest, facingRest, p, d, pts, axes);
-        double dx = target[0] - (p[0] + d[0] * muzzle);
-        double dy = target[1] - (p[1] + d[1] * muzzle);
-        double dz = target[2] - (p[2] + d[2] * muzzle);
-        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len < 1.0E-6D) {
-            return 0.0D;
-        }
-        double dot = clamp((d[0] * dx + d[1] * dy + d[2] * dz) / len, -1.0D, 1.0D);
-        return Math.acos(dot);
     }
 
     private static void clearAimTracking(WalkerCoreBlockEntity be) {

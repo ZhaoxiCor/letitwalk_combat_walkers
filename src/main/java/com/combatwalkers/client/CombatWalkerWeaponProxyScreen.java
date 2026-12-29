@@ -474,12 +474,14 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 TRIGGER_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, TRIGGER_BUTTON_WIDTH - 7,
                 hovered ? COLOR_BRIGHT : COLOR_NAME);
         boolean aimHovered = isAimButtonHovered(row, mouseX, mouseY);
-        boolean aimSelectable = AimSource.allowedFor(info.family()).size() > 1;
+        boolean aimSelectable = !info.fixedMount() && AimSource.allowedFor(info.family()).size() > 1;
         graphics.fill(AIM_BUTTON_X, buttonY, AIM_BUTTON_X + AIM_BUTTON_WIDTH,
                 buttonY + BIND_BUTTON_HEIGHT, aimHovered && aimSelectable ? 0xFF2C4058 : 0xFF1B242E);
         border(graphics, AIM_BUTTON_X, buttonY, AIM_BUTTON_WIDTH, BIND_BUTTON_HEIGHT,
                 !aimSelectable ? 0xFF39424E : aimHovered ? 0xFF7FB4E8 : 0xFF4C6380);
-        drawScaledClipped(graphics, this.font, aimSourceLabel(info.aimSource()),
+        drawScaledClipped(graphics, this.font, info.fixedMount()
+                        ? Component.translatable(KEY_PREFIX + "cannon_aim.fixed_mount")
+                        : aimSourceLabel(info.aimSource()),
                 AIM_BUTTON_X + 4, buttonY + 2, BUTTON_TEXT_SCALE, AIM_BUTTON_WIDTH - 7,
                 !aimSelectable ? COLOR_MUTED : aimHovered ? COLOR_BRIGHT : COLOR_NAME);
         // Filter column: big cannons get a second ghost slot for propellant.
@@ -568,7 +570,9 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 return Component.translatable(KEY_PREFIX + "cannon_cycle_help");
             }
             if (isAimButtonHovered(row, uiMouseX, uiMouseY)) {
-                return Component.translatable(KEY_PREFIX + "cannon_aim_cycle_help");
+                CannonMountInfo info = this.menu.cannonAt(row);
+                return Component.translatable(KEY_PREFIX + (info != null && info.fixedMount()
+                        ? "cannon_aim.fixed_mount_help" : "cannon_aim_cycle_help"));
             }
             int slotX = CombatWalkerWeaponProxyMenu.CANNON_AMMO_SLOT_X;
             int slotY = visible.top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
@@ -780,6 +784,8 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                     return true;
                 }
                 if (isAimButtonHovered(i, uiX, uiY)) {
+                    CannonMountInfo info = this.menu.cannonAt(i);
+                    if (info != null && info.fixedMount()) return true;
                     boolean forward = button == 0 && !Screen.hasShiftDown();
                     int id = forward
                             ? CombatWalkerWeaponProxyMenu.BUTTON_AIM_FORWARD_BASE + i

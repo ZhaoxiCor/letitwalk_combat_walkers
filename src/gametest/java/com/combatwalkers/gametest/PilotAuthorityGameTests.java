@@ -76,7 +76,7 @@ public final class PilotAuthorityGameTests {
         }
         if (PilotAuthority.applyTrigger(bystander, pos, 0x3FF, false)
                 || PilotAuthority.applyAim(bystander, pos, false, Vec3.ZERO)
-                || PilotAuthority.applyControllerConfig(bystander, pos, true, false)
+                || PilotAuthority.applyControllerConfig(bystander, pos, true, false, true)
                 || PilotAuthority.applyFaceActivation(bystander, pos, java.util.List.of())
                 || PilotAuthority.applyRedstoneChannels(bystander, pos, java.util.List.of())) {
             h.fail("unseated bystander was accepted by a pilot/controller request");

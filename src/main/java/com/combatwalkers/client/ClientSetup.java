@@ -17,6 +17,7 @@ public final class ClientSetup {
         modBus.addListener(ClientSetup::registerScreens);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onClientTick);
+        NeoForge.EVENT_BUS.addListener(MissileThreatHud::tick);
         NeoForge.EVENT_BUS.addListener(FaceMarkingClient::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(FaceMarkingClient::onClientTick);
         NeoForge.EVENT_BUS.addListener(FaceMarkingClient::onInteraction);
@@ -29,6 +30,7 @@ public final class ClientSetup {
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onScroll);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onPlayerTurn);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onInteraction);
+        NeoForge.EVENT_BUS.addListener(ChairPilotControl::onPilotKey);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onRenderGuiLayer);
         NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHud::onRenderLevel);
     }

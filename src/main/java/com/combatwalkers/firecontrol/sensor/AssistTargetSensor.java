@@ -2,21 +2,18 @@ package com.combatwalkers.firecontrol.sensor;
 
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
-import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
-import dev.letitwalk.walker.WalkerTracker;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -28,7 +25,6 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -55,69 +51,44 @@ public final class AssistTargetSensor {
     public static List<TargetObservation> collect(ServerLevel level, WalkerCoreBlockEntity selfCore,
                                                   Vec3 origin, @Nullable UUID pilotId, double range,
                                                   EngagementPolicy policy) {
-        List<TargetObservation> result = new ArrayList<>();
-        AABB search = AABB.ofSize(origin, range * 2.0D, range * 2.0D, range * 2.0D);
+        TargetCandidates candidates = new TargetCandidates(level, selfCore, policy);
+        candidates.include(origin, range);
+        return candidates.observations(origin, range, pilotId);
+    }
 
-        for (LivingEntity living : level.getEntitiesOfClass(LivingEntity.class, search,
-                entity -> isLivingCandidate(entity, pilotId))) {
-            AssistTargetKind kind = kindFor(living);
-            AssistTargetKey key = new AssistTargetKey(kind, living.getUUID());
-            if (!policy.isEngageable(level, selfCore, pilotId, key)) {
-                continue;
+    static void collectRaw(ServerLevel level, WalkerCoreBlockEntity selfCore, AABB search,
+                           Iterable<? extends Entity> entities, List<TargetObservation> result,
+                           EngagementPolicy policy) {
+        // EngagementPolicy checks living eligibility (including seats and hitbox proxies) per pilot.
+        for (Entity entity : entities) {
+            if (entity instanceof LivingEntity living && search.intersects(living.getBoundingBox())) {
+                AssistTargetKey key = new AssistTargetKey(kindFor(living), living.getUUID());
+                result.add(TargetObservation.of(key, living.getBoundingBox(), living.getType().getDescriptionId()));
             }
-            result.add(TargetObservation.of(
-                    key, living.getBoundingBox(),
-                    living.getType().getDescriptionId()));
         }
-
-        collectCombatWalkers(level, selfCore, pilotId, search, result, policy);
-
+        if (policy.allowsCombatWalkers()) {
+            collectCombatWalkers(level, selfCore, search, result);
+        }
         if (SableLifeTargetSource.isAvailable()) {
-            for (TargetObservation observation : SableLifeTargetSource.collect(level, origin, range)) {
-                if (policy.isEngageable(level, selfCore, pilotId, observation.key())) {
-                    result.add(observation);
-                }
-            }
+            result.addAll(SableLifeTargetSource.collect(level, search));
         }
-        return result;
     }
 
     public static AssistTargetKind kindFor(LivingEntity living) {
         return living instanceof Player ? AssistTargetKind.PLAYER : AssistTargetKind.LIVING;
     }
 
-    private static boolean isLivingCandidate(LivingEntity entity, @Nullable UUID pilotId) {
-        if (entity.isRemoved() || !entity.isAlive() || entity.isSpectator() || !entity.isPickable()) {
-            return false;
-        }
-        if (entity instanceof ArmorStand) {
-            return false;
-        }
-        if (entity instanceof Player player && player.getUUID().equals(pilotId)) {
-            return false;
-        }
-        if (entity.getVehicle() instanceof ControlChairSeatEntity) {
-            return false;
-        }
-        return !SableLifeTargetSource.isAvailable()
-                || !SableLifeTargetSource.isInternalEntity(entity);
-    }
-
     private static void collectCombatWalkers(ServerLevel level, WalkerCoreBlockEntity selfCore,
-                                             @Nullable UUID pilotId, AABB search,
-                                             List<TargetObservation> out, EngagementPolicy policy) {
+                                             AABB search, List<TargetObservation> out) {
         SubLevelContainer container = SubLevelContainer.getContainer(level);
         if (container == null) {
             return;
         }
         Set<UUID> seen = new HashSet<>();
-        Set<BlockPos> seenCorePositions = new HashSet<>();
-        for (SubLevel sub : container.getAllSubLevels()) {
+        for (var entry : SubLevelIndex.walkers(level, container).entrySet()) {
+            BlockPos corePos = entry.getKey();
+            SubLevel sub = container.getSubLevel(entry.getValue());
             if (sub == null || sub.isRemoved()) {
-                continue;
-            }
-            BlockPos corePos = WalkerTracker.coreOf(sub);
-            if (corePos == null || !seenCorePositions.add(corePos)) {
                 continue;
             }
             WalkerCoreBlockEntity other = WalkerCoreBlockEntity.at(level, corePos);
@@ -135,9 +106,6 @@ public final class AssistTargetSensor {
             AABB bounds = worldBounds(sub, corePos);
             if (bounds != null && bounds.intersects(search)) {
                 AssistTargetKey key = new AssistTargetKey(AssistTargetKind.COMBAT_WALKER, other.walkerId());
-                if (!policy.isEngageable(level, selfCore, pilotId, key)) {
-                    continue;
-                }
                 out.add(TargetObservation.of(key, bounds,
                         "hud.letitwalk_combat_walkers.target.combat_walker"));
             }

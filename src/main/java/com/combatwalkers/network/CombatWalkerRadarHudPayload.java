@@ -1,51 +1,47 @@
 package com.combatwalkers.network;
 
-import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.client.WalkerRadarHud;
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.entity.ControlChairSeatEntity;
-import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
+import com.combatwalkers.missile.MissileLock;
+import com.combatwalkers.missile.MissileTracker;
+import com.combatwalkers.missile.SubLevelContact;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
-import io.netty.buffer.ByteBuf;
-import io.netty.handler.codec.DecoderException;
-import net.minecraft.core.BlockPos;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.handling.IPayloadContext;
-import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
-/**
- * Server -> client: transient radar display snapshot for the piloted walker.
- * Contacts are already projected into normalized radar-screen coordinates and
- * contain no entity UUIDs. Sent only while seated when the snapshot changes.
- */
+/** Full cockpit state. Only RadarHudUpdate crosses the wire. */
 public record CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
-                                          List<RadarHudContact> contacts) implements CustomPacketPayload {
+                                          List<RadarHudContact> contacts, @Nullable Integer primaryId,
+                                          boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
+                                          List<SubLevelContact> subLevels) {
+    public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
+                                       List<RadarHudContact> contacts) {
+        this(active, range, fovDegrees, frameYaw, contacts, null, false, Set.of(), List.of(), List.of());
+    }
     public static final int MAX_CONTACTS = RadarCapability.DEFAULT_MAX_TRACKS;
-    public static final Type<CombatWalkerRadarHudPayload> TYPE =
-            new Type<>(ModRegistry.id("combat_walker_radar_hud"));
     public static final CombatWalkerRadarHudPayload INACTIVE =
             new CombatWalkerRadarHudPayload(false, 0.0D, 0.0F, 0.0F, List.of());
-    public static final StreamCodec<ByteBuf, CombatWalkerRadarHudPayload> STREAM_CODEC =
-            StreamCodec.of(CombatWalkerRadarHudPayload::encode, CombatWalkerRadarHudPayload::decode);
 
     public CombatWalkerRadarHudPayload {
         if (!active) {
@@ -53,7 +49,19 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             fovDegrees = 0.0F;
             frameYaw = 0.0F;
             contacts = List.of();
+            primaryId = null;
+            allowFriendlyTargets = false;
+            friendlyIds = Set.of();
+            locks = List.of();
+            subLevels = List.of();
         } else {
+            if (locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS
+                    || friendlyIds.size() > subLevels.size()) {
+                throw new IllegalArgumentException("Invalid missile HUD snapshot");
+            }
+            friendlyIds = Set.copyOf(friendlyIds);
+            locks = List.copyOf(locks);
+            subLevels = List.copyOf(subLevels);
             if (!Double.isFinite(range) || range <= 0.0D) {
                 throw new IllegalArgumentException("radar range must be finite and positive: " + range);
             }
@@ -70,120 +78,123 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         }
     }
 
-    private record Sent(long epoch, CombatWalkerRadarHudPayload payload) {
-    }
-
+    private record Sent(long epoch, @Nullable UUID walker, int sequence, CombatWalkerRadarHudPayload snapshot) {}
     private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
 
-    private static void encode(ByteBuf buf, CombatWalkerRadarHudPayload payload) {
-        buf.writeBoolean(payload.active());
-        buf.writeDouble(payload.range());
-        buf.writeFloat(payload.fovDegrees());
-        buf.writeFloat(payload.frameYaw());
-        buf.writeInt(payload.contacts().size());
-        for (RadarHudContact contact : payload.contacts()) {
-            buf.writeInt(contact.kind().ordinal());
-            buf.writeBoolean(contact.observed());
-            buf.writeFloat(contact.right());
-            buf.writeFloat(contact.forward());
-        }
-    }
-
-    private static CombatWalkerRadarHudPayload decode(ByteBuf buf) {
-        boolean active = buf.readBoolean();
-        double range = buf.readDouble();
-        float fovDegrees = buf.readFloat();
-        float frameYaw = buf.readFloat();
-        int count = buf.readInt();
-        if (count < 0 || count > MAX_CONTACTS) {
-            throw new DecoderException("Invalid radar HUD contact count: " + count);
-        }
-        AssistTargetKind[] kinds = AssistTargetKind.values();
-        List<RadarHudContact> contacts = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            int kindOrdinal = buf.readInt();
-            if (kindOrdinal < 0 || kindOrdinal >= kinds.length) {
-                throw new DecoderException("Unknown radar HUD target kind: " + kindOrdinal);
-            }
-            boolean observed = buf.readBoolean();
-            float right = buf.readFloat();
-            float forward = buf.readFloat();
-            try {
-                contacts.add(new RadarHudContact(kinds[kindOrdinal], right, forward, observed));
-            } catch (RuntimeException ex) {
-                throw new DecoderException("Invalid radar HUD contact: " + ex.getMessage(), ex);
-            }
-        }
-        try {
-            return new CombatWalkerRadarHudPayload(active, range, fovDegrees, frameYaw, contacts);
-        } catch (RuntimeException ex) {
-            throw new DecoderException("Invalid radar HUD payload: " + ex.getMessage(), ex);
-        }
-    }
-
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
-        registrar.playToClient(TYPE, STREAM_CODEC, CombatWalkerRadarHudPayload::handle);
+        event.registrar("5").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
+            if (FMLEnvironment.dist.isClient()) context.enqueueWork(() -> WalkerRadarHud.apply(update));
+        });
     }
 
-    public static void handle(CombatWalkerRadarHudPayload payload, IPayloadContext context) {
-        if (!FMLEnvironment.dist.isClient()) {
-            return;
-        }
-        context.enqueueWork(() -> WalkerRadarHud.apply(payload));
-    }
-
-    /**
-     * Sends the radar snapshot to every active pilot when it changes. Leaving
-     * the seat removes the cache entry; a vanished chair sends one INACTIVE
-     * packet to an already active client.
-     */
     public static void tick(ServerTickEvent.Post event) {
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
             UUID playerId = player.getUUID();
             long epoch = PilotHudSession.activeEpoch(player);
-            if (epoch == 0L) {
-                LAST_SENT.remove(playerId);
-                continue;
-            }
-            Entity vehicle = player.getVehicle();
-            if (!(vehicle instanceof ControlChairSeatEntity seat)) {
-                LAST_SENT.remove(playerId);
-                continue;
-            }
-            BlockPos chairPos = seat.chairPos();
-            if (chairPos == null) {
+            if (epoch == 0L || !(player.getVehicle() instanceof ControlChairSeatEntity seat)) {
                 LAST_SENT.remove(playerId);
                 continue;
             }
             ServerLevel level = player.serverLevel();
-            if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity)) {
-                Sent previous = LAST_SENT.remove(playerId);
-                if (previous != null && previous.epoch == epoch && previous.payload.active()) {
-                    PacketDistributor.sendToPlayer(player, INACTIVE);
-                }
-                continue;
-            }
-            CombatWalkerRadarHudPayload payload = forChair(level, chairPos);
-            if (shouldSend(playerId, epoch, payload)) {
-                PacketDistributor.sendToPlayer(player, payload);
-            }
+            WalkerCoreBlockEntity core = seat.chairPos() != null
+                    && level.getBlockEntity(seat.chairPos()) instanceof ControlChairBlockEntity chair
+                    ? CombatWalkerPilotHudPayload.resolveChairWalker(level, chair) : null;
+            RadarHudUpdate update = next(playerId, epoch, PilotHudSession.generation(playerId),
+                    core == null ? null : core.walkerId(), core == null ? INACTIVE : forCore(core));
+            if (update != null) PacketDistributor.sendToPlayer(player, update);
         }
     }
 
-    /** Package-private send gate; a new session epoch always resends. */
-    static boolean shouldSend(UUID playerId, long epoch, CombatWalkerRadarHudPayload payload) {
-        Sent previous = LAST_SENT.get(playerId);
-        if (previous != null && previous.epoch == epoch && previous.payload.equals(payload)) {
-            return false;
-        }
-        LAST_SENT.put(playerId, new Sent(epoch, payload));
-        return true;
+    @Nullable
+    static RadarHudUpdate next(UUID player, long epoch, int generation, @Nullable UUID walker,
+                               CombatWalkerRadarHudPayload current) {
+        Sent previous = LAST_SENT.get(player);
+        boolean reset = previous == null || previous.epoch() != epoch || !Objects.equals(previous.walker(), walker)
+                || previous.snapshot().active() != current.active() || previous.sequence() == Integer.MAX_VALUE;
+        int sequence = reset ? 1 : previous.sequence() + 1;
+        RadarHudUpdate update = current.changesSince(reset ? null : previous.snapshot(), generation, sequence);
+        if (update != null) LAST_SENT.put(player, new Sent(epoch, walker, sequence, current));
+        return update;
     }
 
-    static long cachedEpoch(UUID playerId) {
-        Sent sent = LAST_SENT.get(playerId);
-        return sent == null ? 0L : sent.epoch;
+    @Nullable
+    private RadarHudUpdate changesSince(@Nullable CombatWalkerRadarHudPayload old, int generation, int sequence) {
+        boolean reset = old == null;
+        if (!active) return reset
+                ? new RadarHudUpdate(generation, sequence, true, null, null, false, null, null, List.of()) : null;
+        var config = reset || range != old.range || fovDegrees != old.fovDegrees
+                || allowFriendlyTargets != old.allowFriendlyTargets
+                ? new RadarHudUpdate.Config(range, fovDegrees, allowFriendlyTargets) : null;
+        var sweep = reset || frameYaw != old.frameYaw || !RadarHudUpdate.sameDots(contacts, old.contacts)
+                ? new RadarHudUpdate.Sweep(frameYaw, contacts) : null;
+        boolean mark = reset || !Objects.equals(primaryId, old.primaryId);
+        boolean syncLocks = reset || locksChanged(old.locks, locks);
+        List<RadarHudUpdate.Change> changes = bodyChanges(old);
+        if (config == null && sweep == null && !mark && !syncLocks && changes.isEmpty()) return null;
+        return new RadarHudUpdate(generation, sequence, reset, config, sweep, mark, mark ? primaryId : null,
+                syncLocks ? locks : null, changes);
+    }
+
+    /** Progress between ten-tick corrections is purely visual. Server transitions always go out immediately. */
+    private static boolean locksChanged(List<MissileLock> previous, List<MissileLock> current) {
+        if (previous.size() != current.size()) return true;
+        for (int i = 0; i < current.size(); i++) {
+            MissileLock a = previous.get(i), b = current.get(i);
+            if (a.entityId() != b.entityId() || a.loaded() != b.loaded() || a.locked() != b.locked()
+                    || b.ticks() < a.ticks() || a.ticks() / 10 != b.ticks() / 10) return true;
+        }
+        return false;
+    }
+
+    private List<RadarHudUpdate.Change> bodyChanges(@Nullable CombatWalkerRadarHudPayload old) {
+        if (old != null && subLevels.equals(old.subLevels) && friendlyIds.equals(old.friendlyIds)) return List.of();
+        Map<Integer, SubLevelContact> remaining = new HashMap<>();
+        if (old != null) for (var contact : old.subLevels) remaining.put(contact.id(), contact);
+        List<RadarHudUpdate.Change> changes = new ArrayList<>();
+        for (var body : subLevels) {
+            int id = body.id();
+            var before = remaining.remove(id);
+            boolean friendly = friendlyIds.contains(id);
+            if (old != null && body.equals(before) && friendly == old.friendlyIds.contains(id)) continue;
+            UUID member = before == null || !body.member().equals(before.member()) ? body.member() : null;
+            changes.add(new RadarHudUpdate.Change(id, false, friendly, member, body.localPoint()));
+        }
+        for (int id : remaining.keySet()) changes.add(new RadarHudUpdate.Change(id, true, false, null, null));
+        return changes;
+    }
+
+    /** Apply the whole update atomically, including changes between a surface point and a live center. */
+    public CombatWalkerRadarHudPayload apply(RadarHudUpdate update) {
+        if (update.reset() && update.config() == null) return INACTIVE;
+        var config = update.config();
+        var sweep = update.sweep();
+        List<SubLevelContact> bodies = subLevels;
+        Set<Integer> friendly = friendlyIds;
+        if (update.reset() || !update.changes().isEmpty()) {
+            Map<Integer, SubLevelContact> byId = new TreeMap<>();
+            friendly = new HashSet<>();
+            if (!update.reset()) {
+                for (var body : subLevels) byId.put(body.id(), body);
+                friendly.addAll(friendlyIds);
+            }
+            for (var change : update.changes()) {
+                int id = change.id();
+                var previous = byId.remove(id);
+                friendly.remove(id);
+                if (change.remove()) continue;
+                UUID member = change.member();
+                if (member == null && previous != null) member = previous.member();
+                byId.put(id, new SubLevelContact(id, member, change.point()));
+                if (change.friendly()) friendly.add(id);
+            }
+            bodies = List.copyOf(byId.values());
+        }
+        return new CombatWalkerRadarHudPayload(true, config == null ? range : config.range(),
+                config == null ? fovDegrees : config.fovDegrees(),
+                sweep == null ? frameYaw : sweep.frameYaw(), sweep == null ? contacts : sweep.contacts(),
+                update.primaryChanged() ? update.primaryId() : primaryId,
+                config == null ? allowFriendlyTargets : config.allowFriendlyTargets(), friendly,
+                update.locks() == null ? locks : update.locks(), bodies);
     }
 
     public static void clearPlayer(UUID playerId) {
@@ -194,12 +205,14 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         LAST_SENT.clear();
     }
 
-    static CombatWalkerRadarHudPayload forChair(ServerLevel level, BlockPos chairPos) {
-        if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
-            return INACTIVE;
-        }
-        WalkerCoreBlockEntity core = CombatWalkerPilotHudPayload.resolveChairWalker(level, chair);
-        return fromSnapshot(core == null ? null : ArmamentCoordinator.radarSnapshot(core));
+    private static CombatWalkerRadarHudPayload forCore(WalkerCoreBlockEntity core) {
+        RadarHudSnapshot snapshot = ArmamentCoordinator.radarSnapshot(core);
+        if (snapshot == null) return INACTIVE;
+        MissileTracker tracker = ArmamentCoordinator.missileTracker(core);
+        if (tracker == null) return fromSnapshot(snapshot);
+        return new CombatWalkerRadarHudPayload(true, snapshot.range(), snapshot.fovDegrees(),
+                snapshot.frameYaw(), snapshot.contacts(), tracker.primaryId(), CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(),
+                tracker.friendlyIds(), tracker.locks(), tracker.subLevels());
     }
 
     static CombatWalkerRadarHudPayload fromSnapshot(@Nullable RadarHudSnapshot snapshot) {
@@ -210,8 +223,4 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
                 snapshot.frameYaw(), snapshot.contacts());
     }
 
-    @Override
-    public Type<? extends CustomPacketPayload> type() {
-        return TYPE;
-    }
 }

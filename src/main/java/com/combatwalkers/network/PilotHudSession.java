@@ -99,6 +99,11 @@ public final class PilotHudSession {
         return active.epoch;
     }
 
+    public static int generation(UUID playerId) {
+        Active active = ACTIVE.get(playerId);
+        return active == null ? 0 : active.generation();
+    }
+
     public static void clearPlayer(UUID playerId) {
         ACTIVE.remove(playerId);
         invalidate(playerId);

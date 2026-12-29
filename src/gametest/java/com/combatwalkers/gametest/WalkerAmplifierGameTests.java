@@ -220,6 +220,8 @@ public final class WalkerAmplifierGameTests {
         BlockPos signalPos = equipmentPos.above();
         combat.setConstructionMode(false);
 
+        // Leave exactly enough shield for one normal and two reduced hits.
+        combat.hurt(combat.maxShield() - 10.0D);
         // No redstone: no payment, no window, no damage reduction.
         WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.capacitance(), 10.0D) || equipment.cooldownTicks(slot) != 0) {
@@ -227,7 +229,7 @@ public final class WalkerAmplifierGameTests {
             return;
         }
         access.damageCombatWalker(4.0F);
-        if (!close(combat.shield(), 6.0D) || !close(combat.armor(), 10.0D)) {
+        if (!close(combat.shield(), 6.0D) || !close(combat.armor(), combat.maxArmor())) {
             h.fail("unpowered shield amplifier reduced damage: shield=" + combat.shield());
             return;
         }
@@ -244,7 +246,7 @@ public final class WalkerAmplifierGameTests {
             return;
         }
         access.damageCombatWalker(4.0F); // 4 * 0.75 = 3 from shield
-        if (!close(combat.shield(), 3.0D) || !close(combat.armor(), 10.0D)) {
+        if (!close(combat.shield(), 3.0D) || !close(combat.armor(), combat.maxArmor())) {
             h.fail("powered shield amplifier did not reduce shield damage by 25%: shield="
                     + combat.shield() + " armor=" + combat.armor());
             return;
@@ -276,7 +278,7 @@ public final class WalkerAmplifierGameTests {
         }
         // Still inside the window on its last tick.
         access.damageCombatWalker(4.0F); // shield 3 -> 0
-        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), 10.0D)) {
+        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), combat.maxArmor())) {
             h.fail("shield amplifier protection ended before its window did: shield="
                     + combat.shield() + " armor=" + combat.armor());
             return;
@@ -301,7 +303,7 @@ public final class WalkerAmplifierGameTests {
         }
         // Window gone: armor now takes the whole hit after the empty shield.
         access.damageCombatWalker(4.0F);
-        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), 6.0D)) {
+        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), combat.maxArmor() - 4.0D)) {
             h.fail("expired shield amplifier still reduced damage: shield="
                     + combat.shield() + " armor=" + combat.armor());
             return;
@@ -350,17 +352,20 @@ public final class WalkerAmplifierGameTests {
         }
         combat.setConstructionMode(false);
 
+        // Set up 10 shield directly so the second reduced hit reaches armor.
+        combat.hurt(combat.maxShield() - 10.0D);
         // Shield: 8 damage * 0.75 * 0.90 = 5.4 -> shield 4.6, armor untouched.
         access.damageCombatWalker(8.0F);
-        if (!close(combat.shield(), 4.6D) || !close(combat.armor(), 10.0D)) {
+        if (!close(combat.shield(), 4.6D) || !close(combat.armor(), combat.maxArmor())) {
             h.fail("shield active+passive multipliers did not combine to 0.675: shield="
                     + combat.shield() + " armor=" + combat.armor());
             return;
         }
         // Shield 4.6 vs 10*0.675 = 6.75 -> absorbs 4.6, overflow 2.15;
-        // armor takes 2.15*0.675 = 1.45125 -> armor 8.54875, walker survives.
+        // armor takes 2.15*0.675 = 1.45125, walker survives.
         access.damageCombatWalker(10.0F);
-        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), 8.54875D)
+        double armorAfterOverflow = combat.maxArmor() - 1.45125D;
+        if (!close(combat.shield(), 0.0D) || !close(combat.armor(), armorAfterOverflow)
                 || combat.isDestroyed()) {
             h.fail("overflow did not apply the armor active+passive multiplier: shield="
                     + combat.shield() + " armor=" + combat.armor() + " destroyed=" + combat.isDestroyed());
@@ -382,9 +387,9 @@ public final class WalkerAmplifierGameTests {
                     + " energy=" + combat.capacitance());
             return;
         }
-        // Passive armor alone: 4 * 0.90 = 3.6 -> armor 4.94875 (shield empty).
+        // Passive armor alone: 4 * 0.90 = 3.6 (shield empty).
         access.damageCombatWalker(4.0F);
-        if (!close(combat.armor(), 4.94875D) || !close(combat.shield(), 0.0D)) {
+        if (!close(combat.armor(), armorAfterOverflow - 3.6D) || !close(combat.shield(), 0.0D)) {
             h.fail("voltage nanofilm did not keep its passive 10% armor reduction: armor="
                     + combat.armor());
             return;

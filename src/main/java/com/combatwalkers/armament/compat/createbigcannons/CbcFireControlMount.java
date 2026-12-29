@@ -2,12 +2,31 @@ package com.combatwalkers.armament.compat.createbigcannons;
 
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import rbasamoyai.createbigcannons.cannon_control.ControlPitchContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
+import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
 
 /**
- * Implemented on CBC's CannonMountBlockEntity by our mixin. This is the narrow
- * version-pinned bridge: callers never mutate CBC's private angle fields.
+ * Shared by CBC's movable and fixed cannon mounts. Fixed mounts expose fire
+ * and logistics only. Their orientation always belongs to CBC.
  */
-public interface CbcFireControlMount {
+public interface CbcFireControlMount extends ControlPitchContraption.Block {
+    @Nullable PitchOrientedContraptionEntity getContraption();
+
+    boolean cbw$isRunning();
+
+    default boolean cbw$isFixed() {
+        return false;
+    }
+
+    @Nullable
+    default AbstractMountedCannonContraption cbw$liveCannon() {
+        if (!cbw$isRunning()) return null;
+        PitchOrientedContraptionEntity entity = getContraption();
+        return entity != null && entity.isAlive()
+                && entity.getContraption() instanceof AbstractMountedCannonContraption cannon ? cannon : null;
+    }
+
     void cbw$setFireControlTakeover(boolean active);
 
     boolean cbw$isFireControlTakeover();

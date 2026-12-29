@@ -1,6 +1,6 @@
 package com.combatwalkers.content;
 
-/** Server-side hook for clearing a departing control-chair pilot's direct keys. */
+/** Server-side hook for releasing the departing pilot's direct keys. */
 public interface ChairInputAccess {
-    void clearChairInput();
+    void onChairDriverLeft(boolean handingOver);
 }

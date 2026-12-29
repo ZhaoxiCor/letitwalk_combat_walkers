@@ -1,6 +1,8 @@
 package com.combatwalkers.armament.contract;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import com.combatwalkers.content.WalkerWeaponState;
+import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -12,6 +14,19 @@ public interface WeaponStation {
     StationDescriptor descriptor();
 
     ExecutionResult tick(StationTickContext context, TriggerIntent trigger);
+
+    /** A compatible empty launcher keeps its target through the loading cycle. */
+    enum MissileReadiness {
+        UNSUPPORTED, EMPTY, LOADED, GUIDED;
+
+        public boolean loaded() {
+            return this == LOADED || this == GUIDED;
+        }
+    }
+
+    default MissileReadiness missileReadiness(ServerLevel level, WalkerWeaponState state) {
+        return MissileReadiness.UNSUPPORTED;
+    }
 
     /**
      * Capacity this station needs while admitted. Existing hand stations do

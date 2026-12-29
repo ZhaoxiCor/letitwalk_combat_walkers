@@ -1,6 +1,8 @@
 package com.combatwalkers.armament.compat.createbigcannons;
 
+import com.combatwalkers.armament.contract.WeaponStation.MissileReadiness;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
+import com.combatwalkers.missile.GuidanceFuzeItem;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -9,6 +11,8 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -18,7 +22,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.items.IItemHandler;
 import org.jetbrains.annotations.Nullable;
-import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
@@ -32,6 +35,7 @@ import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_bree
 import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
 import rbasamoyai.createbigcannons.munitions.big_cannon.BigCannonMunitionBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
+import rbasamoyai.createbigcannons.munitions.big_cannon.he_shell.HEShellBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCannonPropellantBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCartridgeBlockItem;
@@ -100,7 +104,7 @@ public final class CbcOrdnanceSupply {
     private static final int ROUND_NONE = 0;
     private static final int ROUND_DELIVERED = 1;
     private static final int ROUND_REFUSED = -1;
-    /** Big-cannon transaction result: nothing was extracted, the cartridge stage may still run. */
+    /** Nothing extracted from this handler. Other adjacent sources can still be tried. */
     private static final int BIG_NOT_LOADED = 0;
     /** Big-cannon transaction result: exactly one input item was accepted by CBC (possibly with a by-product). */
     private static final int BIG_LOADED = 1;
@@ -405,7 +409,7 @@ public final class CbcOrdnanceSupply {
         if (level.isClientSide || !(cannon instanceof MountedBigCannonContraption big)) {
             return 0;
         }
-        if (!(level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount)) {
+        if (!(level.getBlockEntity(mountPos) instanceof CbcFireControlMount mount) || !mount.cbw$isRunning()) {
             return 0;
         }
         PitchOrientedContraptionEntity entity = mount.getContraption();
@@ -447,8 +451,8 @@ public final class CbcOrdnanceSupply {
     /**
      * One big-cannon loading transaction against the six direct neighbours of
      * {@code proxyPos} (fresh handlers, {@link Direction#values()} order, slot
-     * order). At most one item is ever extracted: first a filtered projectile,
-     * and only when no projectile candidate was committed, a positive
+     * order). At most one item is extracted. The chamber contents determine
+     * whether to load a filtered projectile or a positive
      * {@link BigCannonPropellantBlock} item matching the explicit propellant
      * filter. Returns {@code 1} when CBC accepted the
      * item (including the native by-product case where a new projectile
@@ -564,16 +568,14 @@ public final class CbcOrdnanceSupply {
                                             PitchOrientedContraptionEntity entity, ItemStack projectileFilter,
                                             ItemStack propellantFilter,
                                             @Nullable IItemHandler singleSource) {
-        // Stage 1: one filtered projectile. A refusal at CBC's simulation is a
-        // skip (no extraction); a committed extraction ends this tick either way.
-        int projectile = attemptBigCannonItem(level, proxyPos, big, entity, projectileFilter, propellantFilter,
-                singleSource, false);
-        if (projectile != BIG_NOT_LOADED) {
+        // The first stage seats a projectile at startPos. Only the propellant
+        // stage moves that projectile forward and takes its place in the chamber.
+        if (!awaitingPropellant(big)) {
+            int projectile = attemptBigCannonItem(level, proxyPos, big, entity, projectileFilter, propellantFilter,
+                    singleSource, false);
             return projectile == BIG_LOADED ? 1 : 0;
         }
-        // Stage 2: one positive propellant matching the separate propellant
-        // filter. An empty filter blocks this stage. Deliberately independent
-        // of the projectile filter and only reached when stage 1 extracted nothing.
+        if (propellantFilter.isEmpty()) return 0;
         int cartridge = attemptBigCannonItem(level, proxyPos, big, entity, projectileFilter, propellantFilter,
                 singleSource, true);
         return cartridge == BIG_LOADED ? 1 : 0;
@@ -830,7 +832,8 @@ public final class CbcOrdnanceSupply {
             return seated.state().getBlock() instanceof ProjectileBlock<?>
                     && forward.cannonBehavior().canLoadBlock(seated);
         }
-        return seated.state().isAir() && forward.cannonBehavior().canLoadBlock(loadInfo);
+        return seated.state().isAir() && start.cannonBehavior().canLoadBlock(loadInfo)
+                && forward.cannonBehavior().canLoadBlock(loadInfo);
     }
 
     /**
@@ -1011,6 +1014,11 @@ public final class CbcOrdnanceSupply {
                 && ItemStack.isSameItemSameComponents(filter, candidate);
     }
 
+    static boolean awaitingPropellant(MountedBigCannonContraption big) {
+        var seated = seatedBlock(big);
+        return seated != null && seated.state().getBlock() instanceof ProjectileBlock<?>;
+    }
+
     /**
      * Whether CBC's chamber currently contains a loaded, positive-power
      * propellant behind the projectile. Spent cartridges (power zero) and an
@@ -1103,5 +1111,50 @@ public final class CbcOrdnanceSupply {
             return null;
         }
         return behavior.block();
+    }
+
+    /** Read the live bore, including manually loaded rounds with multiple propellant blocks. */
+    @Nullable
+    private static StructureTemplate.StructureBlockInfo projectileInBore(MountedBigCannonContraption big) {
+        BlockPos pos = big.getStartPos();
+        Direction direction = big.initialOrientation();
+        if (pos == null || direction == null) return null;
+        while (big.presentBlockEntities.get(pos) instanceof IBigCannonBlockEntity segment) {
+            var block = segment.cannonBehavior().block();
+            if (block.state().getBlock() instanceof ProjectileBlock<?>) return block;
+            pos = pos.relative(direction);
+        }
+        return null;
+    }
+
+    static MissileReadiness missileReadiness(MountedBigCannonContraption big, ItemStack filter) {
+        var start = big.getStartPos();
+        var direction = big.initialOrientation();
+        // CBC needs consecutive positions for the propellant and the HE projectile.
+        if (start == null || direction == null || big.presentBlockEntities == null
+                || !(big.presentBlockEntities.get(start) instanceof IBigCannonBlockEntity)
+                || !(big.presentBlockEntities.get(start.relative(direction)) instanceof IBigCannonBlockEntity)) {
+            return MissileReadiness.UNSUPPORTED;
+        }
+        var shell = projectileInBore(big);
+        if (shell != null) {
+            if (!(shell.state().getBlock() instanceof HEShellBlock)) return MissileReadiness.UNSUPPORTED;
+            if (!bigCannonRoundLoaded(big)) return MissileReadiness.EMPTY;
+            return guided(shell) ? MissileReadiness.GUIDED : MissileReadiness.LOADED;
+        }
+        return filter.isEmpty() || Block.byItem(filter.getItem()) instanceof HEShellBlock
+                ? MissileReadiness.EMPTY : MissileReadiness.UNSUPPORTED;
+    }
+
+    static boolean hasGuidedShell(MountedBigCannonContraption big) {
+        var shell = projectileInBore(big);
+        return shell != null && shell.state().getBlock() instanceof HEShellBlock && guided(shell);
+    }
+
+    private static boolean guided(StructureTemplate.StructureBlockInfo shell) {
+        // CBC stores the serialized stack in Fuze. Avoid decoding item components every aiming tick.
+        if (shell.nbt() == null || !shell.nbt().contains("Fuze")) return false;
+        ResourceLocation id = ResourceLocation.tryParse(shell.nbt().getCompound("Fuze").getString("id"));
+        return id != null && BuiltInRegistries.ITEM.get(id) instanceof GuidanceFuzeItem;
     }
 }

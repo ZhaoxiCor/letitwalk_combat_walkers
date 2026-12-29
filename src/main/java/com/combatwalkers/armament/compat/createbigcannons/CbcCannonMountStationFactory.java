@@ -9,14 +9,12 @@ import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
-import com.simibubi.create.content.contraptions.Contraption;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
-import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
-import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -71,29 +69,16 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
      */
     public List<WeaponStation> createStations(ServerLevel level, Iterable<BlockPos> candidates,
                                               @Nullable WalkerWeaponState state) {
-        List<BlockPos> positions = new ArrayList<>();
-        for (BlockPos candidate : candidates) {
-            if (level.getBlockEntity(candidate) instanceof CannonMountBlockEntity mount
-                    && mountedHead(mount) != null) {
-                positions.add(candidate.immutable());
-            }
-        }
-        positions.sort(Comparator.comparingLong(BlockPos::asLong));
-        List<WeaponStation> result = new ArrayList<>(positions.size());
-        for (int order = 0; order < positions.size(); order++) {
-            BlockPos pos = positions.get(order);
-            if (!(level.getBlockEntity(pos) instanceof CannonMountBlockEntity mount)) {
-                continue;
-            }
-            CbcCannonHeadClassifier.Head head = mountedHead(mount);
-            if (head == null) {
-                continue;
-            }
-            CannonMountInfo.Family family = infoFamily(head.family());
+        List<LiveMount> mounts = liveMounts(level, candidates);
+        List<WeaponStation> result = new ArrayList<>(mounts.size());
+        for (int order = 0; order < mounts.size(); order++) {
+            LiveMount mount = mounts.get(order);
+            BlockPos pos = mount.block().getBlockPos();
+            CannonMountInfo.Family family = infoFamily(mount.head().family());
             FireAssignment assignment = effectiveAssignment(state, pos, family, order);
-            AimSource aimSource = effectiveAimSource(state, pos, family);
+            AimSource aimSource = mount.fixed() ? AimSource.FOLLOW_MOUSE : effectiveAimSource(state, pos, family);
             StationId id = new StationId("cbc_mount:" + pos.asLong());
-            result.add(new CbcCannonMountStation(id, assignment, mount, head, aimSource));
+            result.add(new CbcCannonMountStation(id, assignment, mount.block(), mount.head(), aimSource));
         }
         return List.copyOf(result);
     }
@@ -144,23 +129,24 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
         return AimSource.FOLLOW_MOUSE;
     }
 
-    /**
-     * Classifies a live, assembled mount, or returns null when it is not
-     * running, has no live contraption entity or is not a supported cannon.
-     */
+    /** Runtime and proxy must classify the same mounts in the same trigger-binding order. */
+    record LiveMount(BlockEntity block, CbcCannonHeadClassifier.Head head, boolean fixed) {}
+
+    static List<LiveMount> liveMounts(ServerLevel level, Iterable<BlockPos> candidates) {
+        List<LiveMount> result = new ArrayList<>();
+        for (BlockPos pos : candidates) {
+            BlockEntity block = level.getBlockEntity(pos);
+            if (!(block instanceof CbcFireControlMount control) || block.isRemoved()) continue;
+            CbcCannonHeadClassifier.Head head = mountedHead(control);
+            if (head != null) result.add(new LiveMount(block, head, control.cbw$isFixed()));
+        }
+        result.sort(Comparator.comparingLong(mount -> mount.block().getBlockPos().asLong()));
+        return result;
+    }
+
     @Nullable
-    static CbcCannonHeadClassifier.Head mountedHead(CannonMountBlockEntity mount) {
-        if (!mount.isRunning()) {
-            return null;
-        }
-        PitchOrientedContraptionEntity entity = mount.getContraption();
-        if (entity == null || !entity.isAlive()) {
-            return null;
-        }
-        Contraption contraption = entity.getContraption();
-        if (!(contraption instanceof AbstractMountedCannonContraption cannon)) {
-            return null;
-        }
-        return CbcCannonHeadClassifier.classify(cannon);
+    static CbcCannonHeadClassifier.Head mountedHead(CbcFireControlMount mount) {
+        AbstractMountedCannonContraption cannon = mount.cbw$liveCannon();
+        return cannon == null ? null : CbcCannonHeadClassifier.classify(cannon);
     }
 }

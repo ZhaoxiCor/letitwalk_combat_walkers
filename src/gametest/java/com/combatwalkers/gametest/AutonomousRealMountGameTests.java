@@ -16,6 +16,7 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
 import com.combatwalkers.entity.ControlChairSeatEntity;
@@ -1002,8 +1003,8 @@ public final class AutonomousRealMountGameTests {
                     || PilotAuthority.applyFaceActivation(bystander, chairPos, List.of())
                     || !PilotAuthority.applyRedstoneChannels(pilot, chairPos, List.of())
                     || PilotAuthority.applyRedstoneChannels(bystander, chairPos, List.of())
-                    || PilotAuthority.applyControllerConfig(bystander, chairPos, true, false)
-                    || PilotAuthority.applyControllerConfig(pilot, chairPos, true, false)) {
+                    || PilotAuthority.applyControllerConfig(bystander, chairPos, true, false, true)
+                    || PilotAuthority.applyControllerConfig(pilot, chairPos, true, false, true)) {
                 h.fail("chair output/controller packets were not bound to the seated pilot/menu authority");
                 return;
             }
@@ -1160,10 +1161,12 @@ public final class AutonomousRealMountGameTests {
                 h.fail("main pilot lost authority after a safety lock/release cycle");
                 return;
             }
-            rig.core().receiveInput(1, now);
+            WalkerPoseAccess.applyRememberWalkKeys(rig.core(), true);
+            int latchedForward = (1 << 19) | 1;
+            rig.core().receiveInput(latchedForward, now);
             seats[0].unmount(main);
             if (main.getVehicle() != null || seats[0].getPassengers().contains(main)
-                    || (rig.core().input & 1) != 0
+                    || ((rig.core().input | rig.core().latchedInput) & 1) != 0
                     || seats[1].pilotPosition() != 1 || seats[2].pilotPosition() != 2
                     || PilotAuthority.canDriveChair(third, chairPositions[2])
                     || PilotAuthority.canDriveChair(main, mainChair)
@@ -1199,8 +1202,31 @@ public final class AutonomousRealMountGameTests {
                 h.fail("driver disconnect did not promote the longest waiting pilot");
                 return;
             }
+            rig.core().receiveInput(latchedForward, now);
+            seats[0].unmount(main);
+            if ((rig.core().input & 1) == 0) {
+                h.fail("a waiting passenger leaving interrupted the driver");
+                return;
+            }
+            seats[2].unmount(third);
+            if ((rig.core().latchedInput & 1) == 0 || (rig.core().input & 1) == 0) {
+                h.fail("last driver did not retain walking with the setting enabled");
+                return;
+            }
+            WalkerPoseAccess.applyRememberWalkKeys(rig.core(), false);
+            if (((rig.core().input | rig.core().latchedInput) & 1) != 0 || !seats[2].mount(third)) {
+                h.fail("disabling remembered walking failed to stop the walker or allow remount");
+                return;
+            }
+            WalkerPoseAccess.applyGaitOptimization(rig.core(), true);
+            rig.core().receiveInput(latchedForward, now);
+            seats[2].unmount(third);
+            if (((rig.core().input | rig.core().latchedInput) & 1) != 0 || rig.core().analogDrive != 0) {
+                h.fail("last driver left movement behind with remembered walking disabled");
+                return;
+            }
+            seats[1].unmount(reserve);
             for (int i = 0; i < seats.length; i++) {
-                seats[i].unmount(riders[i]);
                 seats[i].discard();
                 PilotAuthority.clearPlayer(riders[i].getUUID());
             }

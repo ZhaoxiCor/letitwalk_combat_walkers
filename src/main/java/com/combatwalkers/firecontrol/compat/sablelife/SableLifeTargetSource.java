@@ -39,7 +39,10 @@ public final class SableLifeTargetSource {
     }
 
     public static List<TargetObservation> collect(ServerLevel level, Vec3 origin, double range) {
-        AABB search = AABB.ofSize(origin, range * 2.0D, range * 2.0D, range * 2.0D);
+        return collect(level, AABB.ofSize(origin, range * 2.0D, range * 2.0D, range * 2.0D));
+    }
+
+    public static List<TargetObservation> collect(ServerLevel level, AABB search) {
         List<HeartBlockEntity> cores = LoadedCoreIndex.query(level, search);
         if (cores.isEmpty()) {
             return List.of();

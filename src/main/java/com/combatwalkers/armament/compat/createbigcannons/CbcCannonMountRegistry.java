@@ -4,8 +4,8 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
-import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,7 +55,7 @@ public final class CbcCannonMountRegistry {
      * Re-evaluates only this mount. A revision bump means the active set
      * changed; repeated hooks for an unchanged mount are no-ops.
      */
-    public static void refresh(CannonMountBlockEntity mount) {
+    public static void refresh(BlockEntity mount) {
         if (!(mount.getLevel() instanceof ServerLevel level)) {
             return;
         }
@@ -79,8 +79,9 @@ public final class CbcCannonMountRegistry {
     }
 
     @Nullable
-    private static Entry activeEntry(CannonMountBlockEntity mount) {
-        if (CbcCannonMountStationFactory.mountedHead(mount) == null) {
+    private static Entry activeEntry(BlockEntity mount) {
+        if (mount.isRemoved() || !(mount instanceof CbcFireControlMount control)
+                || CbcCannonMountStationFactory.mountedHead(control) == null) {
             return null;
         }
         SubLevel sub = Sable.HELPER.getContaining(mount);

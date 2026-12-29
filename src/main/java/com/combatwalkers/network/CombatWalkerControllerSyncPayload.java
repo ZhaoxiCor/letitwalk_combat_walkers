@@ -17,7 +17,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
  * false means stock Let it Walk gait.
  */
 public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean constructionMode,
-                                                 boolean gaitOptimization, boolean destroyed,
+                                                 boolean gaitOptimization, boolean rememberWalkKeys, boolean destroyed,
                                                  double armor, double maxArmor,
                                                  double shield, double maxShield,
                                                  double capacitance, double maxCapacitance,
@@ -35,6 +35,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         BlockPos.STREAM_CODEC.encode(buf, payload.controllerPos());
         buf.writeBoolean(payload.constructionMode());
         buf.writeBoolean(payload.gaitOptimization());
+        buf.writeBoolean(payload.rememberWalkKeys());
         buf.writeBoolean(payload.destroyed());
         buf.writeDouble(payload.armor());
         buf.writeDouble(payload.maxArmor());
@@ -54,7 +55,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
     private static CombatWalkerControllerSyncPayload decode(ByteBuf buf) {
         return new CombatWalkerControllerSyncPayload(
                 BlockPos.STREAM_CODEC.decode(buf),
-                buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
+                buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
@@ -70,7 +71,7 @@ public record CombatWalkerControllerSyncPayload(BlockPos controllerPos, boolean 
         context.enqueueWork(() -> {
             if (context.player().containerMenu instanceof CombatWalkerControllerMenu menu
                     && menu.controllerPos().equals(payload.controllerPos())) {
-                menu.applySyncedState(payload.constructionMode(), payload.gaitOptimization(),
+                menu.applySyncedState(payload.constructionMode(), payload.gaitOptimization(), payload.rememberWalkKeys(),
                         payload.destroyed(), payload.armor(), payload.maxArmor(),
                         payload.shield(), payload.maxShield(), payload.capacitance(), payload.maxCapacitance(),
                         payload.cpu(), payload.maxCpu(), payload.powerGrid(), payload.maxPowerGrid(),
