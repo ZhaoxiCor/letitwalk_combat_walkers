@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.0.63 — 控制椅标记面红石控制支持肢体子层（候选版）
+
+- **根因**：`FaceActivationPayload.isValidWalkerFace` 只允许船体子层或 `SubLevelHelper.getConnectedChain(hull)` 内的子层。手臂、手部与腿是 Let It Walk 通过运动学肢体链驱动的独立 Sable 子层，不在 Sable 的连接依赖链中，因此标记在手臂/腿部方块面上的红石输出请求在服务端被过滤，按住“标记面”键对肢体上的红石装置无效。
+- **修复**：`isValidWalkerFace` 在原有 Sable 连接链判断之外，接受 `WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos)` 判定的本步行机所属全部子层（船体与所有 `leg.built.segments` 肢体段：手臂、手部、腿、足）。仍需方块位于已加载的 Sable 子层内且非空气；其他步行机、世界方块或其他结构不生效。信号按标记面所在子层的 plot 坐标记录并通知同子层相邻方块，因此手部/手臂/腿上的红石灯、红石粉、中继器、采矿器等均能按标记面收到 15 级弱信号。
+- **测试**：新增真实 Sable 步行机 GameTest `seatedPilotMarkedFacesPowerHullArmAndLegSubLevels`（`AutonomousRealMountGameTests`）：真实装配并转换步行机，放置真实控制椅与座位、由 `SeatedTestPlayer` 就座，在船体、手臂末端段、腿末端段三个子层各放一盏红石灯并标记其相邻面；`PilotAuthority.applyFaceActivation` 后三处 `getSignal` 均为 15、`hasNeighborSignal` 为真且红石灯 `LIT` 为真；空列表释放后三处均断电。另已确认真实装配下 Sable `getConnectedChain(hull)` 不包含手臂/腿子层，旧校验必然拒绝这些标记面。JUnit `35/35`；完整 GameTest `159/159`（47.27 s）。
+
+## 0.0.62 — 采矿器红石触发恢复为仅同子层（候选版）
+
+- **回退外部红石供电**：`WalkerMinerRuntime.tickMiner` 的通电判定恢复为仅 `server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos)`（采矿器所在 Sable 子层 plot 坐标的六个相邻面）；删除 `hasWorldNeighborSignal`（不再检查采矿器逻辑世界位置所在格及其主世界相邻格）。放在主世界或步行机其他子层、即使紧贴采矿器可见位置的红石块/拉杆也不再触发采矿器。
+- **保留项**：0.0.61 的主世界坐标回退（`logicalCenter` 在方块无所属子层时直接返回主世界坐标）与限频诊断日志保留；日志字段由 `plotPower`/`worldPower` 简化为单一 `powered=<bool>`（仅同子层红石），其余字段不变：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) powered=<bool> filters=[<物品>] targets=<n> active=<bool>`。
+- **测试**：`armMountedMinersMineWorldTargets` 改为两阶段：先在两臂采矿器可见位置旁的主世界放置红石块供电 60 tick，断言两个目标均未被挖、电量不变；移除主世界红石块并在各自手臂子层内放置红石块后，两者均成功挖掉目标并合计耗电 0.3。JUnit `35/35`；完整 GameTest `158/158`（39.60 s）。
+
+## 0.0.61 — 采矿器供电与主世界坐标回退加固（候选版）
+
+- **主世界放置回退**：`WalkerMinerRuntime.logicalCenter` 在 `Sable.HELPER.getContaining(level, minerPos)` 返回空时直接返回方块自身的世界坐标，不再用船体子层姿态变换主世界坐标（0.0.60 的船体回退会把已处于主世界的采矿器坐标再次变换到错误位置）。
+- **双空间红石供电**：采矿器通电判定 = 原 `level.hasNeighborSignal(minerPos)`（同子层相邻面） **或** `hasWorldNeighborSignal(server, origin)`（采矿器逻辑世界位置所在格及其六个相邻主世界格中是否存在给该格供能的红石源）。覆盖红石源放在步行机外部紧贴采矿器可见位置、或放在另一个子层的场景；同子层内红石块供电保持原有行为。
+- **现场诊断日志**：`WalkerMinerRuntime` 在每次状态变化时输出 INFO 日志（同一矿机最多每秒一条）：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) plotPower=<bool> worldPower=<bool> filters=[<物品>] targets=<n> active=<bool>`。用于判断是未通电、过滤为空/不匹配、所属子层/原点换算异常还是扫描不到目标。
+- **测试**：`armMountedMinersMineWorldTargets` 扩展为两臂分别覆盖同子层红石供电（采矿激光器）与主世界外部红石供电（露天采矿器），并断言该处手臂子层与船体姿态结果不同。JUnit `35/35`；完整 GameTest `158/158`（45.13 s）。
+
+## 0.0.60 — 装甲维修器启动扣电与手臂采矿器定位修复（候选版）
+
+- **装甲维修器启动即扣电**：`WalkerHealthEquipment.tick` 中三种装甲维修器改为在通电且空闲时先支付整轮电量（2 / 4 / 7），支付成功才进入 40 tick 冷却；冷却结束时回复对应装甲（+2 / +5 / +10，按上限裁剪），已扣电的循环不再依赖红石信号。冷却结束若仍通电且电量足够下一轮，则立即再次扣电并开始下一轮冷却，否则待机并在下次通电时重试。启动时电量不足不启动冷却、不部分扣电、不回复。满装甲仍按原规则预付整轮电量并完成循环；已损毁步行机不扣电也不回复。
+- **手臂/手部采矿器无法挖矿的根因修复**：`WalkerMinerRuntime.logicalCenter` 原先把采矿器的 plot 坐标用核心船体子层的 `logicalPose()` 换算为世界坐标；手臂与手部是独立的 Sable 子层，plot 坐标系不同，导致装在手臂末端的采矿器扫描圈偏离实际方块位置，任何目标都找不到，因而不挖、不耗电。现改为取 `Sable.HELPER.getContaining(level, minerPos)` 返回的实际所属子层姿态进行换算，子层缺失时回退船体姿态或原始坐标。船体安装、过滤、耗电、输出与断电暂停等既有行为不变。
+- **测试**：`WalkerHealthEquipmentTest` 与 `WalkerHealthEquipmentGameTests` 更新为启动预付语义（启动即扣电、冷却中不重复扣、断电仍完成回复、下一轮需要通电并再次预付、电量不足不启动冷却）。`WalkerMinerGameTests` 新增真实 Sable 步行机测试 `armMountedMinersMineWorldTargets`：在两条手臂末端子层分别放置采矿激光器与露天采矿器，经 onPlace 生产钩子绑定、同子层红石供电、过滤远古残骸/钻石矿，成功破坏对应主世界方块并扣除 0.2+0.1 电量；并断言该处手臂子层与船体姿态换算结果不同（旧逻辑必然扫描错位）。JUnit `35/35`；完整 GameTest `158/158`。
+- **文档与提示**：更新中英文装甲维修器悬浮提示与玩家说明中的扣电/结算时机；补充采矿器按所在子层换算世界位置的规则。
+
 ## 0.0.59 — 镗头采矿手碎岩轮上限 3 个（候选版）
 
 - **碎岩轮计数上限**：`WalkerMiningRules.MAX_WHEELS` 从 32 改为 3，`findWheelMounts` 在同一手臂末端结构段只收集前 3 个碎岩轮；超出的轮子不计入转速质量、不加入采样区，也不参与旋转同步。质量系数对超过 3 的数量按 3 封顶（`massFactor`），后续调用传入更多轮数也按 3 个计算。

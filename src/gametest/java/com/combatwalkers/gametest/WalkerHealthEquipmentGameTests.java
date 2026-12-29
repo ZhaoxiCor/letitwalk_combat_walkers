@@ -365,10 +365,10 @@ public final class WalkerHealthEquipmentGameTests {
         level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
         ArmamentCoordinator.tick(core);
         WalkerHealthEquipmentRuntime.tick(core);
-        if (!close(combat.armor(), 1.0D) || !close(combat.capacitance(), 10.0D)
+        if (!close(combat.armor(), 1.0D) || !close(combat.capacitance(), 8.0D)
                 || equipment.cooldownTicks(slot) != 40
                 || !close(combat.cpu(), 2.0D) || !close(combat.powerGrid(), 5.0D)) {
-            h.fail("powered armor repairer must start a two-second windup without spending energy: "
+            h.fail("powered armor repairer must pay 2 energy upfront and start a two-second windup: "
                     + "armor=" + combat.armor() + " energy=" + combat.capacitance()
                     + " cooldown=" + equipment.cooldownTicks(slot)
                     + " load=" + combat.cpu() + "/" + combat.powerGrid());
@@ -390,7 +390,7 @@ public final class WalkerHealthEquipmentGameTests {
             WalkerHealthEquipmentRuntime.tick(core);
         }
         if (equipment.cooldownTicks(slot) != 1 || !close(combat.armor(), 1.0D)
-                || !close(combat.capacitance(), 10.0D)) {
+                || !close(combat.capacitance(), 8.0D)) {
             h.fail("signal loss paused or charged the armor windup: cooldown="
                     + equipment.cooldownTicks(slot) + " armor=" + combat.armor()
                     + " energy=" + combat.capacitance());
@@ -413,10 +413,11 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
 
-        // Power returns: a new 40-tick windup starts with no immediate repair.
+        // Power returns: a new 40-tick windup starts and pays 2 energy upfront
+        // with no immediate repair.
         level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
         WalkerHealthEquipmentRuntime.tick(core);
-        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 6.0D)
                 || equipment.cooldownTicks(slot) != 40) {
             h.fail("re-powered armor repairer did not start a fresh windup: armor="
                     + combat.armor() + " energy=" + combat.capacitance()
@@ -426,7 +427,7 @@ public final class WalkerHealthEquipmentGameTests {
         for (int i = 0; i < 39; i++) {
             WalkerHealthEquipmentRuntime.tick(core);
         }
-        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 6.0D)
                 || equipment.cooldownTicks(slot) != 1) {
             h.fail("second armor windup completed early or started another cycle: armor="
                     + combat.armor() + " energy=" + combat.capacitance()
@@ -434,7 +435,7 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
         WalkerHealthEquipmentRuntime.tick(core);
-        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 6.0D)
+        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 4.0D)
                 || equipment.cooldownTicks(slot) != 40) {
             h.fail("powered armor repairer did not complete its second cycle: armor="
                     + combat.armor() + " energy=" + combat.capacitance()
@@ -448,7 +449,7 @@ public final class WalkerHealthEquipmentGameTests {
         for (int i = 0; i < 39; i++) {
             WalkerHealthEquipmentRuntime.tick(core);
         }
-        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 6.0D)
+        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 4.0D)
                 || equipment.cooldownTicks(slot) != 1) {
             h.fail("ongoing armor repair cycle did not advance after signal loss: armor="
                     + combat.armor() + " energy=" + combat.capacitance()

@@ -3,6 +3,7 @@ package com.combatwalkers.network;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
+import com.combatwalkers.content.WalkerWeaponSystem;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelHelper;
@@ -78,12 +79,19 @@ public record FaceActivationPayload(BlockPos chairPos, List<FaceRef> faces) impl
         if (target == null || target.isRemoved()) {
             return false;
         }
+        WalkerCoreBlockEntity core = chair.resolveWalker(level);
+        // Arms, hands and legs live in their own Sable sub-levels linked to
+        // the hull through Let it Walk's kinematic limb chain rather than
+        // Sable's connection dependency graph, so getConnectedChain(hull)
+        // does not contain them. Accept every sub-level owned by the resolved
+        // walker (hull and all limb segments) in addition to Sable-connected
+        // sub-levels.
+        if (core != null && WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos)) {
+            return true;
+        }
         SubLevel root = Sable.HELPER.getContaining(level, chair.getBlockPos());
-        if (root == null && chair.linkedWalker != null) {
-            WalkerCoreBlockEntity core = chair.resolveWalker(level);
-            if (core != null) {
-                root = Sable.HELPER.getContaining(level, core.getBlockPos());
-            }
+        if (root == null && core != null) {
+            root = Sable.HELPER.getContaining(level, core.getBlockPos());
         }
         if (root == null || root.isRemoved()) {
             return false;
