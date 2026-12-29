@@ -6,6 +6,7 @@ import com.combatwalkers.missile.MissileSettings;
 import com.combatwalkers.missile.MissileTargets;
 import com.combatwalkers.missile.SubLevelContact;
 import com.combatwalkers.network.SwitchMissileTargetPayload;
+import com.mojang.logging.LogUtils;
 import com.mojang.math.Axis;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
@@ -22,6 +23,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +33,8 @@ import java.util.function.Predicate;
 
 /** Shares the pilot HUD's world projection, including camera rotation and zoom. */
 public final class MissileTargetHud {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static long lastRadarLog = Long.MIN_VALUE;
     static final int GREEN = 0xFF45FF65;
     private static final int BLUE = 0xFF459AFF;
     static final int RED = 0xFFFF4242;
@@ -67,6 +71,7 @@ public final class MissileTargetHud {
         LOCKS.clear();
         VISIBILITY.clear();
         lastPruneTick = Long.MIN_VALUE;
+        lastRadarLog = Long.MIN_VALUE;
     }
 
     static void updateLocks(List<MissileLock> current) {
@@ -136,19 +141,44 @@ public final class MissileTargetHud {
                     now, partialTick, width, height, nearest);
         }
         var container = SubLevelContainer.getContainer(mc.level);
+        var contacts = WalkerRadarHud.subLevelContacts();
+        boolean sample = lastRadarLog == Long.MIN_VALUE || now < lastRadarLog || now - lastRadarLog >= 100;
+        int missing = 0, removed = 0, noPoint = 0, invalidBounds = 0, notProjected = 0, drawn = 0, dashed = 0;
+        UUID firstMissing = null;
+        Vec3 firstWorld = null;
         if (container != null) {
-            for (SubLevelContact contact : WalkerRadarHud.subLevelContacts()) {
+            for (SubLevelContact contact : contacts) {
                 SubLevel sub = container.getSubLevel(contact.member());
-                if (!(sub instanceof ClientSubLevel clientSub) || sub.isRemoved()) continue;
+                if (!(sub instanceof ClientSubLevel clientSub)) {
+                    missing++;
+                    if (firstMissing == null) firstMissing = contact.member();
+                    continue;
+                }
+                if (sub.isRemoved()) {
+                    removed++;
+                    continue;
+                }
                 var pose = clientSub.renderPose(partialTick);
                 Vec3 localCenter = SubLevelContact.localCenter(clientSub);
+                if (sample) {
+                    var bounds = clientSub.getPlot().getBoundingBox();
+                    if (bounds == null || bounds.minX() > bounds.maxX() || bounds.minY() > bounds.maxY()
+                            || bounds.minZ() > bounds.maxZ()) invalidBounds++;
+                }
                 Vec3 localPoint = contact.localPoint() != null ? contact.localPoint() : localCenter;
-                if (localPoint == null) continue;
+                if (localPoint == null) {
+                    noPoint++;
+                    continue;
+                }
                 Vec3 worldPoint = pose.transformPosition(localPoint);
+                if (firstWorld == null) firstWorld = worldPoint;
                 boolean primary = primaryId != null && primaryId == contact.id();
                 if (primary) primaryPoint = worldPoint;
                 Square box = project(worldPoint, width, height);
-                if (box == null) continue;
+                if (box == null) {
+                    notProjected++;
+                    continue;
+                }
                 if (primary) primaryBox = box;
                 Vec3 center = localCenter == null || localPoint.equals(localCenter)
                         ? worldPoint : pose.transformPosition(localCenter);
@@ -156,7 +186,20 @@ public final class MissileTargetHud {
                         primary || box.nearReticle() || LOCKS.containsKey(contact.id()));
                 nearest = drawTarget(graphics, contact.id(), box, primary, WalkerRadarHud.isFriendly(contact.id()), occluded,
                         now, partialTick, width, height, nearest);
+                drawn++;
+                if (occluded) dashed++;
             }
+        }
+        if (sample) {
+            lastRadarLog = now;
+            LOGGER.info("[SableRadar][render] pilot={} gen={} seq={} tick={} container={} localBodies={} "
+                            + "contacts={} missing={} removed={} invalidBounds={} noPoint={} notProjected={} "
+                            + "drawn={} dashed={} firstMissing={} sampleDistance={}",
+                    mc.player.getGameProfile().getName(), ChairPilotControl.sessionGeneration(),
+                    WalkerRadarHud.radarSequence(), now, container != null,
+                    container == null ? 0 : container.getAllSubLevels().size(), contacts.size(), missing, removed,
+                    invalidBounds, noPoint, notProjected, drawn, dashed, firstMissing,
+                    firstWorld == null ? null : eye.distanceTo(firstWorld));
         }
         if (primaryPoint != null) {
             Component distance = Component.translatable("hud.letitwalk_combat_walkers.radar.range",

@@ -6,6 +6,7 @@ import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.missile.MissileLock;
 import com.combatwalkers.missile.MissileTracker;
+import com.mojang.logging.LogUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.VarInt;
@@ -13,6 +14,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,6 +26,7 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
                              @Nullable Sweep sweep, boolean primaryChanged, @Nullable Integer primaryId,
                              @Nullable List<MissileLock> locks, List<Change> changes) implements CustomPacketPayload {
     public static final Type<RadarHudUpdate> TYPE = new Type<>(ModRegistry.id("combat_walker_radar_hud"));
+    private static final Logger LOGGER = LogUtils.getLogger();
     public static final StreamCodec<ByteBuf, RadarHudUpdate> STREAM_CODEC =
             StreamCodec.of(RadarHudUpdate::encode, RadarHudUpdate::decode);
 
@@ -149,8 +152,10 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
     }
 
     private static RadarHudUpdate decode(ByteBuf buf) {
+        int generation = 0, sequence = 0;
         try {
-            int generation = VarInt.read(buf), sequence = VarInt.read(buf);
+            generation = VarInt.read(buf);
+            sequence = VarInt.read(buf);
             int flags = buf.readUnsignedByte();
             if ((flags & (CONFIG | ALLOW_FRIENDLY)) == ALLOW_FRIENDLY) {
                 throw new DecoderException("Missing radar config");
@@ -184,9 +189,10 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             }
             return new RadarHudUpdate(generation, sequence, (flags & RESET) != 0, config, sweep,
                     (flags & PRIMARY) != 0, primaryId, locks, changes);
-        } catch (DecoderException ex) {
-            throw ex;
         } catch (RuntimeException ex) {
+            LOGGER.warn("[SableRadar][decode] gen={} seq={} unreadBytes={} error={}",
+                    generation, sequence, buf.readableBytes(), ex.toString());
+            if (ex instanceof DecoderException decoder) throw decoder;
             throw new DecoderException("Invalid radar HUD update", ex);
         }
     }

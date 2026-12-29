@@ -10,6 +10,7 @@ import com.combatwalkers.missile.SubLevelContact;
 import com.combatwalkers.network.CombatWalkerRadarHudPayload;
 import com.combatwalkers.network.PilotSessionPayload;
 import com.combatwalkers.network.RadarHudUpdate;
+import com.mojang.logging.LogUtils;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
@@ -22,6 +23,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.Locale;
 import java.util.List;
@@ -47,16 +49,23 @@ public final class WalkerRadarHud {
 
     private static CombatWalkerRadarHudPayload state = CombatWalkerRadarHudPayload.INACTIVE;
     private static int sequence;
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static long nextDropLog;
 
     private WalkerRadarHud() {}
 
     public static void apply(RadarHudUpdate update) {
-        if (update.generation() == 0 || update.generation() != ChairPilotControl.sessionGeneration()) return;
+        if (update.generation() == 0 || update.generation() != ChairPilotControl.sessionGeneration()) {
+            logDrop(update, "wrong-session");
+            return;
+        }
         if (update.reset()) {
             clear();
         } else if (sequence < 0) {
+            logDrop(update, "awaiting-reset");
             return;
         } else if (!state.active() || update.sequence() != sequence + 1) {
+            logDrop(update, state.active() ? "sequence-gap" : "no-baseline");
             // The baseline was cleared locally. Request one fresh session snapshot.
             clear();
             var chair = ChairPilotControl.activeChair();
@@ -67,6 +76,11 @@ public final class WalkerRadarHud {
             return;
         }
         var next = state.apply(update);
+        if (next.sampleUpdate(update, state)) {
+            var player = Minecraft.getInstance().player;
+            next.logRadarState("receive", player == null ? "?" : player.getGameProfile().getName(),
+                    update.generation(), update.sequence(), update);
+        }
         if (update.locks() != null) {
             MissileLockSounds.update(state.locks(), next.locks());
             MissileTargetHud.updateLocks(next.locks());
@@ -74,6 +88,17 @@ public final class WalkerRadarHud {
         state = next;
         sequence = update.sequence();
     }
+
+    private static void logDrop(RadarHudUpdate update, String reason) {
+        long now = net.minecraft.Util.getMillis();
+        if (now < nextDropLog) return;
+        nextDropLog = now + 5000;
+        LOGGER.info("[SableRadar][drop] reason={} gen={} seq={} currentGen={} lastSeq={} changes={}",
+                reason, update.generation(), update.sequence(), ChairPilotControl.sessionGeneration(),
+                sequence, update.changes().size());
+    }
+
+    static int radarSequence() { return sequence; }
 
     public static void clear() {
         MissileLockSounds.clear();

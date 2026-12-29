@@ -11,6 +11,7 @@ import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
 import com.combatwalkers.missile.MissileLock;
 import com.combatwalkers.missile.MissileTracker;
 import com.combatwalkers.missile.SubLevelContact;
+import com.mojang.logging.LogUtils;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,6 +20,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -80,6 +82,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
 
     private record Sent(long epoch, @Nullable UUID walker, int sequence, CombatWalkerRadarHudPayload snapshot) {}
     private static final Map<UUID, Sent> LAST_SENT = new HashMap<>();
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     public static void register(RegisterPayloadHandlersEvent event) {
         event.registrar("5").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
@@ -99,10 +102,36 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             WalkerCoreBlockEntity core = seat.chairPos() != null
                     && level.getBlockEntity(seat.chairPos()) instanceof ControlChairBlockEntity chair
                     ? CombatWalkerPilotHudPayload.resolveChairWalker(level, chair) : null;
-            RadarHudUpdate update = next(playerId, epoch, PilotHudSession.generation(playerId),
-                    core == null ? null : core.walkerId(), core == null ? INACTIVE : forCore(core));
+            var current = core == null ? INACTIVE : forCore(core);
+            int generation = PilotHudSession.generation(playerId);
+            Sent previous = LAST_SENT.get(playerId);
+            RadarHudUpdate update = next(playerId, epoch, generation, core == null ? null : core.walkerId(), current);
             if (update != null) PacketDistributor.sendToPlayer(player, update);
+            // Report idle scopes too: a stable empty list produces no network traffic.
+            if (level.getGameTime() % 100 == 0 || update != null && current.sampleUpdate(update,
+                    previous == null ? INACTIVE : previous.snapshot())) {
+                current.logRadarState("send", player.getGameProfile().getName(), generation,
+                        LAST_SENT.get(playerId).sequence(), update);
+            }
         }
+    }
+
+    /** Temporary diagnostics. Sample the same packets at both ends, including first contact and loss. */
+    public boolean sampleUpdate(RadarHudUpdate update, CombatWalkerRadarHudPayload previous) {
+        return update.reset() || update.sequence() % 100 == 0
+                || subLevels.isEmpty() != previous.subLevels.isEmpty();
+    }
+
+    public void logRadarState(String stage, String pilot, int generation, int sequence, @Nullable RadarHudUpdate update) {
+        var changes = update == null ? List.<RadarHudUpdate.Change>of() : update.changes();
+        int removed = 0;
+        for (var change : changes) if (change.remove()) removed++;
+        var sample = subLevels.isEmpty() ? null : subLevels.getFirst();
+        LOGGER.info("[SableRadar][{}] pilot={} gen={} seq={} packet={} active={} upserts={} removes={} "
+                        + "contacts={} locks={} sampleId={} sampleMember={}",
+                stage, pilot, generation, sequence, update == null ? "idle" : update.reset() ? "reset" : "delta",
+                active, changes.size() - removed, removed, subLevels.size(), locks.size(),
+                sample == null ? null : sample.id(), sample == null ? null : sample.member());
     }
 
     @Nullable

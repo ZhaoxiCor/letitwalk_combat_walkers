@@ -6,6 +6,7 @@ import com.combatwalkers.firecontrol.policy.ActiveCombatWalkerPilotResolver;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.missile.SubLevelGroups.Group;
 import com.combatwalkers.network.PilotAuthority;
+import com.mojang.logging.LogUtils;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -21,6 +22,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -34,6 +36,9 @@ import java.util.UUID;
 
 /** One cockpit contact per connected component. Only resolve() authorizes a lock. */
 final class SubLevelRadar {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private UUID lastLogPilot;
+    private long lastLogTick;
     private enum Identification { EXCLUDED, FRIENDLY, ENGAGEABLE }
     private record Echo(Group group, SubLevelContact center, boolean nearCone) {}
     private final Map<Integer, SubLevelContact> surfaces = new HashMap<>();
@@ -87,9 +92,17 @@ final class SubLevelRadar {
     void scan(ServerPlayer pilot, WalkerCoreBlockEntity core, EngagementPolicy policy, MissileTargets.LockCone cone,
               Map<Integer, Vec3> points, Set<Integer> reserved, @Nullable Integer primaryId) {
         ServerLevel level = pilot.serverLevel();
+        long tick = level.getGameTime();
+        boolean logScan = !pilot.getUUID().equals(lastLogPilot) || tick < lastLogTick || tick - lastLogTick >= 100;
+        if (logScan) {
+            lastLogPilot = pilot.getUUID();
+            lastLogTick = tick;
+        }
         var container = SubLevelContainer.getContainer(level);
         if (container == null) {
             clear();
+            if (logScan) LOGGER.info("[SableRadar][scan] pilot={} tick={} container=null output=0",
+                    pilot.getGameProfile().getName(), tick);
             return;
         }
         hud = null;
@@ -101,9 +114,15 @@ final class SubLevelRadar {
         updateOwn(core, index);
         Vec3 eye = pilot.getEyePosition();
         Vec3 look = pilot.getViewVector(1);
+        int ownGroups = 0, noCenterGroups = 0, excludedGroups = 0;
+        int missingMembers = 0, untrackedMembers = 0, noLocalCenter = 0, viewFiltered = 0;
+        UUID sample = null;
         // Share only the topology. Check live tracking on each member as we choose the contact.
         for (Group group : index.groups()) {
-            if (!Collections.disjoint(own, group.members())) continue;
+            if (!Collections.disjoint(own, group.members())) {
+                ownGroups++;
+                continue;
+            }
             // A split follows the marked/locked member. On merge prefer the primary, then a reservation.
             Integer retained = null;
             for (UUID member : group.members()) {
@@ -122,17 +141,30 @@ final class SubLevelRadar {
             boolean nearCone = false;
             double best = Double.POSITIVE_INFINITY;
             for (UUID member : group.members()) {
-                if (!(container.getSubLevel(member) instanceof ServerSubLevel body) || !tracked(body, pilot)) continue;
+                if (!(container.getSubLevel(member) instanceof ServerSubLevel body)) {
+                    missingMembers++;
+                    continue;
+                }
+                if (!tracked(body, pilot)) {
+                    untrackedMembers++;
+                    continue;
+                }
                 AABB box = body.boundingBox().toMojang();
                 if (!nearCone) nearCone = mightIntersect(cone, box);
                 Vec3 local = SubLevelContact.localCenter(body);
-                if (local == null) continue;
+                if (local == null) {
+                    noLocalCenter++;
+                    continue;
+                }
                 Vec3 world = body.logicalPose().transformPosition(local);
                 Vec3 offset = world.subtract(eye);
                 boolean pinned = surface != null && member.equals(surface.member());
                 if (!pinned && look.dot(offset) + radius(box) <= 0
                         && box.distanceToSqr(eye) > cone.range() * cone.range()
-                        && box.distanceToSqr(cone.origin()) > cone.range() * cone.range()) continue;
+                        && box.distanceToSqr(cone.origin()) > cone.range() * cone.range()) {
+                    viewFiltered++;
+                    continue;
+                }
                 double score = pinned ? -1 : MissileTargets.crosshairDistanceSq(look, offset);
                 if (center == null || score < best) {
                     best = score;
@@ -140,16 +172,31 @@ final class SubLevelRadar {
                     point = world;
                 }
             }
-            if (center == null) continue;
+            if (center == null) {
+                noCenterGroups++;
+                continue;
+            }
             Identification iff = identify(group, core, pilot, policy);
-            if (iff == Identification.EXCLUDED) continue;
+            if (iff == Identification.EXCLUDED) {
+                excludedGroups++;
+                continue;
+            }
             if (iff == Identification.FRIENDLY) friendly.add(id);
             if (retained == null) nextId--;
             if (surface != null && !surface.member().equals(center.member())) surfaces.remove(id);
             echoes.put(id, new Echo(group, center, nearCone));
             points.put(id, point);
+            if (sample == null) sample = center.member();
         }
         surfaces.keySet().retainAll(echoes.keySet());
+        if (logScan) {
+            LOGGER.info("[SableRadar][scan] pilot={} tick={} groups={} members={} ownGroups={} missingMembers={} "
+                            + "untrackedMembers={} noLocalCenter={} viewFiltered={} noCenterGroups={} "
+                            + "iffExcludedGroups={} allowCombatWalkers={} friendly={} output={} sample={}",
+                    pilot.getGameProfile().getName(), tick, index.groups().size(), index.byMember().size(),
+                    ownGroups, missingMembers, untrackedMembers, noLocalCenter, viewFiltered, noCenterGroups,
+                    excludedGroups, policy.allowsCombatWalkers(), friendly.size(), echoes.size(), sample);
+        }
     }
 
     /** Mark from the driver's eye, even when looking away from the hull or beyond lock range. */
