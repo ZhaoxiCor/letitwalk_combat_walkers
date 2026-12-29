@@ -172,6 +172,7 @@ public final class CombatWalkerPilotHud {
         if (!active) {
             clearArmament();
             WalkerRadarHud.clear();
+            MissileThreatHud.clear();
             return;
         }
         CombatWalkerPilotHud.armor = armor;
@@ -333,6 +334,7 @@ public final class CombatWalkerPilotHud {
         rightReloadTicks = 0;
         clearArmament();
         WalkerRadarHud.clear();
+        MissileThreatHud.clear();
     }
 
     public static boolean isActive() {
@@ -382,6 +384,7 @@ public final class CombatWalkerPilotHud {
         renderCenterInstrumentHud(graphics, font, width, height);
         renderHandWeaponIndicators(graphics, font, width, height);
         renderAimAssistOverlay(graphics, mc, width, height);
+        MissileThreatHud.render(graphics, partialTick);
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {

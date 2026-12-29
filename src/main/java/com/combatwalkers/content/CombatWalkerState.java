@@ -29,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
 public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 10.0D;
     public static final double DEFAULT_MAX_ARMOR_AND_SHIELD = 200.0D;
-    public static final double SHIELD_REGEN_PER_SECOND = 0.2D;
+    public static final double SHIELD_REGEN_PER_SECOND = 4.0D;
     /** Capacitor recharge per second without lava supplied by an energy proxy. */
     public static final double BASE_CAPACITOR_RECHARGE_PER_SECOND = 0.1D;
     /** Capacitor recharge per second while an energy proxy supplies lava. */
@@ -456,7 +456,7 @@ public final class CombatWalkerState {
     }
 
     /**
-     * Advances one server tick of shield regeneration (0.2 per second).
+     * Advances one server tick of passive shield regeneration.
      */
     public void tickRegen() {
         if (destroyed || shield >= maxShield) {

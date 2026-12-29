@@ -1,6 +1,7 @@
 package com.combatwalkers.firecontrol.sensor;
 
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
@@ -9,11 +10,11 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -29,18 +30,23 @@ public final class RadarSensor {
     public static RadarScan scan(ServerLevel level, WalkerCoreBlockEntity core, RadarCapability capability,
                                  @Nullable UUID pilotId, @Nullable String ownTeam,
                                  EngagementPolicy policy, long gameTime) {
+        return scan(level, core, capability, pilotId, ownTeam, policy, gameTime, null);
+    }
+
+    public static RadarScan scan(ServerLevel level, WalkerCoreBlockEntity core, RadarCapability capability,
+                                 @Nullable UUID pilotId, @Nullable String ownTeam,
+                                 EngagementPolicy policy, long gameTime, @Nullable TargetCandidates pool) {
         RadarGeometry.Frame frame = RadarGeometry.frame(level, core);
-        List<TargetObservation> candidates = new ArrayList<>();
-        for (TargetObservation observation : AssistTargetSensor.collect(
-                level, core, frame.origin(), pilotId, capability.range(), policy)) {
-            if (!policy.isEngageableForAutonomous(level, core, pilotId, ownTeam, observation.key())) {
-                continue;
-            }
-            if (!capability.inEnvelope(frame.origin(), frame.forward(), observation.center())) {
-                continue;
-            }
-            candidates.add(observation);
+        if (pool == null) {
+            pool = new TargetCandidates(level, core, policy);
+            pool.include(frame.origin(), capability.range());
         }
+        List<TargetObservation> candidates = pool.observations(frame.origin(), capability.range(), pilotId);
+        boolean differentTeam = !Objects.equals(ownTeam, pool.pilotTeam(pilotId));
+        // Only walkers have extra autonomous IFF unless the caller overrides the pilot's team.
+        candidates.removeIf(observation -> !capability.inEnvelope(frame.origin(), frame.forward(), observation.center())
+                || ((differentTeam || observation.key().kind() == AssistTargetKind.COMBAT_WALKER)
+                && !policy.isEngageableForAutonomous(level, core, pilotId, ownTeam, observation.key())));
         candidates.sort(Comparator
                 .comparingDouble((TargetObservation observation) ->
                         observation.center().distanceToSqr(frame.origin()))

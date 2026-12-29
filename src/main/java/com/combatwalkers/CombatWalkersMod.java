@@ -16,6 +16,8 @@ import com.combatwalkers.network.CombatWalkerControllerConfigPayload;
 import com.combatwalkers.network.CombatWalkerControllerSyncPayload;
 import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
 import com.combatwalkers.network.CombatWalkerPilotHudPayload;
+import com.combatwalkers.network.MissileThreatPayload;
+import com.combatwalkers.missile.MissileThreats;
 import com.combatwalkers.network.CombatWalkerRadarHudPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.CombatWalkerMiningPayload;
@@ -65,6 +67,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkerControllerConfigPayload::register);
         modBus.addListener(CombatWalkerControllerSyncPayload::register);
         modBus.addListener(CombatWalkerPilotHudPayload::register);
+        modBus.addListener(MissileThreatPayload::register);
         modBus.addListener(CombatWalkerRadarHudPayload::register);
         modBus.addListener(SwitchMissileTargetPayload::register);
         modBus.addListener(CombatWalkerArmamentHudPayload::register);
@@ -90,6 +93,7 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkerControllerMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerWeaponProxyMenu::tickOpenMenus);
         NeoForge.EVENT_BUS.addListener(CombatWalkerPilotHudPayload::tick);
+        NeoForge.EVENT_BUS.addListener(MissileThreats::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerRadarHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerArmamentHudPayload::tick);
         NeoForge.EVENT_BUS.addListener(CombatWalkerFireReceiptPayload::tick);
@@ -130,6 +134,7 @@ public final class CombatWalkersMod {
             ChairRedstoneChannels.clearPlayer(level, event.getEntity().getUUID());
         }
         CombatWalkerPilotHudPayload.clearPlayer(event.getEntity().getUUID());
+        MissileThreats.clearPlayer(event.getEntity().getUUID());
         CombatWalkerRadarHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerArmamentHudPayload.clearPlayer(event.getEntity().getUUID());
         CombatWalkerFireReceiptPayload.clearPlayer(event.getEntity().getUUID());
@@ -144,6 +149,7 @@ public final class CombatWalkersMod {
         ArmamentCoordinator.clearAll();
         CbcBallisticsCache.invalidateAll();
         CombatWalkerPilotHudPayload.clearAll();
+        MissileThreats.clearAll();
         CombatWalkerRadarHudPayload.clearAll();
         CombatWalkerArmamentHudPayload.clearAll();
         CombatWalkerFireReceiptPayload.clearAll();

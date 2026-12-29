@@ -197,9 +197,8 @@ public final class PilotAuthority {
             double distance = Math.sqrt(distanceSqr);
             Vec3 validatedTarget = distance > MAX_AIM_RANGE
                     ? eye.add(delta.scale(MAX_AIM_RANGE / distance)) : target;
-            Vec3 clipEnd = loadedAimEnd(eye, validatedTarget,
-                    (x, z) -> level.getChunkSource().getChunkNow(x, z) != null);
-            if (!eye.equals(clipEnd) && !clearAimRay(level, pilot.core(), eye, clipEnd)) {
+            Vec3 clipEnd = loadedRayEnd(level, eye, validatedTarget);
+            if (!eye.equals(clipEnd) && !clearLoadedRay(level, pilot.core(), eye, clipEnd)) {
                 return false;
             }
             direction = delta.normalize();
@@ -441,6 +440,11 @@ public final class PilotAuthority {
     }
 
     public static boolean clearAimRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
+        // A lock needs a verified path all the way to the entity, unlike a virtual aim point.
+        return loadedRayEnd(level, eye, target).equals(target) && clearLoadedRay(level, core, eye, target);
+    }
+
+    private static boolean clearLoadedRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
         ClipContext clip = new ClipContext(eye, target, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, CollisionContext.empty());
         Set<UUID> ownSubLevels = WalkerBodyFilter.subLevelIds(core);
@@ -455,6 +459,10 @@ public final class PilotAuthority {
         return true;
     }
 
+    public static Vec3 loadedRayEnd(ServerLevel level, Vec3 start, Vec3 end) {
+        return loadedAimEnd(start, end, (x, z) -> level.getChunkSource().getChunkNow(x, z) != null);
+    }
+
     @FunctionalInterface
     interface LoadedChunks {
         boolean contains(int x, int z);
@@ -462,8 +470,8 @@ public final class PilotAuthority {
 
     /**
      * Use vanilla's ray traversal in chunk coordinates, including its corner
-     * ordering and endpoint expansion. Only shorten the pilot's obstruction
-     * check. Weapons and missile targeting still check their own full rays.
+     * ordering and endpoint expansion. Sable targeting requires a real surface
+     * hit before this endpoint. Entity targeting rejects any truncated path.
      */
     static Vec3 loadedAimEnd(Vec3 start, Vec3 end, LoadedChunks loaded) {
         Vec3 from = new Vec3(start.x / 16.0D, 0, start.z / 16.0D);

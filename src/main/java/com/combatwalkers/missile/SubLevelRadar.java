@@ -5,6 +5,7 @@ import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.firecontrol.policy.ActiveCombatWalkerPilotResolver;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.missile.SubLevelGroups.Group;
+import com.combatwalkers.network.PilotAuthority;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -34,79 +35,158 @@ import java.util.UUID;
 /** One cockpit contact per connected component. Only resolve() authorizes a lock. */
 final class SubLevelRadar {
     private enum Identification { EXCLUDED, FRIENDLY, ENGAGEABLE }
-    private record Echo(Group group, SubLevelContact contact) {}
+    private record Echo(Group group, SubLevelContact center, boolean nearCone) {}
+    private final Map<Integer, SubLevelContact> surfaces = new HashMap<>();
     private final Map<Integer, Echo> echoes = new HashMap<>();
     private final Set<Integer> friendly = new HashSet<>();
+    private @Nullable List<SubLevelContact> hud;
     private Set<UUID> own = Set.of();
     private int nextId = -1;
 
     void clear() {
+        hud = null;
+        surfaces.clear();
         echoes.clear();
         friendly.clear();
         own = Set.of();
     }
 
-    boolean hasContact(int id) { return echoes.containsKey(id); }
+    boolean canAcquire(int id) {
+        Echo echo = echoes.get(id);
+        return echo != null && echo.nearCone() && !friendly.contains(id);
+    }
+
+    boolean hasContact(int id) {
+        return echoes.containsKey(id) && !friendly.contains(id);
+    }
 
     Set<Integer> friendlyIds() { return Collections.unmodifiableSet(friendly); }
 
-    List<SubLevelContact> contacts(List<Integer> candidates) {
-        return candidates.stream().filter(id -> id < 0).map(echoes::get)
-                .filter(java.util.Objects::nonNull).map(Echo::contact).toList();
+    List<SubLevelContact> contacts(List<Integer> ids) {
+        if (hud == null) {
+            hud = ids.stream().map(id -> surfaces.getOrDefault(id, echoes.get(id).center())).toList();
+        }
+        return hud;
     }
 
+    void releaseExcept(@Nullable Integer primary, Set<Integer> assigned) {
+        if (surfaces.keySet().removeIf(id -> !id.equals(primary) && !assigned.contains(id))) hud = null;
+    }
+
+    private void updateOwn(WalkerCoreBlockEntity core, SubLevelGroups.Snapshot index) {
+        own = new HashSet<>();
+        for (UUID member : WalkerBodyFilter.subLevelIds(core)) {
+            if (own.contains(member)) continue;
+            Group group = index.byMember().get(member);
+            if (group != null) own.addAll(group.members());
+            else own.add(member);
+        }
+    }
+
+    /** Broad phase only. A contact represents a tracked member, never proof of visibility. */
     void scan(ServerPlayer pilot, WalkerCoreBlockEntity core, EngagementPolicy policy, MissileTargets.LockCone cone,
               Map<Integer, Vec3> points, Set<Integer> reserved, @Nullable Integer primaryId) {
         ServerLevel level = pilot.serverLevel();
         var container = SubLevelContainer.getContainer(level);
-        Map<UUID, SubLevelContact> previous = new HashMap<>();
-        for (Echo echo : echoes.values()) previous.put(echo.contact().member(), echo.contact());
-        clear();
-        if (container == null) return;
-
-        List<Group> groups = SubLevelGroups.scan(level, container);
-        own = WalkerBodyFilter.subLevelIds(core);
-        for (Group group : groups) {
-            if (!Collections.disjoint(own, group.members())) own.addAll(group.members());
+        if (container == null) {
+            clear();
+            return;
         }
-        for (Group group : groups) {
+        hud = null;
+        Map<UUID, Integer> previous = new HashMap<>();
+        echoes.forEach((id, echo) -> previous.put(surfaces.getOrDefault(id, echo.center()).member(), id));
+        echoes.clear();
+        friendly.clear();
+        var index = SubLevelGroups.scan(level, container);
+        updateOwn(core, index);
+        Vec3 eye = pilot.getEyePosition();
+        Vec3 look = pilot.getViewVector(1);
+        for (Group group : index.byPilot().getOrDefault(pilot.getUUID(), List.of())) {
             if (!Collections.disjoint(own, group.members())) continue;
-            // A split retains progress on the part carrying the contact. When
-            // joining two targets, keep just one reservation, preferring a tracked part.
-            SubLevelContact old = null;
+            // A split follows the marked/locked member. On merge prefer the primary, then a reservation.
+            Integer retained = null;
             for (UUID member : group.members()) {
-                SubLevelContact prior = previous.get(member);
+                Integer prior = previous.get(member);
                 if (prior == null) continue;
-                if (primaryId != null && primaryId == prior.id()) {
-                    old = prior;
+                if (prior.equals(primaryId)) {
+                    retained = prior;
                     break;
                 }
-                if (old == null || reserved.contains(prior.id())) old = prior;
+                if (retained == null || reserved.contains(prior)) retained = prior;
             }
-            int id = old != null ? old.id() : nextId;
-            // Unassigned groups follow the hull. A reserved station keeps its
-            // original aim point while that point is still visible.
-            boolean primary = old != null && primaryId != null && primaryId == id;
-            boolean keepPoint = old != null && reserved.contains(id);
-            // Keep a marked local point through occlusion and turns. A station
-            // must independently trace to a visible surface in resolve().
-            SubLevelContact contact = primary && container.getSubLevel(old.member()) instanceof ServerSubLevel body
-                    && tracked(body, pilot) ? old : null;
-            if (contact == null) {
-                contact = locate(group, id, keepPoint ? old : null, pilot, cone, container);
+            int id = retained != null ? retained : nextId;
+            SubLevelContact surface = surfaces.get(id);
+            SubLevelContact center = null;
+            Vec3 point = null;
+            boolean nearCone = false;
+            double best = Double.POSITIVE_INFINITY;
+            for (UUID member : group.members()) {
+                if (!(container.getSubLevel(member) instanceof ServerSubLevel body) || !tracked(body, pilot)) continue;
+                AABB box = body.boundingBox().toMojang();
+                if (!nearCone) nearCone = mightIntersect(cone, box);
+                Vec3 local = SubLevelContact.localCenter(body);
+                if (local == null) continue;
+                Vec3 world = body.logicalPose().transformPosition(local);
+                Vec3 offset = world.subtract(eye);
+                boolean pinned = surface != null && member.equals(surface.member());
+                if (!pinned && look.dot(offset) + radius(box) <= 0
+                        && box.distanceToSqr(eye) > cone.range() * cone.range()
+                        && box.distanceToSqr(cone.origin()) > cone.range() * cone.range()) continue;
+                double score = pinned ? -1 : MissileTargets.crosshairDistanceSq(look, offset);
+                if (center == null || score < best) {
+                    best = score;
+                    center = new SubLevelContact(id, member, null);
+                    point = world;
+                }
             }
-            if (contact == null && old != null && !keepPoint) {
-                contact = refreshPoint(group, old, pilot, cone, container);
-            }
-            if (contact == null) contact = displayContact(group, id, pilot, container, cone.range());
-            if (contact == null) continue;
+            if (center == null) continue;
             Identification iff = identify(group, core, pilot, policy);
             if (iff == Identification.EXCLUDED) continue;
             if (iff == Identification.FRIENDLY) friendly.add(id);
-            if (old == null) nextId--;
-            echoes.put(id, new Echo(group, contact));
-            points.put(id, container.getSubLevel(contact.member()).logicalPose().transformPosition(contact.localPoint()));
+            if (retained == null) nextId--;
+            if (surface != null && !surface.member().equals(center.member())) surfaces.remove(id);
+            echoes.put(id, new Echo(group, center, nearCone));
+            points.put(id, point);
         }
+        surfaces.keySet().retainAll(echoes.keySet());
+    }
+
+    /** Mark from the driver's eye, even when looking away from the hull or beyond lock range. */
+    boolean mark(int id, ServerPlayer pilot, WalkerCoreBlockEntity core, EngagementPolicy policy) {
+        Echo echo = echoes.get(id);
+        if (echo == null || friendly.contains(id)) return false;
+        var container = SubLevelContainer.getContainer(pilot.serverLevel());
+        if (container == null) return false;
+        // The pilot may have clicked between sweeps. Reject stale split/merge IDs until
+        // the next sweep updates the HUD. Do not rebuild or rank this walker's other contacts.
+        var index = SubLevelGroups.scan(pilot.serverLevel(), container);
+        Group current = index.byMember().get(echo.center().member());
+        if (!echo.group().equals(current)) return false;
+        updateOwn(core, index);
+        if (!Collections.disjoint(own, current.members())
+                || identify(current, core, pilot, policy) != Identification.ENGAGEABLE) return false;
+        Vec3 eye = pilot.getEyePosition();
+        Vec3 look = pilot.getViewVector(1);
+        double depth = 0;
+        for (UUID member : echo.group().members()) {
+            if (!(container.getSubLevel(member) instanceof ServerSubLevel body) || !tracked(body, pilot)) continue;
+            AABB box = body.boundingBox().toMojang();
+            double far = eye.distanceTo(box.getCenter()) + radius(box) + 1;
+            if (far > depth && box.clip(eye, eye.add(look.scale(far))).isPresent()) depth = far;
+        }
+        SubLevelContact hit = depth > 0 ? trace(echo.group(), id, pilot, null, eye.add(look.scale(depth))) : null;
+        if (hit == null && container.getSubLevel(echo.center().member()) instanceof ServerSubLevel body
+                && tracked(body, pilot)) {
+            Vec3 center = SubLevelContact.localCenter(body);
+            if (center == null) return false;
+            Vec3 offset = body.logicalPose().transformPosition(center).subtract(eye);
+            hit = trace(echo.group(), id, pilot, null,
+                    eye.add(offset.normalize().scale(offset.length() + radius(body.boundingBox().toMojang()) + 1)));
+        }
+        if (hit == null) return false;
+        hud = null;
+        surfaces.put(id, hit);
+        return true;
     }
 
     @Nullable
@@ -117,9 +197,9 @@ final class SubLevelRadar {
                 || identify(echo.group(), core, pilot, policy) != Identification.ENGAGEABLE) return null;
         var container = SubLevelContainer.getContainer(pilot.serverLevel());
         if (container == null) return null;
-        SubLevelContact contact = locate(echo.group(), id, echo.contact(), pilot, cone, container);
+        SubLevelContact contact = locate(echo.group(), id, surfaces.get(id), pilot, cone, container);
         if (contact == null || !(container.getSubLevel(contact.member()) instanceof ServerSubLevel body)) return null;
-        echoes.put(id, new Echo(echo.group(), contact));
+        if (surfaces.put(id, contact) != contact) hud = null;
         return MissileTarget.subLevel(body, contact.localPoint());
     }
 
@@ -186,7 +266,7 @@ final class SubLevelRadar {
         for (UUID member : group.members()) {
             if (!(container.getSubLevel(member) instanceof ServerSubLevel body) || !tracked(body, pilot)) continue;
             AABB box = body.boundingBox().toMojang();
-            if (box.distanceToSqr(eye) <= cone.range() * cone.range()) bounds.add(box);
+            if (mightIntersect(cone, box)) bounds.add(box);
         }
         if (bounds.stream().anyMatch(box -> box.clip(eye, end).isPresent())) {
             SubLevelContact hit = trace(group, id, pilot, cone, end);
@@ -201,38 +281,17 @@ final class SubLevelRadar {
         return null;
     }
 
-    /** Only after the hull search fails, try the pilot's reticle and a member center at any range. */
-    @Nullable
-    private SubLevelContact displayContact(Group group, int id, ServerPlayer pilot, SubLevelContainer container,
-                                           double prefetchRange) {
-        Vec3 eye = pilot.getEyePosition();
-        Vec3 look = pilot.getViewVector(1);
-        Vec3 aim = null;
-        double bestOffset = Double.POSITIVE_INFINITY;
-        double reticleDepth = 0;
-        for (UUID member : group.members()) {
-            if (!(container.getSubLevel(member) instanceof ServerSubLevel body) || !tracked(body, pilot)) continue;
-            AABB box = body.boundingBox().toMojang();
-            Vec3 center = box.getCenter();
-            Vec3 offset = center.subtract(eye);
-            double radius = center.distanceTo(new Vec3(box.maxX, box.maxY, box.maxZ));
-            // Cache nearby contacts on all sides, but avoid long rays behind the camera.
-            if (look.dot(offset) + radius <= 0 && box.distanceToSqr(eye) > prefetchRange * prefetchRange) continue;
-            double depth = offset.length() + radius + 1;
-            if (depth > reticleDepth && box.clip(eye, eye.add(look.scale(depth))).isPresent()) {
-                reticleDepth = depth;
-            }
-            double score = MissileTargets.crosshairDistanceSq(look, offset);
-            if (aim == null || score < bestOffset) {
-                bestOffset = score;
-                aim = eye.add(offset.normalize().scale(depth));
-            }
-        }
-        if (reticleDepth > 0) {
-            SubLevelContact hit = trace(group, id, pilot, null, eye.add(look.scale(reticleDepth)));
-            if (hit != null) return hit;
-        }
-        return aim == null ? null : trace(group, id, pilot, null, aim);
+    private static double radius(AABB box) {
+        double x = box.getXsize(), y = box.getYsize(), z = box.getZsize();
+        return 0.5 * Math.sqrt(x * x + y * y + z * z);
+    }
+
+    /** Conservative bound: a long structure can have a lockable edge but an off-axis center. */
+    private static boolean mightIntersect(MissileTargets.LockCone cone, AABB box) {
+        if (box.distanceToSqr(cone.origin()) > cone.range() * cone.range()) return false;
+        Vec3 offset = box.getCenter().subtract(cone.origin());
+        double radius = radius(box);
+        return cone.forward().dot(offset) + radius >= (offset.length() - radius) * MissileTargets.COS_HALF_ANGLE;
     }
 
     /** Try the center and six off-center rays for hollow or irregular structures. */
@@ -240,11 +299,8 @@ final class SubLevelRadar {
     private SubLevelContact probe(Group group, int id, ServerPlayer pilot, MissileTargets.LockCone cone, AABB box) {
         Vec3 eye = cone.origin();
         Vec3 center = box.getCenter();
-        Vec3 look = cone.forward();
         Vec3 offset = center.subtract(eye);
-        double radius = center.distanceTo(new Vec3(box.maxX, box.maxY, box.maxZ));
-        if (look.dot(offset) + radius < (offset.length() - radius) * MissileTargets.COS_HALF_ANGLE) return null;
-        double depth = Math.min(cone.range(), offset.length() + radius + 1);
+        double depth = Math.min(cone.range(), offset.length() + radius(box) + 1);
         for (int i = 0; i < 7; i++) {
             double sign = i % 2 == 1 ? 0.4 : -0.4;
             Vec3 ray = switch (i) {
@@ -253,6 +309,7 @@ final class SubLevelRadar {
                 case 5, 6 -> offset.add(0, 0, sign * box.getZsize());
                 default -> offset;
             };
+            if (cone.forward().dot(ray) < ray.length() * MissileTargets.COS_HALF_ANGLE) continue;
             SubLevelContact hit = trace(group, id, pilot, cone, eye.add(ray.normalize().scale(depth)));
             if (hit != null) return hit;
         }
@@ -263,6 +320,8 @@ final class SubLevelRadar {
     private SubLevelContact trace(Group group, int id, ServerPlayer pilot, @Nullable MissileTargets.LockCone cone, Vec3 end) {
         ServerLevel level = pilot.serverLevel();
         Vec3 origin = cone == null ? pilot.getEyePosition() : cone.origin();
+        end = PilotAuthority.loadedRayEnd(level, origin, end);
+        if (origin.equals(end)) return null;
         ClipContext clip = new ClipContext(origin, end, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, CollisionContext.empty());
         if (clip instanceof ClipContextExtension extension) {

@@ -1,4 +1,16 @@
 {
+  "threat_tracking": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.threat_tracking",
+    "sounds": ["letitwalk_combat_walkers:threat_tracking"]
+  },
+  "threat_locked": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.threat_locked",
+    "sounds": ["letitwalk_combat_walkers:threat_locked"]
+  },
+  "threat_missile": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.threat_missile",
+    "sounds": ["letitwalk_combat_walkers:threat_missile"]
+  },
   "missile_acquiring": {
     "subtitle": "subtitles.letitwalk_combat_walkers.missile_acquiring",
     "sounds": ["letitwalk_combat_walkers:missile_acquiring"]

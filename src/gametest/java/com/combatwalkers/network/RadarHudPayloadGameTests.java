@@ -35,18 +35,33 @@ public final class RadarHudPayloadGameTests {
                     -0.5F + i * 0.05F, 0.25F, i % 2 == 0));
         }
         // A designated Sable group can be out of range while a second station has a lock.
-        List<SubLevelContact> groups = List.of(new SubLevelContact(-1, UUID.randomUUID(), Vec3.ZERO),
-                new SubLevelContact(-2, UUID.randomUUID(), new Vec3(1, 2, 3)));
+        List<SubLevelContact> groups = List.of(new SubLevelContact(-2, UUID.randomUUID(), null),
+                new SubLevelContact(-1, UUID.randomUUID(), new Vec3(1, 2, 3)));
         CombatWalkerRadarHudPayload payload = new CombatWalkerRadarHudPayload(
                 true, 64.0D, 120.0F, 90.0F, contacts, -1, true, Set.of(-2),
                 List.of(new MissileLock(21, MissileLock.LOCK_TICKS, true)), groups);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        CombatWalkerRadarHudPayload.STREAM_CODEC.encode(buf, payload);
-        CombatWalkerRadarHudPayload decoded = CombatWalkerRadarHudPayload.STREAM_CODEC.decode(buf);
-        if (!payload.equals(decoded) || buf.readableBytes() != 0
+        UUID player = UUID.randomUUID();
+        RadarHudUpdate full = CombatWalkerRadarHudPayload.next(player, 1, 1, null, payload);
+        CombatWalkerRadarHudPayload.clearPlayer(player);
+        RadarHudUpdate.STREAM_CODEC.encode(buf, full);
+        CombatWalkerRadarHudPayload decoded = CombatWalkerRadarHudPayload.INACTIVE.apply(RadarHudUpdate.STREAM_CODEC.decode(buf));
+        if (!decoded.subLevels().equals(groups) || !decoded.friendlyIds().equals(payload.friendlyIds())
+                || !decoded.locks().equals(payload.locks()) || !payload.primaryId().equals(decoded.primaryId())
+                || !decoded.allowFriendlyTargets() || decoded.frameYaw() != 90 || buf.readableBytes() != 0
                 || decoded.contacts().size() != CombatWalkerRadarHudPayload.MAX_CONTACTS) {
             h.fail("radar HUD payload round-trip failed: " + decoded);
             return;
+        }
+        for (int i = 0; i < contacts.size(); i++) {
+            var before = contacts.get(i);
+            var after = decoded.contacts().get(i);
+            if (before.kind() != after.kind() || before.observed() != after.observed()
+                    || Math.abs(before.right() - after.right()) > 0.004F
+                    || Math.abs(before.forward() - after.forward()) > 0.004F) {
+                h.fail("normalized radar contact outside quantization tolerance");
+                return;
+            }
         }
         CombatWalkerRadarHudPayload inactive = new CombatWalkerRadarHudPayload(
                 false, 64.0D, 120.0F, 10.0F, contacts, -1, true, Set.of(-2), payload.locks(), groups);
@@ -126,13 +141,63 @@ public final class RadarHudPayloadGameTests {
                 true, 64.0D, 120.0F, 0.0F, List.of(
                 new RadarHudContact(AssistTargetKind.LIVING, 0.0F, 0.5F, true)));
         CombatWalkerRadarHudPayload.clearPlayer(playerId);
-        if (!CombatWalkerRadarHudPayload.shouldSend(playerId, 7L, first)
-                || CombatWalkerRadarHudPayload.shouldSend(playerId, 7L, first)
-                || !CombatWalkerRadarHudPayload.shouldSend(playerId, 8L, first)) {
+        if (!CombatWalkerRadarHudPayload.next(playerId, 7L, 1, null, first).reset()
+                || CombatWalkerRadarHudPayload.next(playerId, 7L, 1, null, first) != null
+                || !CombatWalkerRadarHudPayload.next(playerId, 8L, 2, null, first).reset()) {
             h.fail("radar HUD send gate must suppress duplicates and resend on a new epoch");
             return;
         }
         CombatWalkerRadarHudPayload.clearPlayer(playerId);
         h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_hud_payload")
+    public static void missileUpdatesDoNotRepeatUnchangedScopeOrMembers(GameTestHelper h) {
+        UUID player = UUID.randomUUID(), member = UUID.randomUUID();
+        try {
+            var center = new SubLevelContact(-1, member, null);
+            var other = new SubLevelContact(-2, UUID.randomUUID(), null);
+            var bodies = List.of(other, center);
+            var start = withLock(0, bodies);
+            var full = CombatWalkerRadarHudPayload.next(player, 1, 7, null, start);
+            var state = CombatWalkerRadarHudPayload.INACTIVE.apply(full);
+            if (CombatWalkerRadarHudPayload.next(player, 1, 7, null, withLock(1, bodies)) != null) {
+                h.fail("intermediate lock progress must not trigger a packet");
+                return;
+            }
+            var correction = CombatWalkerRadarHudPayload.next(player, 1, 7, null, withLock(10, bodies));
+            if (correction == null || correction.sequence() != 2 || correction.sweep() != null
+                    || correction.locks() == null || !correction.changes().isEmpty()) {
+                h.fail("correction must contain only the locks");
+                return;
+            }
+            var surface = new SubLevelContact(-1, member, new Vec3(1, 2, 3));
+            var expected = withLock(MissileLock.LOCK_TICKS, List.of(surface));
+            var change = CombatWalkerRadarHudPayload.next(player, 1, 7, null, expected);
+            var buf = new FriendlyByteBuf(Unpooled.buffer());
+            RadarHudUpdate.STREAM_CODEC.encode(buf, change);
+            var update = RadarHudUpdate.STREAM_CODEC.decode(buf);
+            state = state.apply(correction).apply(update);
+            if (update.changes().size() != 2 || update.changes().stream().anyMatch(c -> c.member() != null)
+                    || !state.equals(expected)) {
+                h.fail("surface update and removal must retain the original UUID");
+                return;
+            }
+            var release = new CombatWalkerRadarHudPayload(true, 64, 120, 0, List.of(), null, false,
+                    Set.of(-1), List.of(), List.of(center));
+            var delta = CombatWalkerRadarHudPayload.next(player, 1, 7, null, release);
+            if (!state.apply(delta).equals(release)) {
+                h.fail("losing a lock must restore the live member center and clear the primary");
+                return;
+            }
+            h.succeed();
+        } finally {
+            CombatWalkerRadarHudPayload.clearPlayer(player);
+        }
+    }
+
+    private static CombatWalkerRadarHudPayload withLock(int ticks, List<SubLevelContact> bodies) {
+        return new CombatWalkerRadarHudPayload(true, 64, 120, 0, List.of(), -1, false, Set.of(),
+                List.of(new MissileLock(-1, ticks, true)), bodies);
     }
 }

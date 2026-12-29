@@ -1,6 +1,8 @@
 package com.combatwalkers.missile;
 
 import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.firecontrol.sensor.SubLevelIndex;
 import dev.letitwalk.content.WalkerHost;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -20,27 +22,36 @@ import java.util.WeakHashMap;
 /** Shared per scan tick. No world, block entity or physics object is kept in the snapshot. */
 final class SubLevelGroups {
     record Group(Set<UUID> members, List<BlockPos> cores) {}
-    private record Snapshot(long tick, List<Group> groups) {}
+    record Snapshot(long tick, Map<UUID, Group> byMember, Map<UUID, List<Group>> byPilot) {}
     private static final Map<ServerLevel, Snapshot> CACHE = new WeakHashMap<>();
 
-    static List<Group> scan(ServerLevel level, SubLevelContainer container) {
+    /** Reuse radar topology between sweeps, including after the launching walker goes offline. */
+    static Snapshot recent(ServerLevel level, SubLevelContainer container) {
+        Snapshot snapshot = CACHE.get(level);
+        long now = level.getGameTime();
+        return snapshot != null && now >= snapshot.tick()
+                && now - snapshot.tick() < RadarCapability.DEFAULT_SCAN_INTERVAL_TICKS
+                ? snapshot : scan(level, container);
+    }
+
+    static Snapshot scan(ServerLevel level, SubLevelContainer container) {
         Snapshot snapshot = CACHE.get(level);
         if (snapshot == null || snapshot.tick() != level.getGameTime()) {
-            snapshot = new Snapshot(level.getGameTime(), new SubLevelGroups().collect(level, container));
+            snapshot = new SubLevelGroups().collect(level, container);
             CACHE.put(level, snapshot);
         }
-        return snapshot.groups();
+        return snapshot;
     }
 
     private final Map<UUID, UUID> parents = new HashMap<>();
 
-    private List<Group> collect(ServerLevel level, SubLevelContainer container) {
+    private Snapshot collect(ServerLevel level, SubLevelContainer container) {
         List<ServerSubLevel> bodies = new ArrayList<>();
         Map<UUID, List<BlockPos>> cores = new HashMap<>();
-        for (SubLevel sub : container.getAllSubLevels()) {
-            if (!(sub instanceof ServerSubLevel body) || body.isRemoved()) continue;
+        for (UUID id : SubLevelIndex.bodies(level, container)) {
+            if (!(container.getSubLevel(id) instanceof ServerSubLevel body) || body.isRemoved()) continue;
             bodies.add(body);
-            parents.put(body.getUniqueId(), body.getUniqueId());
+            parents.put(id, id);
         }
         // Use the edges behind Sable's getConnectedChain in both directions. An
         // untracked or out-of-range intermediate body can still connect two visible bodies.
@@ -67,12 +78,28 @@ final class SubLevelGroups {
         }
         PhysicalLinks.forEach(level, this::join);
         Map<UUID, Group> groups = new HashMap<>();
+        Map<UUID, Group> byMember = new HashMap<>();
         for (UUID id : parents.keySet()) {
             Group group = groups.computeIfAbsent(root(id), key -> new Group(new HashSet<>(), new ArrayList<>()));
+            byMember.put(id, group);
             group.members().add(id);
             group.cores().addAll(cores.getOrDefault(id, List.of()));
         }
-        return List.copyOf(groups.values());
+        // Keep untracked links in the topology, but visit only groups sent to this pilot on a sweep.
+        Map<UUID, List<Group>> byPilot = new HashMap<>();
+        Set<UUID> viewers = new HashSet<>();
+        for (Group group : groups.values()) {
+            viewers.clear();
+            for (UUID member : group.members()) {
+                if (container.getSubLevel(member) instanceof ServerSubLevel body) {
+                    viewers.addAll(body.getTrackingPlayers());
+                }
+            }
+            for (UUID viewer : viewers) {
+                byPilot.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(group);
+            }
+        }
+        return new Snapshot(level.getGameTime(), byMember, byPilot);
     }
 
     private UUID root(UUID id) {

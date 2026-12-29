@@ -1,0 +1,228 @@
+package com.combatwalkers.network;
+
+import com.combatwalkers.ModRegistry;
+import com.combatwalkers.firecontrol.model.AssistTargetKind;
+import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.firecontrol.sensor.RadarHudContact;
+import com.combatwalkers.missile.MissileLock;
+import com.combatwalkers.missile.MissileTracker;
+import io.netty.buffer.ByteBuf;
+import io.netty.handler.codec.DecoderException;
+import net.minecraft.network.VarInt;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
+
+/** A reset replaces the whole scope. A reset without a config turns it off. */
+public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nullable Config config,
+                             @Nullable Sweep sweep, boolean primaryChanged, @Nullable Integer primaryId,
+                             @Nullable List<MissileLock> locks, List<Change> changes) implements CustomPacketPayload {
+    public static final Type<RadarHudUpdate> TYPE = new Type<>(ModRegistry.id("combat_walker_radar_hud"));
+    public static final StreamCodec<ByteBuf, RadarHudUpdate> STREAM_CODEC =
+            StreamCodec.of(RadarHudUpdate::encode, RadarHudUpdate::decode);
+
+    private static final int RESET = 1, CONFIG = 2, SWEEP = 4, PRIMARY = 8, HAS_ID = 16,
+            LOCKS = 32, CHANGES = 64, ALLOW_FRIENDLY = 128;
+    private static final int REMOVE = 1, FRIENDLY = 2, MEMBER = 4, POINT = 8;
+    private static final int OBSERVED = 128, LOADED = 128;
+    private static final AssistTargetKind[] KINDS = AssistTargetKind.values();
+
+    public record Config(double range, float fovDegrees, boolean allowFriendlyTargets) {
+        public Config {
+            if (!Double.isFinite(range) || range <= 0 || !(fovDegrees > 0 && fovDegrees <= 360)) {
+                throw new IllegalArgumentException("Invalid radar range or field of view");
+            }
+        }
+    }
+
+    public record Sweep(float frameYaw, List<RadarHudContact> contacts) {
+        public Sweep {
+            if (!Float.isFinite(frameYaw) || contacts.size() > RadarCapability.DEFAULT_MAX_TRACKS) {
+                throw new IllegalArgumentException("Invalid radar sweep");
+            }
+            contacts = List.copyOf(contacts);
+        }
+    }
+
+    /** An omitted member retains the previous UUID. An omitted point selects the live plot center. */
+    public record Change(int id, boolean remove, boolean friendly, @Nullable UUID member, @Nullable Vec3 point) {
+        public Change {
+            if (id >= 0 || remove && (friendly || member != null || point != null)
+                    || point != null && (!Double.isFinite(point.x) || !Double.isFinite(point.y)
+                    || !Double.isFinite(point.z))) {
+                throw new IllegalArgumentException("Invalid radar member change");
+            }
+        }
+    }
+
+    public RadarHudUpdate {
+        if (sequence <= 0) throw new IllegalArgumentException("Invalid radar sequence");
+        if (!primaryChanged && primaryId != null) throw new IllegalArgumentException("Unexpected primary id");
+        if (reset && config == null && (sweep != null || primaryChanged || locks != null || !changes.isEmpty())) {
+            throw new IllegalArgumentException("Inactive radar has data");
+        }
+        if (reset && config != null && (sweep == null || !primaryChanged || locks == null)) {
+            throw new IllegalArgumentException("Incomplete radar reset");
+        }
+        if (locks != null) {
+            if (locks.size() > MissileTracker.MAX_TARGETS) throw new IllegalArgumentException("Too many locks");
+            locks = List.copyOf(locks);
+        }
+        if (changes.size() > 2 * MissileTracker.MAX_TARGETS) throw new IllegalArgumentException("Too many changes");
+        changes = List.copyOf(changes);
+        if (!changes.isEmpty()) {
+            var ids = new HashSet<Integer>();
+            int removed = 0;
+            for (Change change : changes) {
+                if (!ids.add(change.id()) || reset && change.member() == null) {
+                    throw new IllegalArgumentException("Duplicate id or missing reset member");
+                }
+                if (change.remove()) removed++;
+            }
+            if (removed > MissileTracker.MAX_TARGETS || changes.size() - removed > MissileTracker.MAX_TARGETS) {
+                throw new IllegalArgumentException("Too many radar removals or updates");
+            }
+        }
+    }
+
+    static boolean sameDots(List<RadarHudContact> a, List<RadarHudContact> b) {
+        if (a == b) return true;
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            RadarHudContact x = a.get(i), y = b.get(i);
+            if (x.kind() != y.kind() || x.observed() != y.observed()
+                    || quantize(x.right()) != quantize(y.right())
+                    || quantize(x.forward()) != quantize(y.forward())) return false;
+        }
+        return true;
+    }
+
+    private static int quantize(float coordinate) {
+        return Math.round(coordinate * 127.0F);
+    }
+
+    private static void encode(ByteBuf buf, RadarHudUpdate update) {
+        VarInt.write(buf, update.generation);
+        VarInt.write(buf, update.sequence);
+        Config config = update.config;
+        Sweep sweep = update.sweep;
+        buf.writeByte((update.reset ? RESET : 0) | (config != null ? CONFIG : 0)
+                | (config != null && config.allowFriendlyTargets ? ALLOW_FRIENDLY : 0)
+                | (sweep != null ? SWEEP : 0) | (update.primaryChanged ? PRIMARY : 0)
+                | (update.primaryId != null ? HAS_ID : 0) | (update.locks != null ? LOCKS : 0)
+                | (!update.changes.isEmpty() ? CHANGES : 0));
+        if (config != null) buf.writeDouble(config.range).writeFloat(config.fovDegrees);
+        if (sweep != null) {
+            buf.writeFloat(sweep.frameYaw).writeByte(sweep.contacts.size());
+            for (RadarHudContact contact : sweep.contacts) {
+                buf.writeByte(contact.kind().ordinal() | (contact.observed() ? OBSERVED : 0));
+                buf.writeByte(quantize(contact.right()));
+                buf.writeByte(quantize(contact.forward()));
+            }
+        }
+        if (update.primaryId != null) writeId(buf, update.primaryId);
+        if (update.locks != null) {
+            VarInt.write(buf, update.locks.size());
+            for (MissileLock lock : update.locks) {
+                writeId(buf, lock.entityId());
+                buf.writeByte(lock.ticks() | (lock.loaded() ? LOADED : 0));
+            }
+        }
+        if (!update.changes.isEmpty()) {
+            VarInt.write(buf, update.changes.size());
+            for (Change change : update.changes) {
+                writeId(buf, change.id);
+                buf.writeByte((change.remove ? REMOVE : 0) | (change.friendly ? FRIENDLY : 0)
+                        | (change.member != null ? MEMBER : 0) | (change.point != null ? POINT : 0));
+                if (change.member != null) {
+                    buf.writeLong(change.member.getMostSignificantBits()).writeLong(change.member.getLeastSignificantBits());
+                }
+                if (change.point != null) buf.writeDouble(change.point.x).writeDouble(change.point.y).writeDouble(change.point.z);
+            }
+        }
+    }
+
+    private static RadarHudUpdate decode(ByteBuf buf) {
+        try {
+            int generation = VarInt.read(buf), sequence = VarInt.read(buf);
+            int flags = buf.readUnsignedByte();
+            if ((flags & (CONFIG | ALLOW_FRIENDLY)) == ALLOW_FRIENDLY) {
+                throw new DecoderException("Missing radar config");
+            }
+            Config config = (flags & CONFIG) == 0 ? null
+                    : new Config(buf.readDouble(), buf.readFloat(), (flags & ALLOW_FRIENDLY) != 0);
+            Sweep sweep = (flags & SWEEP) == 0 ? null : readSweep(buf);
+            Integer primaryId = (flags & HAS_ID) == 0 ? null : readId(buf);
+            List<MissileLock> locks = null;
+            if ((flags & LOCKS) != 0) {
+                int count = readCount(buf, MissileTracker.MAX_TARGETS);
+                locks = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    int id = readId(buf), state = buf.readUnsignedByte();
+                    locks.add(new MissileLock(id, state & ~LOADED, (state & LOADED) != 0));
+                }
+            }
+            List<Change> changes = List.of();
+            if ((flags & CHANGES) != 0) {
+                int count = readCount(buf, 2 * MissileTracker.MAX_TARGETS);
+                changes = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    int id = readId(buf), mask = buf.readUnsignedByte();
+                    if ((mask & ~(REMOVE | FRIENDLY | MEMBER | POINT)) != 0) {
+                        throw new DecoderException("Unknown radar change flags");
+                    }
+                    UUID member = (mask & MEMBER) == 0 ? null : new UUID(buf.readLong(), buf.readLong());
+                    Vec3 point = (mask & POINT) == 0 ? null : new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
+                    changes.add(new Change(id, (mask & REMOVE) != 0, (mask & FRIENDLY) != 0, member, point));
+                }
+            }
+            return new RadarHudUpdate(generation, sequence, (flags & RESET) != 0, config, sweep,
+                    (flags & PRIMARY) != 0, primaryId, locks, changes);
+        } catch (DecoderException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DecoderException("Invalid radar HUD update", ex);
+        }
+    }
+
+    private static Sweep readSweep(ByteBuf buf) {
+        float yaw = buf.readFloat();
+        int count = buf.readUnsignedByte();
+        if (count > RadarCapability.DEFAULT_MAX_TRACKS) throw new DecoderException("Too many radar contacts");
+        var contacts = new ArrayList<RadarHudContact>(count);
+        for (int i = 0; i < count; i++) {
+            int packed = buf.readUnsignedByte(), kind = packed & ~OBSERVED;
+            if (kind >= KINDS.length) throw new DecoderException("Unknown radar target kind");
+            contacts.add(new RadarHudContact(KINDS[kind], buf.readByte() / 127.0F,
+                    buf.readByte() / 127.0F, (packed & OBSERVED) != 0));
+        }
+        return new Sweep(yaw, contacts);
+    }
+
+    private static int readCount(ByteBuf buf, int max) {
+        int count = VarInt.read(buf);
+        if (count < 0 || count > max) throw new DecoderException("Invalid radar list size: " + count);
+        return count;
+    }
+
+    // ZigZag keeps small negative Sable ids as compact as ordinary entity ids.
+    private static void writeId(ByteBuf buf, int id) {
+        VarInt.write(buf, (id << 1) ^ (id >> 31));
+    }
+
+    private static int readId(ByteBuf buf) {
+        int encoded = VarInt.read(buf);
+        return (encoded >>> 1) ^ -(encoded & 1);
+    }
+
+    @Override
+    public Type<RadarHudUpdate> type() {
+        return TYPE;
+    }
+}

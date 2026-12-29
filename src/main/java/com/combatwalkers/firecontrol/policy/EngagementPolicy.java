@@ -94,14 +94,14 @@ public final class EngagementPolicy {
     /** Convenience overload that resolves the pilot's own scoreboard team. */
     public boolean isEngageable(ServerLevel level, WalkerCoreBlockEntity selfCore, @Nullable UUID pilotId,
                                 AssistTargetKey key) {
-        String ownTeam = null;
-        if (pilotId != null && level.getServer() != null) {
-            var pilot = level.getServer().getPlayerList().getPlayer(pilotId);
-            if (pilot != null) {
-                ownTeam = teamOf(level, pilot);
-            }
-        }
-        return isEngageable(level, selfCore, pilotId, ownTeam, key);
+        return isEngageable(level, selfCore, pilotId, pilotTeam(level, pilotId), key);
+    }
+
+    @Nullable
+    public static String pilotTeam(ServerLevel level, @Nullable UUID pilotId) {
+        if (pilotId == null || level.getServer() == null) return null;
+        var pilot = level.getServer().getPlayerList().getPlayer(pilotId);
+        return pilot == null ? null : teamOf(level, pilot);
     }
 
     /**

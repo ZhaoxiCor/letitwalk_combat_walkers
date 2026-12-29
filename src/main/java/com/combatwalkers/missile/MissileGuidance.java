@@ -52,6 +52,7 @@ public final class MissileGuidance {
         if (velocity.lengthSqr() > 1.0e-10) {
             shell.setDeltaMovement(velocity.normalize().scale(MissileSettings.speed(shell.level())));
             shell.hasImpulse = true;
+            if (shell.level() instanceof ServerLevel level) MissileThreats.incoming(level, context.target, shell);
         }
     }
 
@@ -100,6 +101,7 @@ public final class MissileGuidance {
         if (next != null && isFinite(next)) {
             projectile.setDeltaMovement(next);
             projectile.hasImpulse = true;
+            MissileThreats.incoming(level, target, projectile);
         }
     }
 

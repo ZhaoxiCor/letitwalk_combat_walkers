@@ -200,18 +200,18 @@ public final class CombatWalkerGameTests {
         checkStat(h, "shield after 160 damage", state.shield(), 0.0);
         checkStat(h, "armor after 160 damage", state.armor(), 140.0);
 
-        // Shield regenerates 0.2 per second (20 ticks); armor never regenerates.
+        // Shield regenerates 4 points per second (20 ticks). Armor stays unchanged.
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
             state.tickRegen();
         }
-        checkStat(h, "shield after 1s regen", state.shield(), 0.2);
+        checkStat(h, "shield after 1s regen", state.shield(), 4.0);
         checkStat(h, "armor after 1s regen", state.armor(), 140.0);
 
         // While shield is present armor is untouched; overflow only applies once shield is gone.
-        access.damageCombatWalker(0.1F);
-        checkStat(h, "shield after 0.1 damage", state.shield(), 0.1);
-        checkStat(h, "armor after 0.1 damage", state.armor(), 140.0);
-        access.damageCombatWalker(0.1F);
+        access.damageCombatWalker(2.0F);
+        checkStat(h, "shield after 2 damage", state.shield(), 2.0);
+        checkStat(h, "armor after 2 damage", state.armor(), 140.0);
+        access.damageCombatWalker(2.0F);
         checkStat(h, "shield after shield break", state.shield(), 0.0);
         checkStat(h, "armor after shield break", state.armor(), 140.0);
 
@@ -224,7 +224,7 @@ public final class CombatWalkerGameTests {
         for (int i = 0; i < 100; i++) {
             state.tickRegen();
         }
-        checkStat(h, "shield after 5s regen", state.shield(), 1.0);
+        checkStat(h, "shield after 5s regen", state.shield(), 20.0);
         checkStat(h, "armor stays unhealed", state.armor(), 40.0);
 
         access.damageCombatWalker(100.0F);
@@ -854,9 +854,9 @@ public final class CombatWalkerGameTests {
                 return;
             }
             CombatWalkerState state = access.getCombatWalkerState();
-            // 20 ticks of regeneration from zero (0.2/s); armor must stay at 200.
-            double expectedShield = 0.2;
-            if (Math.abs(state.shield() - expectedShield) > 0.06) {
+            // Allow one tick of timing variation on the assembled walker.
+            double expectedShield = 4.0;
+            if (Math.abs(state.shield() - expectedShield) > expectedShield / CombatWalkerState.TICKS_PER_SECOND + EPS) {
                 h.fail("shield regeneration wrong after 1s: expected ~" + expectedShield
                         + " got " + state.shield());
                 return;

@@ -65,6 +65,12 @@ public final class ModRegistry {
             SOUNDS.register("missile_acquiring", SoundEvent::createVariableRangeEvent);
     public static final DeferredHolder<SoundEvent, SoundEvent> MISSILE_LOCKED =
             SOUNDS.register("missile_locked", SoundEvent::createVariableRangeEvent);
+    public static final DeferredHolder<SoundEvent, SoundEvent> THREAT_TRACKING =
+            SOUNDS.register("threat_tracking", SoundEvent::createVariableRangeEvent);
+    public static final DeferredHolder<SoundEvent, SoundEvent> THREAT_LOCKED =
+            SOUNDS.register("threat_locked", SoundEvent::createVariableRangeEvent);
+    public static final DeferredHolder<SoundEvent, SoundEvent> THREAT_MISSILE =
+            SOUNDS.register("threat_missile", SoundEvent::createVariableRangeEvent);
 
     public static final DeferredBlock<ControlChairBlock> CONTROL_CHAIR = BLOCKS.register(
             "combat_walker_control_chair",

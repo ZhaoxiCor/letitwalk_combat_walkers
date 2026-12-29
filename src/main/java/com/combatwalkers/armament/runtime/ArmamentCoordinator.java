@@ -33,13 +33,14 @@ import com.combatwalkers.firecontrol.policy.ActiveCombatWalkerPilotResolver;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementAllocator;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
-import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.firecontrol.sensor.RadarGeometry;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
 import com.combatwalkers.firecontrol.sensor.RadarMode;
 import com.combatwalkers.firecontrol.sensor.RadarScan;
 import com.combatwalkers.firecontrol.sensor.RadarSensor;
+import com.combatwalkers.firecontrol.sensor.TargetCandidates;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
@@ -391,33 +392,9 @@ public final class ArmamentCoordinator {
             long gameTime = server.getGameTime();
             EngagementPolicy policy = EngagementPolicy.fromConfig();
             AimIntent directAim = AimIntent.fromNullable(access.getAimTarget(gameTime));
-            AssistAimState assistState = null;
             if (!auxiliaryLockController && access.isAssistAimEnabled()) {
                 access.setAssistAimEnabled(false);
             }
-            if (authorized && auxiliaryLockController && access.isAssistAimEnabled()) {
-                PilotAimInput input = access.getPilotAimInput(gameTime);
-                if (input != null && input.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS)) {
-                    // Crosshair observation source: every tick's sensor pass is
-                    // recorded into the walker's shared track table; the
-                    // tracker selects from the complete current observation
-                    // list (never capped by the bounded shared table) and uses
-                    // the shared table for its smoothed target velocity.
-                    List<TargetObservation> crosshairObservations = AssistTargetSensor.collect(
-                            server, core, input.origin(), input.pilotId(), AssistAimTracker.MAX_RANGE, policy);
-                    for (TargetObservation observation : crosshairObservations) {
-                        tracks.observe(gameTime, observation);
-                    }
-                    assistState = assistAim.update(server, core, input, tracks, crosshairObservations, gameTime);
-                } else {
-                    assistAim.reset();
-                }
-            } else {
-                assistAim.reset();
-            }
-            access.setAssistAimState(assistState);
-            AimIntent assistedAim = assistState == null ? null : new AimIntent.Assisted(
-                    assistState.aimPoint(), assistState.velocityPerTick(), assistState.observerEye());
             boolean freshInput = access.hasFreshPilotTriggerInput(gameTime);
             int triggerMask = access.pilotTriggerMask(gameTime);
             Map<TriggerGroup, TriggerIntent> intents = new EnumMap<>(TriggerGroup.class);
@@ -444,7 +421,6 @@ public final class ArmamentCoordinator {
                 stationTriggers.put(station.descriptor().id(), trigger);
             }
             // ---- Autonomous engagement (§14.3–14.6) --------------------------
-            tracks.advance(gameTime);
             PilotAimInput pilotInput = access.getPilotAimInput(gameTime);
             UUID pilotId = pilotInput == null ? null : pilotInput.pilotId();
             List<AutonomousStation> participants = new ArrayList<>();
@@ -475,24 +451,48 @@ public final class ArmamentCoordinator {
                 clearRadarSweep();
             }
             RadarCapability radarCapability = radarMode.capability();
-            var seatedPilot = ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId());
+            var seatedPilot = radarController ? ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId()) : null;
             UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
-            String ownTeam = teamOf(server, iffPilotId);
+            String ownTeam = EngagementPolicy.pilotTeam(server, iffPilotId);
             boolean radarActive = radarController && (seatedPilot != null || !participants.isEmpty());
-            if (!radarActive) {
-                clearRadar();
-            } else if (lastScanTick == Long.MIN_VALUE
-                    || gameTime < lastScanTick
-                    || gameTime - lastScanTick >= radarCapability.scanIntervalTicks()) {
-                lastScanTick = gameTime;
-                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy, radarCapability);
-            }
+            boolean sweep = radarActive && (lastScanTick == Long.MIN_VALUE || gameTime < lastScanTick
+                    || gameTime - lastScanTick >= radarCapability.scanIntervalTicks());
+            boolean assist = authorized && auxiliaryLockController && access.isAssistAimEnabled()
+                    && pilotInput != null && pilotInput.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS);
+
+            // Register both observation windows before the missile tracker adds its own
+            // (only on acquisition ticks). The first consumer performs the combined query.
+            TargetCandidates candidates = new TargetCandidates(server, core, policy);
+            if (assist) candidates.include(pilotInput.origin(), AssistAimTracker.MAX_RANGE);
+            if (sweep) candidates.include(RadarGeometry.frame(server, core).origin(), radarCapability.range());
             Map<StationId, MissileTarget> missileAssignments;
             if (radarActive && seatedPilot instanceof ServerPlayer driver) {
-                missileAssignments = missiles.update(server, core, driver, policy, state, stations.values(), reservation);
+                missileAssignments = missiles.update(server, core, driver, policy, state, stations.values(),
+                        reservation, candidates);
             } else {
                 missiles.clear();
                 missileAssignments = Map.of();
+            }
+
+            AssistAimState assistState = null;
+            if (assist) {
+                // The crosshair uses every eligible observation, even when the shared table fills up.
+                List<TargetObservation> observations = candidates.observations(
+                        pilotInput.origin(), AssistAimTracker.MAX_RANGE, pilotId);
+                for (TargetObservation observation : observations) tracks.observe(gameTime, observation);
+                assistState = assistAim.update(server, core, pilotInput, tracks, observations, gameTime);
+            } else {
+                assistAim.reset();
+            }
+            access.setAssistAimState(assistState);
+            AimIntent assistedAim = assistState == null ? null : new AimIntent.Assisted(
+                    assistState.aimPoint(), assistState.velocityPerTick(), assistState.observerEye());
+            tracks.advance(gameTime);
+            if (!radarActive) {
+                clearRadarSweep();
+            } else if (sweep) {
+                lastScanTick = gameTime;
+                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy, radarCapability, candidates);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -664,9 +664,9 @@ public final class ArmamentCoordinator {
          */
         private void scanRadarTargets(ServerLevel server, WalkerCoreBlockEntity core,
                                       @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
-                                      EngagementPolicy policy, RadarCapability capability) {
+                                      EngagementPolicy policy, RadarCapability capability, TargetCandidates candidates) {
             RadarScan scan = RadarSensor.scan(server, core, capability, pilotId, ownTeam,
-                    policy, gameTime);
+                    policy, gameTime, candidates);
             for (TargetObservation observation : scan.observations().values()) {
                 tracks.observe(gameTime, observation);
             }
@@ -739,20 +739,6 @@ public final class ArmamentCoordinator {
             radarHud = null;
             radarKnown.clear();
             lastScanTick = Long.MIN_VALUE;
-        }
-
-        @Nullable
-        private static String teamOf(ServerLevel level, @Nullable UUID playerId) {
-            if (playerId == null || level.getScoreboard() == null) {
-                return null;
-            }
-            ServerPlayer player = level.getServer() == null ? null
-                    : level.getServer().getPlayerList().getPlayer(playerId);
-            if (player == null) {
-                return null;
-            }
-            var team = level.getScoreboard().getPlayersTeam(player.getScoreboardName());
-            return team == null ? null : team.getName();
         }
 
         private static Map<StationId, StationDescriptor> descriptorsOf(Map<StationId, WeaponStation> source) {

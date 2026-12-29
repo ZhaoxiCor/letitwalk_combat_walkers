@@ -76,6 +76,11 @@ public final class MissileTarget {
         return entity;
     }
 
+    @Nullable
+    UUID memberId() {
+        return subLevel == null ? null : subLevel.getUniqueId();
+    }
+
     /** Stores a stable UUID and local coordinates, never a stale runtime object reference. */
     public void save(CompoundTag tag) {
         if (entity != null) {

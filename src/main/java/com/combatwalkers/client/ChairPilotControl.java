@@ -271,6 +271,10 @@ public final class ChairPilotControl {
         return right && ChairKeymap.getFunction(GLFW.GLFW_KEY_RIGHT_SHIFT) == null;
     }
 
+    public static int sessionGeneration() {
+        return sessionGeneration;
+    }
+
     @Nullable
     public static BlockPos activeChair() {
         return active;
