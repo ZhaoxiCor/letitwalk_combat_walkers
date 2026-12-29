@@ -102,6 +102,33 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
             tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.placement").withStyle(ChatFormatting.DARK_GRAY));
             return;
         }
+        if (slot.isAmplifier()) {
+            String pool = slot.isShieldAmplifier() ? "shield" : "armor";
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.summary")
+                    .withStyle(ChatFormatting.GRAY));
+            if (slot.isRedstoneAmplifier()) {
+                tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.redstone." + pool,
+                                CombatWalkerCoreItem.fmt(slot.energyCost()),
+                                percent(slot.damageReduction()),
+                                CombatWalkerCoreItem.fmt(slot.durationTicks() / 20.0D))
+                        .withStyle(ChatFormatting.AQUA));
+                tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.redstone.cycle")
+                        .withStyle(ChatFormatting.AQUA));
+            } else {
+                tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.passive." + pool,
+                                percent(slot.damageReduction()))
+                        .withStyle(ChatFormatting.AQUA));
+            }
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.load",
+                            CombatWalkerCoreItem.fmt(slot.cpuLoad()),
+                            CombatWalkerCoreItem.fmt(slot.powerGridLoad()))
+                    .withStyle(ChatFormatting.GOLD));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "amplifier.stack")
+                    .withStyle(ChatFormatting.DARK_GRAY));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.placement")
+                    .withStyle(ChatFormatting.DARK_GRAY));
+            return;
+        }
         String base = TOOLTIP_PREFIX + slot.serializedName() + ".";
         tooltip.add(Component.translatable(base + "summary").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable(base + "function").withStyle(ChatFormatting.AQUA));
@@ -134,15 +161,26 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
     }
 
     private Component installedMessage() {
-        return slot.isHealthEquipment()
+        return namesEquipment()
                 ? Component.translatable(installedKey(), Component.translatable(this.getDescriptionId()))
                 : Component.translatable(installedKey());
     }
 
     private Component alreadyInstalledMessage() {
-        return slot.isHealthEquipment()
+        return namesEquipment()
                 ? Component.translatable(alreadyInstalledKey(), Component.translatable(this.getDescriptionId()))
                 : Component.translatable(alreadyInstalledKey());
+    }
+
+    private boolean namesEquipment() {
+        return slot.isHealthEquipment() || slot.isAmplifier();
+    }
+
+    private static String percent(double fraction) {
+        double pct = fraction * 100.0D;
+        return Math.abs(pct - Math.rint(pct)) < 1.0E-9D
+                ? Long.toString(Math.round(pct))
+                : CombatWalkerCoreItem.fmt(pct);
     }
 
     private static void sendMessage(Player player, Component message, boolean actionBar) {

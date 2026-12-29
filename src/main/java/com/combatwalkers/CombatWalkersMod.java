@@ -119,6 +119,10 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.COMBAT_WALKER_SMALL_ARMOR_REPAIRER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_LARGE_ARMOR_REPAIRER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_ADAPTIVE_SHIELD_AMPLIFIER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_REACTIVE_ARMOR_AMPLIFIER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_SELF_TUNING_SHIELD_MASK_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_VOLTAGE_NANOFILM_ITEM.get());
         }
     }
 

@@ -1,13 +1,19 @@
 package com.combatwalkers.content;
 
 /**
- * Pure server-side rules for the six redstone-driven health equipment blocks.
+ * Pure server-side rules for the cyclic equipment blocks: the six redstone
+ * rechargers/repairers and the two redstone-triggered amplifiers.
  *
  * <p>Each health slot is an independent cycle, started by redstone power:</p>
  * <ul>
  *   <li>Shield rechargers act immediately (pay energy, restore shield), then
  *   cool down for {@link #COOLDOWN_TICKS}. After the cooldown they act again
  *   on the same tick only when the signal is still present.</li>
+ *   <li>Redstone-triggered amplifiers act immediately when powered (pay
+ *   energy, start a {@link WalkerEquipmentSlot#durationTicks()} benefit
+ *   window) and keep that benefit for the whole window even if power is cut.
+ *   Once the window ends they renew only while power is present; a failed
+ *   payment ends the window and they retry on the next powered tick.</li>
  *   <li>Armor repairers wind up for {@link #COOLDOWN_TICKS} first; at the end
  *   of the cooldown they pay energy and restore armor, then start the next
  *   cycle only while powered.</li>
@@ -23,11 +29,13 @@ package com.combatwalkers.content;
  * <p>A full target is still charged the full energy cost and still enters or
  * completes its cooldown cycle; restored shield or armor is clipped to the
  * corresponding maximum. A failed payment (insufficient energy) leaves
- * capacitor charge and the target stat untouched. A shield recharger retries
- * on the next powered tick, while a powered armor repairer retries at the end
- * of its next cooldown cycle. Destroyed walkers are never charged or repaired.
- * State mutation is limited to {@link CombatWalkerState}; cooldown storage and
- * redstone sensing live in {@link WalkerHealthEquipmentRuntime}.</p>
+ * capacitor charge and the target stat untouched. A shield recharger or
+ * amplifier retries on the next powered tick, while a powered armor repairer
+ * retries at the end of its next cooldown cycle. Destroyed walkers are never
+ * charged or repaired. State mutation is limited to
+ * {@link CombatWalkerState}; cycle storage and redstone sensing live in
+ * {@link WalkerHealthEquipmentRuntime}, and benefit windows are read by
+ * {@link WalkerDamageReduction}.</p>
  */
 public final class WalkerHealthEquipment {
     public static final int COOLDOWN_TICKS = 40;
@@ -48,39 +56,43 @@ public final class WalkerHealthEquipment {
      */
     public static int tick(CombatWalkerState combat, WalkerEquipmentSlot slot,
                            int cooldownTicks, boolean powered) {
-        if (combat == null || slot == null || !slot.isHealthEquipment()
+        if (combat == null || slot == null || !slot.isCyclicEquipment()
                 || combat.isDestroyed()) {
             return 0;
         }
-        int cooldown = Math.max(0, Math.min(COOLDOWN_TICKS, cooldownTicks));
-        if (slot.isShieldRecharger()) {
+        int cycleTicks = slot.cycleTicks();
+        int cooldown = Math.max(0, Math.min(cycleTicks, cooldownTicks));
+        if (slot.isShieldRecharger() || slot.isRedstoneAmplifier()) {
             if (cooldown > 1) {
                 return cooldown - 1;
             }
             // Cooldown zero is ready and cooldown one finishes this tick. The
-            // already-applied shield cycle never repeats; only present power
-            // can start the next cycle, and a full shield still pays and cools.
-            return powered && apply(combat, slot) ? COOLDOWN_TICKS : 0;
+            // already-applied cycle never repeats; only present power can
+            // start the next cycle, and a full shield still pays and cools.
+            // For amplifiers, entering the cycle is what grants the timed
+            // damage reduction, so the same rule applies.
+            return powered && apply(combat, slot) ? cycleTicks : 0;
         }
 
         // Armor repairers need power to begin a cycle, but a started cycle
         // finishes its windup and applies even after the signal goes away.
         if (cooldown <= 0) {
-            return powered ? COOLDOWN_TICKS : 0;
+            return powered ? cycleTicks : 0;
         }
         int remaining = cooldown - 1;
         if (remaining > 0) {
             return remaining;
         }
         apply(combat, slot);
-        return powered ? COOLDOWN_TICKS : 0;
+        return powered ? cycleTicks : 0;
     }
 
     /**
      * Attempts one atomic activation: the full capacitor cost must be
      * available, and only then are energy and the health stat changed. A full
      * target is deliberately not a precondition: it still pays the whole cost,
-     * and the clamped add simply restores nothing beyond the cap.
+     * and the clamped add simply restores nothing beyond the cap. Amplifiers
+     * only pay here; their benefit is the cycle started by the returned true.
      */
     private static boolean apply(CombatWalkerState combat, WalkerEquipmentSlot slot) {
         if (!combat.spendCapacitance(slot.energyCost())) {
@@ -88,7 +100,7 @@ public final class WalkerHealthEquipment {
         }
         if (slot.isShieldRecharger()) {
             combat.addShield(slot.restoreAmount());
-        } else {
+        } else if (slot.isArmorRepairer()) {
             combat.addArmor(slot.restoreAmount());
         }
         return true;

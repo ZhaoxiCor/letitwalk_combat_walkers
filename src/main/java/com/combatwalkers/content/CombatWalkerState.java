@@ -380,23 +380,46 @@ public final class CombatWalkerState {
      * Applies damage: shield absorbs first, overflow goes to armor.
      * Armor reaching zero destroys the walker.
      *
+     * <p>Equivalent to {@link #hurt(double, double, double)} with both
+     * multipliers at 1.0 (no equipment reduction).</p>
+     *
      * @return true if damage was applied
      */
     public boolean hurt(double amount) {
+        return hurt(amount, 1.0D, 1.0D);
+    }
+
+    /**
+     * Applies damage with separate equipment multipliers for the shield and
+     * armor pools. The shield multiplier scales the incoming hit entering the
+     * shield layer; whatever overflows then has the armor multiplier applied
+     * before it is removed from armor. With no shield, the armor multiplier
+     * applies to the whole hit. Multipliers are clamped to [0, 1] and multiple
+     * equipment reductions are already multiplied together by the caller.
+     *
+     * @param shieldDamageMultiplier multiplier applied to damage entering the shield pool
+     * @param armorDamageMultiplier  multiplier applied to overflow reaching armor
+     * @return true if damage was applied
+     */
+    public boolean hurt(double amount, double shieldDamageMultiplier, double armorDamageMultiplier) {
         if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
             return false;
         }
+        double shieldMultiplier = WalkerDamageReduction.sanitizeMultiplier(shieldDamageMultiplier);
+        double armorMultiplier = WalkerDamageReduction.sanitizeMultiplier(armorDamageMultiplier);
         double remaining = amount;
         if (shield > 0.0D) {
-            double absorbed = Math.min(shield, remaining);
+            double shieldIncoming = remaining * shieldMultiplier;
+            double absorbed = Math.min(shield, shieldIncoming);
             shield -= absorbed;
-            remaining -= absorbed;
+            remaining = Math.max(0.0D, shieldIncoming - absorbed);
             if (shield < EPSILON) {
                 shield = 0.0D;
             }
         }
         if (remaining > 0.0D) {
-            armor -= remaining;
+            double armorIncoming = remaining * armorMultiplier;
+            armor -= armorIncoming;
             if (armor <= EPSILON) {
                 armor = 0.0D;
                 shield = 0.0D;

@@ -35,6 +35,10 @@ public final class WalkerEquipmentTestSupport {
             case SMALL_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_SMALL_ARMOR_REPAIRER.get();
             case MEDIUM_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER.get();
             case LARGE_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_LARGE_ARMOR_REPAIRER.get();
+            case ADAPTIVE_SHIELD_AMPLIFIER -> ModRegistry.COMBAT_WALKER_ADAPTIVE_SHIELD_AMPLIFIER.get();
+            case REACTIVE_ARMOR_AMPLIFIER -> ModRegistry.COMBAT_WALKER_REACTIVE_ARMOR_AMPLIFIER.get();
+            case SELF_TUNING_SHIELD_MASK -> ModRegistry.COMBAT_WALKER_SELF_TUNING_SHIELD_MASK.get();
+            case VOLTAGE_NANOFILM -> ModRegistry.COMBAT_WALKER_VOLTAGE_NANOFILM.get();
         };
     }
 
@@ -54,6 +58,10 @@ public final class WalkerEquipmentTestSupport {
             case SMALL_ARMOR_REPAIRER -> core.getBlockPos().offset(0, 0, -2);
             case MEDIUM_ARMOR_REPAIRER -> core.getBlockPos().offset(2, 0, -2);
             case LARGE_ARMOR_REPAIRER -> core.getBlockPos().offset(-2, 0, -2);
+            case ADAPTIVE_SHIELD_AMPLIFIER -> core.getBlockPos().offset(1, 0, 1);
+            case REACTIVE_ARMOR_AMPLIFIER -> core.getBlockPos().offset(-1, 0, 1);
+            case SELF_TUNING_SHIELD_MASK -> core.getBlockPos().offset(1, 0, -1);
+            case VOLTAGE_NANOFILM -> core.getBlockPos().offset(-1, 0, -1);
         };
         return installAt(level, core, access, slot, pos);
     }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.56 — 护盾/装甲减伤增幅方块装备（候选版）
+
+- **两种红石触发增幅器**：`combat_walker_adaptive_shield_amplifier`（自适应护盾增强器，CPU 2 / PG 1）开启时消耗 2 电量，使护盾受到的伤害降低 25%，持续 5 秒（100 tick）；`combat_walker_reactive_armor_amplifier`（反应式装甲增强器，CPU 1 / PG 1）开启时消耗 2 电量，使装甲受到的伤害降低 25%，持续 5 秒（100 tick）。
+- **两种持续生效增幅器**：`combat_walker_self_tuning_shield_mask`（自调谐护盾遮罩，CPU 2 / PG 1）使护盾受到的伤害降低 10%；`combat_walker_voltage_nanofilm`（电压式纳米薄膜，CPU 1 / PG 1）使装甲受到的伤害降低 10%。两者无需红石信号、电量或冷却，只要方块仍物理安装在当前步行机上即生效。
+- **红石周期规则**：红石增幅器在空闲且相邻面有红石信号时立即支付 2 电量并开启 100 tick 减伤窗口（与既有的“红石开启新循环、计时独立推进”语义一致）。窗口期间断电不会结束或缩短增益，也不影响已支付的这一轮；高频通断或重新通电不会提前再次扣电触发。窗口结束时若仍通电且电量足够，立即再支付 2 电量开启下一轮；若已断电则回到待机，重新通电后再开启。电量不足时不扣电、不获得增益，通电时下一 tick 重试。
+- **减伤与乘算**：`WalkerDamageReduction` 按当前物理安装的增幅器计算护盾/装甲伤害倍率；红石增幅器只在其增益计时（`WalkerEquipmentState.cooldownTicks`）大于 0 时生效，常驻增幅器安装即生效。同类减伤乘算叠加：红石型 -25% 与常驻型 -10% 同时生效时倍率为 `0.75 × 0.90 = 0.675`（总减伤 32.5%），不是 35%。`CombatWalkerState.hurt(amount, shieldMultiplier, armorMultiplier)` 先对进入护盾层的伤害应用护盾倍率，溢出部分再应用装甲倍率后扣除装甲；护盾为 0 时装甲倍率直接作用于整次伤害；单参数 `hurt(amount)` 保持原行为。`WalkerCoreBlockEntityMixin.damageCombatWalker` 已接入该路径，覆盖爆炸、弹丸与近战。
+- **方块、负载与持久化**：四件均为独立装备槽，只能安装在已转换的战斗步行机结构上，每台每种最多一个；重复放置被拒绝且不叠加负载；带独立 16×16 贴图、方块状态/模型、物品模型、掉落表、镐标签、创造标签、合成配方、中英文名称与悬浮提示。仅四种增幅器原始负载合计 6 CPU / 4 PG，仍由协调器先于武器站预约。红石增幅器的 100 tick 计时复用 `WalkerEquipmentState` 的按槽位存储与核心 NBT 持久化；拆除或替换方块清除对应计时并立即移除减伤。既有 8 个槽位的 NBT 键不变。
+- **配方**：四件均为有序合成，薄板（`klaxium_sheet`）在上、驾驶控制件（`pilot_controls`）在下；自适应护盾增强器为红石块分列左右、钻石居中；反应式装甲增强器为红石块分列左右、铁锭居中；自调谐护盾遮罩为青金石块分列左右、钻石居中；电压式纳米薄膜为铜块分列左右、铁锭居中。
+- **验证**：新增 `WalkerDamageAmplifierTest` 8 项 JUnit（数值表、红石护盾/装甲 100 tick 周期与断电续行、续费与待机、电量不足原子失败、被动常驻、乘算、分池承伤与溢出裁剪、NBT 持久化/拆除清除），JUnit 总计 `32/32`。新增 `WalkerAmplifierGameTests` 3 项 GameTest（四件绑定/重复不叠负载/非步行机拒绝/6 CPU+4 PG/核心 NBT 往返/逐件释放；真实红石驱动护盾增幅器及断电保护、窗口末 tick、通电续费、断电结束；真实 `damageCombatWalker` 乘算 0.675、溢出装甲与窗口失效后的被动 10%）。完整 GameTest `154/154`（21.62 s）。
+- **边界**：未添加减伤状态的客户端 HUD 倒计时、音效/粒子或无线红石频道直连；增幅器不改变原有环境伤害免疫规则。贴图与游戏内观感仍需实机确认。
+
 ## 0.0.55 — 红石驱动的护盾回充与装甲维修方块装备（候选版）
 
 - **六种方块装备**：新增 `combat_walker_small_shield_recharger`（小型护盾回充增量器）、`combat_walker_medium_shield_recharger`（中型护盾回充增量器）、`combat_walker_large_shield_recharger`（大型护盾回充增量器）、`combat_walker_small_armor_repairer`（小型装甲维修器）、`combat_walker_medium_armor_repairer`（中型装甲维修器）、`combat_walker_large_armor_repairer`（大型装甲维修器）。六件都是独立的 `WalkerEquipmentSlot`，只能安装在已转换的战斗步行机结构上，每台每种最多一个；重复放置被拒绝且不叠加负载；均为完整方块物品，带独立 16×16 像素贴图、模型/方块状态、掉落表、镐标签、创造标签与中英文名称/悬浮提示。

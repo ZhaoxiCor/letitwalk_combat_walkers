@@ -9,6 +9,7 @@ import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ChairInputAccess;
+import com.combatwalkers.content.WalkerDamageReduction;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.content.WalkerHealthEquipmentRuntime;
@@ -676,10 +677,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         if (source != null && CombatWalkerProtection.isImmuneDamage(source)) {
             return false;
         }
-        if (!cbw$combatState.hurt(amount)) {
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        WalkerDamageReduction.Multipliers reduction = WalkerDamageReduction.multipliers(self);
+        if (!cbw$combatState.hurt(amount, reduction.shield(), reduction.armor())) {
             return false;
         }
-        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         if (cbw$combatState.isDestroyed()) {
             cbw$destroyCombatWalker(self);
         } else {

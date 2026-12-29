@@ -11,6 +11,10 @@
     "letitwalk_combat_walkers:combat_walker_large_shield_recharger",
     "letitwalk_combat_walkers:combat_walker_small_armor_repairer",
     "letitwalk_combat_walkers:combat_walker_medium_armor_repairer",
-    "letitwalk_combat_walkers:combat_walker_large_armor_repairer"
+    "letitwalk_combat_walkers:combat_walker_large_armor_repairer",
+    "letitwalk_combat_walkers:combat_walker_adaptive_shield_amplifier",
+    "letitwalk_combat_walkers:combat_walker_reactive_armor_amplifier",
+    "letitwalk_combat_walkers:combat_walker_self_tuning_shield_mask",
+    "letitwalk_combat_walkers:combat_walker_voltage_nanofilm"
   ]
 }

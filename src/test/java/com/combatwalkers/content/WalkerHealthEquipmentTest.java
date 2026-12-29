@@ -307,7 +307,7 @@ class WalkerHealthEquipmentTest {
         BlockPos radarPos = new BlockPos(10, 20, 30);
         assertTrue(state.setPosition(WalkerEquipmentSlot.RADAR_CONTROLLER, radarPos));
         for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
-            if (!slot.isHealthEquipment()) {
+            if (!slot.isCyclicEquipment()) {
                 assertFalse(state.setCooldownTicks(slot, 10));
                 continue;
             }
@@ -324,7 +324,7 @@ class WalkerHealthEquipmentTest {
         assertEquals(radarPos.asLong(), saved.getLong("RadarControllerPos"));
         WalkerEquipmentState loaded = WalkerEquipmentState.load(saved, null);
         for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
-            if (slot.isHealthEquipment()) {
+            if (slot.isCyclicEquipment()) {
                 assertEquals(state.position(slot), loaded.position(slot), slot.name());
             }
         }

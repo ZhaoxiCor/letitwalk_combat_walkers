@@ -6,20 +6,23 @@ import net.minecraft.server.level.ServerLevel;
 
 /**
  * Server tick adapter between the physical equipment blocks and
- * {@link WalkerHealthEquipment}. A slot counts as powered only while its
+ * {@link WalkerHealthEquipment}. A cyclic slot (recharger, repairer or
+ * redstone-triggered amplifier) counts as powered only while its
  * validated block position has an adjacent redstone signal, matching normal
  * block redstone behavior (levers, redstone blocks, dust, repeaters, and any
  * mod-provided weak power on the walker). The signal only gates starting a new
  * cycle: an active cooldown keeps advancing without it, armor repairs already
  * in their windup still complete, and flickering the signal cannot reset or
- * shorten the cooldown.
+ * shorten the cooldown. For redstone amplifiers the running cycle <em>is</em>
+ * the damage-reduction window, so cutting power never removes an active
+ * benefit early; the benefit simply is not renewed once the window ends.
  */
 public final class WalkerHealthEquipmentRuntime {
     private WalkerHealthEquipmentRuntime() {
     }
 
     /**
-     * Advances every installed health equipment block of one walker.
+     * Advances every installed cyclic equipment block of one walker.
      *
      * @return true when a cooldown changed and the core needs saving
      */
@@ -36,7 +39,7 @@ public final class WalkerHealthEquipmentRuntime {
         WalkerEquipmentRules.Snapshot snapshot = WalkerEquipmentRules.resolve(core);
         boolean changed = false;
         for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
-            if (!slot.isHealthEquipment()) {
+            if (!slot.isCyclicEquipment()) {
                 continue;
             }
             BlockPos pos = snapshot.position(slot);
