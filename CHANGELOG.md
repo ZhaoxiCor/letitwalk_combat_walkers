@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.61 — 采矿器供电与主世界坐标回退加固（候选版）
+
+- **主世界放置回退**：`WalkerMinerRuntime.logicalCenter` 在 `Sable.HELPER.getContaining(level, minerPos)` 返回空时直接返回方块自身的世界坐标，不再用船体子层姿态变换主世界坐标（0.0.60 的船体回退会把已处于主世界的采矿器坐标再次变换到错误位置）。
+- **双空间红石供电**：采矿器通电判定 = 原 `level.hasNeighborSignal(minerPos)`（同子层相邻面） **或** `hasWorldNeighborSignal(server, origin)`（采矿器逻辑世界位置所在格及其六个相邻主世界格中是否存在给该格供能的红石源）。覆盖红石源放在步行机外部紧贴采矿器可见位置、或放在另一个子层的场景；同子层内红石块供电保持原有行为。
+- **现场诊断日志**：`WalkerMinerRuntime` 在每次状态变化时输出 INFO 日志（同一矿机最多每秒一条）：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) plotPower=<bool> worldPower=<bool> filters=[<物品>] targets=<n> active=<bool>`。用于判断是未通电、过滤为空/不匹配、所属子层/原点换算异常还是扫描不到目标。
+- **测试**：`armMountedMinersMineWorldTargets` 扩展为两臂分别覆盖同子层红石供电（采矿激光器）与主世界外部红石供电（露天采矿器），并断言该处手臂子层与船体姿态结果不同。JUnit `35/35`；完整 GameTest `158/158`（45.13 s）。
+
 ## 0.0.60 — 装甲维修器启动扣电与手臂采矿器定位修复（候选版）
 
 - **装甲维修器启动即扣电**：`WalkerHealthEquipment.tick` 中三种装甲维修器改为在通电且空闲时先支付整轮电量（2 / 4 / 7），支付成功才进入 40 tick 冷却；冷却结束时回复对应装甲（+2 / +5 / +10，按上限裁剪），已扣电的循环不再依赖红石信号。冷却结束若仍通电且电量足够下一轮，则立即再次扣电并开始下一轮冷却，否则待机并在下次通电时重试。启动时电量不足不启动冷却、不部分扣电、不回复。满装甲仍按原规则预付整轮电量并完成循环；已损毁步行机不扣电也不回复。

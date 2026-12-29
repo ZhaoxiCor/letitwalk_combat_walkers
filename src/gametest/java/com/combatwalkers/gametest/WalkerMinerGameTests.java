@@ -861,16 +861,6 @@ public final class WalkerMinerGameTests {
                             + " pos=" + minerPos + " subLevel=" + Sable.HELPER.getContaining(level, minerPos));
                     return;
                 }
-                BlockPos signalPos = WalkerEquipmentTestSupport.freeNeighbor(level, segment, minerPos);
-                if (signalPos == null) {
-                    h.fail("no adjacent free cell for redstone power next to miner " + slot);
-                    return;
-                }
-                level.setBlock(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
-                if (!level.hasNeighborSignal(minerPos)) {
-                    h.fail("adjacent redstone block in the arm segment did not power " + slot);
-                    return;
-                }
                 if (!state.setMinerFilter(slot, 0, new ItemStack(filterItems[index]))) {
                     h.fail("could not set miner filter for " + slot);
                     return;
@@ -881,6 +871,29 @@ public final class WalkerMinerGameTests {
                     h.fail("arm segment and hull poses should differ for an arm-mounted miner: "
                             + "segmentOrigin=" + origin + " hullOrigin=" + hullPoseOrigin);
                     return;
+                }
+                if (index == 0) {
+                    // Laser: redstone block inside the same arm sub-level.
+                    BlockPos signalPos = WalkerEquipmentTestSupport.freeNeighbor(level, segment, minerPos);
+                    if (signalPos == null) {
+                        h.fail("no adjacent free cell for redstone power next to miner " + slot);
+                        return;
+                    }
+                    level.setBlock(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+                    if (!level.hasNeighborSignal(minerPos)) {
+                        h.fail("adjacent redstone block in the arm segment did not power " + slot);
+                        return;
+                    }
+                } else {
+                    // Surface miner: redstone block placed in the main world
+                    // against the miner's visible world position (not in the
+                    // arm sub-level). The runtime must still see this power.
+                    BlockPos worldSignal = BlockPos.containing(origin).offset(1, 0, 0);
+                    level.setBlockAndUpdate(worldSignal, Blocks.REDSTONE_BLOCK.defaultBlockState());
+                    if (level.hasNeighborSignal(minerPos)) {
+                        h.fail("test setup expected no sub-level redstone power for " + slot);
+                        return;
+                    }
                 }
                 BlockPos target = BlockPos.containing(origin).offset(0, -2, 2);
                 level.setBlockAndUpdate(target, targetBlocks[index].defaultBlockState());
