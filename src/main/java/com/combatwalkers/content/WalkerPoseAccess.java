@@ -12,6 +12,22 @@ public interface WalkerPoseAccess {
 
     void setTorsoHeightStabilized(boolean value);
 
+    boolean isRememberWalkKeysEnabled();
+
+    void setRememberWalkKeys(boolean enabled);
+
+    static boolean rememberWalkKeys(@Nullable WalkerCoreBlockEntity core) {
+        return core instanceof WalkerPoseAccess access && access.isRememberWalkKeysEnabled();
+    }
+
+    static void applyRememberWalkKeys(@Nullable WalkerCoreBlockEntity core, boolean enabled) {
+        if (core instanceof WalkerPoseAccess access && access.isRememberWalkKeysEnabled() != enabled) {
+            access.setRememberWalkKeys(enabled);
+            core.setChanged();
+            core.syncToClients();
+        }
+    }
+
     static boolean torsoHeightStabilized(@Nullable WalkerCoreBlockEntity core) {
         return core == null || !(core instanceof WalkerPoseAccess access) || access.isTorsoHeightStabilized();
     }

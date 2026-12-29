@@ -42,8 +42,8 @@ public final class CombatWalkersConfig {
                         "Default: false.")
                 .define("lockFriendlyMobs", false);
         LOCK_COMBAT_WALKERS = builder
-                .comment("Allow crosshair aim assist and autonomous turrets to lock onto other combat walkers.",
-                        "When enabled, autonomous fire still excludes a walker whose actual seated pilot shares",
+                .comment("Allow crosshair aim assist, missiles and autonomous turrets to lock onto other combat walkers.",
+                        "When enabled, missiles and autonomous fire still exclude a walker whose seated pilot shares",
                         "the firing pilot's scoreboard team.",
                         "Default: false.")
                 .define("lockCombatWalkers", false);

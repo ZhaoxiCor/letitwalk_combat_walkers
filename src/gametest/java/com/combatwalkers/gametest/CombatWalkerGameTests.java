@@ -339,7 +339,8 @@ public final class CombatWalkerGameTests {
         Player menuPlayer = h.makeMockPlayer(GameType.SURVIVAL);
         CombatWalkerControllerMenu menu = new CombatWalkerControllerMenu(1, menuPlayer.getInventory(),
                 pos, state, false);
-        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.gaitOptimization()) {
+        if (!pos.equals(menu.controllerPos()) || menu.constructionMode() || menu.gaitOptimization()
+                || menu.rememberWalkKeys()) {
             h.fail("controller menu flags mismatch");
             return;
         }
@@ -351,7 +352,7 @@ public final class CombatWalkerGameTests {
         liveState.setConstructionMode(false);
         liveState.setHeat(4.5D);
         liveState.hurt(7.0D);
-        liveMenu.applySyncedState(liveState.isConstructionMode(), true,
+        liveMenu.applySyncedState(liveState.isConstructionMode(), true, true,
                 liveState.isDestroyed(),
                 liveState.armor(), liveState.maxArmor(), liveState.shield(), liveState.maxShield(),
                 liveState.capacitance(), liveState.maxCapacitance(), liveState.cpu(), liveState.maxCpu(),
@@ -360,7 +361,8 @@ public final class CombatWalkerGameTests {
         checkStat(h, "live menu shield", liveMenu.shield(), 3.0);
         checkStat(h, "live menu armor", liveMenu.armor(), 10.0);
         checkStat(h, "live menu heat", liveMenu.heat(), 4.5);
-        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.gaitOptimization()) {
+        if (liveMenu.constructionMode() || liveMenu.destroyed() || !liveMenu.gaitOptimization()
+                || !liveMenu.rememberWalkKeys() || !liveMenu.syncPayload().rememberWalkKeys()) {
             h.fail("live menu flags were not updated by sync");
             return;
         }
@@ -393,12 +395,17 @@ public final class CombatWalkerGameTests {
             h.fail("walker pose flag was not updated");
             return;
         }
+        if (WalkerPoseAccess.rememberWalkKeys(poseCore)) {
+            h.fail("enabling gait optimization must not enable remembered walking");
+            return;
+        }
+        WalkerPoseAccess.applyRememberWalkKeys(poseCore, true);
         CompoundTag poseTag = new CompoundTag();
         poseCore.write(poseTag, h.getLevel().registryAccess(), true);
         TestWalkerCore poseRestored = new TestWalkerCore(pos);
         poseRestored.read(poseTag, h.getLevel().registryAccess(), true);
-        if (WalkerPoseAccess.torsoHeightStabilized(poseRestored)) {
-            h.fail("walker pose flag was not persisted in block entity data");
+        if (WalkerPoseAccess.torsoHeightStabilized(poseRestored) || !WalkerPoseAccess.rememberWalkKeys(poseRestored)) {
+            h.fail("walker gait and walk-key settings were not persisted in block entity data");
             return;
         }
         WalkerPoseAccess.applyTorsoHeightStabilization(poseRestored, true);

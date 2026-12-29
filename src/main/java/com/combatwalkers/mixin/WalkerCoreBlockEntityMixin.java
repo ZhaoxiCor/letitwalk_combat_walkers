@@ -55,6 +55,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     private static final String CBW_TORSO_HEIGHT_STABILIZED_TAG = "cbwTorsoHeightStabilized";
     @Unique
+    private static final String CBW_REMEMBER_WALK_KEYS_TAG = "cbwRememberWalkKeys";
+    @Unique
     private static final String CBW_COMBAT_STATE_TAG = "cbwCombatState";
     @Unique
     private static final String CBW_WEAPON_STATE_TAG = "cbwWeaponState";
@@ -115,6 +117,10 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private long cbw$authenticatedPilotTime = Long.MIN_VALUE;
     @Unique
     private boolean cbw$torsoHeightStabilized = true;
+    @Unique
+    private boolean cbw$rememberWalkKeys;
+    @Unique
+    private boolean cbw$rememberedChairWalk;
     @Unique
     private boolean cbw$prevDashKeyHeld;
     @Unique
@@ -202,6 +208,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             cbw$analogTime = time;
             cbw$analogActive = true;
         } else {
+            cbw$rememberedChairWalk = false;
             cbw$directKeys = effective;
             cbw$directTime = time;
             cbw$directActive = true;
@@ -252,7 +259,22 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
     @Override
     @Unique
-    public void clearChairInput() {
+    public void onChairDriverLeft(boolean handingOver) {
+        // Stock walkers have no combat controller and retain Let It Walk's client preference.
+        if (!handingOver && !isCombatWalker()) {
+            return;
+        }
+        if (!handingOver && cbw$rememberWalkKeys && cbw$directActive
+                && (latchedInput & (CBW_DRIVE_KEYS | CBW_TURN_KEYS)) != 0 && latchedInput == cbw$directKeys) {
+            cbw$rememberedChairWalk = true;
+            return;
+        }
+        cbw$clearChairInput();
+    }
+
+    @Unique
+    private void cbw$clearChairInput() {
+        cbw$rememberedChairWalk = false;
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         self.receiveLean(0.0D, 0.0D);
         self.receiveLimb(0, 0, 0);
@@ -276,6 +298,21 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Unique
     public void setTorsoHeightStabilized(boolean value) {
         cbw$torsoHeightStabilized = value;
+    }
+
+    @Override
+    @Unique
+    public boolean isRememberWalkKeysEnabled() {
+        return cbw$rememberWalkKeys;
+    }
+
+    @Override
+    @Unique
+    public void setRememberWalkKeys(boolean enabled) {
+        cbw$rememberWalkKeys = enabled;
+        if (!enabled && cbw$rememberedChairWalk) {
+            cbw$clearChairInput();
+        }
     }
 
     @Override
@@ -802,6 +839,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "write", at = @At("TAIL"))
     private void cbw$writePoseConfig(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket, CallbackInfo ci) {
         tag.putBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG, cbw$torsoHeightStabilized);
+        tag.putBoolean(CBW_REMEMBER_WALK_KEYS_TAG, cbw$rememberWalkKeys);
         if (cbw$combatState != null) {
             tag.put(CBW_COMBAT_STATE_TAG, cbw$combatState.save(new CompoundTag()));
         } else {
@@ -837,6 +875,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         cbw$authenticatedPilotTime = Long.MIN_VALUE;
         cbw$torsoHeightStabilized = !tag.contains(CBW_TORSO_HEIGHT_STABILIZED_TAG)
                 || tag.getBoolean(CBW_TORSO_HEIGHT_STABILIZED_TAG);
+        cbw$rememberWalkKeys = tag.getBoolean(CBW_REMEMBER_WALK_KEYS_TAG);
+        cbw$rememberedChairWalk = false;
         cbw$combatState = tag.contains(CBW_COMBAT_STATE_TAG, 10)
                 ? CombatWalkerState.load(tag.getCompound(CBW_COMBAT_STATE_TAG))
                 : null;

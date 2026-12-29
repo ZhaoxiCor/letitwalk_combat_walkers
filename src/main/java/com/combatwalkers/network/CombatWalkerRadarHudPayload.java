@@ -9,6 +9,11 @@ import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarHudSnapshot;
+import com.combatwalkers.missile.MissileLock;
+import com.combatwalkers.missile.MissileSettings;
+import com.combatwalkers.missile.MissileTracker;
+import com.combatwalkers.missile.SubLevelContact;
+import net.minecraft.world.phys.Vec3;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
@@ -34,11 +39,18 @@ import java.util.UUID;
 
 /**
  * Server -> client: transient radar display snapshot for the piloted walker.
- * Contacts are already projected into normalized radar-screen coordinates and
- * contain no entity UUIDs. Sent only while seated when the snapshot changes.
+ * Radar dots use normalized coordinates. Missile contacts use transient ids
+ * plus a Sable member UUID and local point for client-side pose interpolation.
+ * Sent only while seated when the snapshot changes.
  */
 public record CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
-                                          List<RadarHudContact> contacts) implements CustomPacketPayload {
+                                          List<RadarHudContact> contacts, double lockRange,
+                                          List<Integer> candidates, List<MissileLock> locks,
+                                          List<SubLevelContact> subLevels) implements CustomPacketPayload {
+    public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
+                                       List<RadarHudContact> contacts) {
+        this(active, range, fovDegrees, frameYaw, contacts, MissileSettings.DEFAULT_RANGE, List.of(), List.of(), List.of());
+    }
     public static final int MAX_CONTACTS = RadarCapability.DEFAULT_MAX_TRACKS;
     public static final Type<CombatWalkerRadarHudPayload> TYPE =
             new Type<>(ModRegistry.id("combat_walker_radar_hud"));
@@ -53,7 +65,18 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             fovDegrees = 0.0F;
             frameYaw = 0.0F;
             contacts = List.of();
+            lockRange = 0;
+            candidates = List.of();
+            locks = List.of();
+            subLevels = List.of();
         } else {
+            if (!Double.isFinite(lockRange) || lockRange <= 0 || candidates.size() > MissileTracker.MAX_TARGETS
+                    || locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS) {
+                throw new IllegalArgumentException("Invalid missile HUD snapshot");
+            }
+            candidates = List.copyOf(candidates);
+            locks = List.copyOf(locks);
+            subLevels = List.copyOf(subLevels);
             if (!Double.isFinite(range) || range <= 0.0D) {
                 throw new IllegalArgumentException("radar range must be finite and positive: " + range);
             }
@@ -87,6 +110,24 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             buf.writeFloat(contact.right());
             buf.writeFloat(contact.forward());
         }
+        buf.writeDouble(payload.lockRange());
+        buf.writeShort(payload.candidates().size());
+        for (int id : payload.candidates()) buf.writeInt(id);
+        buf.writeShort(payload.locks().size());
+        for (MissileLock lock : payload.locks()) {
+            buf.writeInt(lock.entityId());
+            buf.writeByte(lock.ticks());
+            buf.writeBoolean(lock.loaded());
+        }
+        buf.writeShort(payload.subLevels().size());
+        for (SubLevelContact sub : payload.subLevels()) {
+            buf.writeInt(sub.id());
+            buf.writeLong(sub.member().getMostSignificantBits());
+            buf.writeLong(sub.member().getLeastSignificantBits());
+            buf.writeDouble(sub.localPoint().x);
+            buf.writeDouble(sub.localPoint().y);
+            buf.writeDouble(sub.localPoint().z);
+        }
     }
 
     private static CombatWalkerRadarHudPayload decode(ByteBuf buf) {
@@ -115,14 +156,33 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             }
         }
         try {
-            return new CombatWalkerRadarHudPayload(active, range, fovDegrees, frameYaw, contacts);
+            double lockRange = buf.readDouble();
+            int candidateCount = buf.readUnsignedShort();
+            if (candidateCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many missile candidates");
+            List<Integer> candidates = new ArrayList<>(candidateCount);
+            for (int i = 0; i < candidateCount; i++) candidates.add(buf.readInt());
+            int lockCount = buf.readUnsignedShort();
+            if (lockCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many missile locks");
+            List<MissileLock> locks = new ArrayList<>(lockCount);
+            for (int i = 0; i < lockCount; i++) {
+                locks.add(new MissileLock(buf.readInt(), buf.readUnsignedByte(), buf.readBoolean()));
+            }
+            int subCount = buf.readUnsignedShort();
+            if (subCount > MissileTracker.MAX_TARGETS) throw new DecoderException("Too many sub-level contacts");
+            List<SubLevelContact> subs = new ArrayList<>(subCount);
+            for (int i = 0; i < subCount; i++) {
+                subs.add(new SubLevelContact(buf.readInt(), new UUID(buf.readLong(), buf.readLong()),
+                        new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble())));
+            }
+            return new CombatWalkerRadarHudPayload(active, range, fovDegrees, frameYaw, contacts,
+                    lockRange, candidates, locks, subs);
         } catch (RuntimeException ex) {
             throw new DecoderException("Invalid radar HUD payload: " + ex.getMessage(), ex);
         }
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("3");
         registrar.playToClient(TYPE, STREAM_CODEC, CombatWalkerRadarHudPayload::handle);
     }
 
@@ -199,7 +259,13 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             return INACTIVE;
         }
         WalkerCoreBlockEntity core = CombatWalkerPilotHudPayload.resolveChairWalker(level, chair);
-        return fromSnapshot(core == null ? null : ArmamentCoordinator.radarSnapshot(core));
+        RadarHudSnapshot snapshot = ArmamentCoordinator.radarSnapshot(core);
+        if (snapshot == null) return INACTIVE;
+        MissileTracker tracker = ArmamentCoordinator.missileTracker(core);
+        if (tracker == null) return fromSnapshot(snapshot);
+        return new CombatWalkerRadarHudPayload(true, snapshot.range(), snapshot.fovDegrees(),
+                snapshot.frameYaw(), snapshot.contacts(), MissileSettings.range(level), tracker.candidates(), tracker.locks(),
+                tracker.subLevels());
     }
 
     static CombatWalkerRadarHudPayload fromSnapshot(@Nullable RadarHudSnapshot snapshot) {

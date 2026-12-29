@@ -1,5 +1,8 @@
 package com.combatwalkers.armament.compat.createbigcannons;
 
+import com.combatwalkers.missile.MissileGuidance;
+import net.minecraft.world.entity.Entity;
+
 /**
  * Server-thread evidence counters for CBC's void native {@code fireShot}.
  *
@@ -26,6 +29,13 @@ public final class CbcNativeFireAttempt {
                 acceptedProjectileAdds++;
             }
         }
+    }
+
+    /** Entity-aware overload used by the CBC mixin after an accepted add. */
+    public static void observeEntityAdd(Entity entity, boolean accepted) {
+        observeEntityAdd(entity instanceof rbasamoyai.createbigcannons.munitions.big_cannon.AbstractBigCannonProjectile,
+                accepted);
+        if (accepted) MissileGuidance.onAcceptedEntityAdd(entity);
     }
 
     public static long acceptedProjectileAdds() {

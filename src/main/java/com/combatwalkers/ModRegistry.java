@@ -18,6 +18,8 @@ import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
 import com.combatwalkers.content.ControlChairMenu;
+import com.combatwalkers.missile.GuidanceImpactFuzeItem;
+import com.combatwalkers.missile.GuidanceProximityFuzeItem;
 import com.combatwalkers.content.TrainingAutocannonItem;
 import com.combatwalkers.content.TrainingAutocannonProjectile;
 import com.combatwalkers.content.TrainingMachineGunProjectile;
@@ -29,6 +31,7 @@ import com.combatwalkers.content.WalkerHandItem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.MenuType;
@@ -56,6 +59,12 @@ public final class ModRegistry {
             DeferredRegister.create(Registries.ENTITY_TYPE, MOD_ID);
     public static final DeferredRegister<MenuType<?>> MENUS =
             DeferredRegister.create(Registries.MENU, MOD_ID);
+    private static final DeferredRegister<SoundEvent> SOUNDS =
+            DeferredRegister.create(Registries.SOUND_EVENT, MOD_ID);
+    public static final DeferredHolder<SoundEvent, SoundEvent> MISSILE_ACQUIRING =
+            SOUNDS.register("missile_acquiring", SoundEvent::createVariableRangeEvent);
+    public static final DeferredHolder<SoundEvent, SoundEvent> MISSILE_LOCKED =
+            SOUNDS.register("missile_locked", SoundEvent::createVariableRangeEvent);
 
     public static final DeferredBlock<ControlChairBlock> CONTROL_CHAIR = BLOCKS.register(
             "combat_walker_control_chair",
@@ -127,6 +136,18 @@ public final class ModRegistry {
     public static final DeferredItem<TrainingAutocannonItem> TRAINING_AUTOCANNON = ITEMS.register(
             "training_autocannon",
             () -> new TrainingAutocannonItem(new Item.Properties().stacksTo(1)));
+
+    public static final DeferredItem<GuidanceProximityFuzeItem> GUIDANCE_PROXIMITY_FUZE = ITEMS.register(
+            "guidance_proximity_fuze",
+            () -> new GuidanceProximityFuzeItem(new Item.Properties().stacksTo(1)));
+
+    public static final DeferredItem<GuidanceImpactFuzeItem> GUIDANCE_IMPACT_FUZE = ITEMS.register(
+            "guidance_impact_fuze",
+            () -> new GuidanceImpactFuzeItem(new Item.Properties().stacksTo(1), false));
+
+    public static final DeferredItem<GuidanceImpactFuzeItem> GUIDANCE_HIGH_PERFORMANCE_IMPACT_FUZE = ITEMS.register(
+            "guidance_high_performance_impact_fuze",
+            () -> new GuidanceImpactFuzeItem(new Item.Properties().stacksTo(1), true));
 
     // Combat walker cores: capacity-only profiles. Inserting a core raises the
     // controller's stat ceilings and speed-gear limit without refilling current values.
@@ -263,5 +284,6 @@ public final class ModRegistry {
         BLOCK_ENTITIES.register(modBus);
         ENTITY_TYPES.register(modBus);
         MENUS.register(modBus);
+        SOUNDS.register(modBus);
     }
 }

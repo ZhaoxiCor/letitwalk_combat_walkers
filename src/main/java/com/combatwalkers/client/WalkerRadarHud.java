@@ -1,11 +1,23 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
+import com.combatwalkers.firecontrol.sensor.RadarCapability;
+import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.missile.MissileTargets;
 import com.combatwalkers.network.CombatWalkerRadarHudPayload;
+import com.combatwalkers.missile.MissileLock;
+import com.combatwalkers.missile.SubLevelContact;
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
 import java.util.List;
@@ -27,12 +39,15 @@ public final class WalkerRadarHud {
     private static final int OBSERVED_DOT_COLOR = 0xFFFF4545;
     private static final int PREDICTED_DOT_COLOR = 0x99FF7A7A;
     private static final float CORNER_LABEL_SCALE = 0.62F;
+    private static final int PROJECTILE_LINE_LENGTH = 6;
 
     private static boolean active;
     private static double range;
     private static float fovDegrees;
     private static float frameYaw;
     private static List<RadarHudContact> contacts = List.of();
+    private static List<MissileLock> missileLocks = List.of();
+    private static List<SubLevelContact> subLevelContacts = List.of();
 
     private WalkerRadarHud() {
     }
@@ -47,14 +62,21 @@ public final class WalkerRadarHud {
         fovDegrees = payload.fovDegrees();
         frameYaw = payload.frameYaw();
         contacts = List.copyOf(payload.contacts());
+        MissileLockSounds.update(missileLocks, payload.locks());
+        missileLocks = List.copyOf(payload.locks());
+        subLevelContacts = List.copyOf(payload.subLevels());
     }
 
     public static void clear() {
+        MissileLockSounds.clear();
+        MissileTargetHud.clear();
         active = false;
         range = 0.0D;
         fovDegrees = 0.0F;
         frameYaw = 0.0F;
         contacts = List.of();
+        missileLocks = List.of();
+        subLevelContacts = List.of();
     }
 
     public static boolean isActive() {
@@ -77,7 +99,11 @@ public final class WalkerRadarHud {
         return contacts;
     }
 
-    public static void render(GuiGraphics graphics, int capacityX, int verticalY, int verticalH) {
+    public static List<MissileLock> missileLocks() { return missileLocks; }
+
+    public static List<SubLevelContact> subLevelContacts() { return subLevelContacts; }
+
+    public static void render(GuiGraphics graphics, int capacityX, int verticalY, int verticalH, float partialTick) {
         if (!active) {
             return;
         }
@@ -95,6 +121,7 @@ public final class WalkerRadarHud {
         drawScopeSector(graphics, cx, cy, radius);
         drawForwardNotch(graphics, cx, cy, radius);
         drawContacts(graphics, cx, cy, radius);
+        drawCbcProjectiles(graphics, cx, cy, radius, partialTick);
         drawCornerLabels(graphics, x, y, size);
     }
 
@@ -175,6 +202,70 @@ public final class WalkerRadarHud {
                 graphics.fill(px, py, px + 2, py + 2, PREDICTED_DOT_COLOR);
             }
         }
+    }
+
+    private static void drawCbcProjectiles(GuiGraphics graphics, int cx, int cy, double radius, float partialTick) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || !(range > 0.0D)) return;
+        Vec3 origin = radarOrigin(mc, partialTick);
+        float currentYaw = WalkerPilotHeading.isActive() ? WalkerPilotHeading.yaw() : frameYaw;
+        double yaw = Math.toRadians(currentYaw);
+        Vec3 forward = new Vec3(-Math.sin(yaw), 0.0D, Math.cos(yaw));
+        double minCosine = Math.cos(Math.toRadians(fovDegrees * 0.5D));
+        RadarCapability capability = new RadarCapability(range, fovDegrees,
+                RadarCapability.DEFAULT_SCAN_INTERVAL_TICKS, RadarCapability.DEFAULT_MAX_TRACKS);
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (!MissileTargets.isCbcProjectile(entity) || !entity.isAlive() || entity.isRemoved()) continue;
+            SubLevel sub = Sable.HELPER.getContaining(entity);
+            Vec3 position = entity.getPosition(partialTick);
+            Vec3 velocity = entity.getDeltaMovement();
+            if (sub instanceof ClientSubLevel clientSub && !sub.isRemoved()) {
+                var pose = clientSub.renderPose(partialTick);
+                position = pose.transformPosition(position);
+                velocity = pose.transformNormal(velocity);
+            } else if (sub != null && !sub.isRemoved()) {
+                position = sub.logicalPose().transformPosition(position);
+                velocity = sub.logicalPose().transformNormal(velocity);
+            }
+            if (!capability.inEnvelope(origin, forward, position)) continue;
+            RadarCapability.RadarProjection point = capability.project(origin, forward, position);
+            if (point == null) continue;
+            RadarCapability.RadarProjection motion = capability.project(Vec3.ZERO, forward, velocity);
+            if (motion == null) continue;
+            double speed = Math.hypot(motion.right(), motion.forward());
+            if (speed < 1.0E-9D) continue;
+            double dx = motion.right() / speed;
+            double dy = -motion.forward() / speed;
+            // Bright head at the projectile, fading tail opposite horizontal velocity.
+            // Clip the six samples against both the rim and the scan sector.
+            for (int i = 0; i < PROJECTILE_LINE_LENGTH; i++) {
+                double x = point.right() * radius - dx * i;
+                double y = -point.forward() * radius - dy * i;
+                double distanceSq = x * x + y * y;
+                if (distanceSq > radius * radius || -y < minCosine * Math.sqrt(distanceSq)) break;
+                int px = cx + (int) Math.round(x);
+                int py = cy + (int) Math.round(y);
+                int color = ((255 - 36 * i) << 24) | 0xFFFFFF;
+                graphics.fill(px, py, px + 1, py + 1, color);
+            }
+        }
+    }
+
+    private static Vec3 radarOrigin(Minecraft mc, float partialTick) {
+        var chairPos = ChairPilotControl.activeChair();
+        if (chairPos != null && mc.level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair) {
+            WalkerCoreBlockEntity core = WalkerBodyFilter.findPilotedWalker(mc.level, chair);
+            if (core != null) {
+                Vec3 localCenter = Vec3.atCenterOf(core.getBlockPos());
+                SubLevel hull = Sable.HELPER.getContaining(mc.level, core.getBlockPos());
+                if (hull instanceof ClientSubLevel clientHull && !hull.isRemoved()) {
+                    return clientHull.renderPose(partialTick).transformPosition(localCenter);
+                }
+                if (hull != null && !hull.isRemoved()) return hull.logicalPose().transformPosition(localCenter);
+                return localCenter;
+            }
+        }
+        return mc.player.position();
     }
 
     private static void drawFilledCircle(GuiGraphics graphics, int cx, int cy, double radius, int color) {

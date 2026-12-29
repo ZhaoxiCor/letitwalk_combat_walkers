@@ -44,7 +44,7 @@ public final class ChairPilotClient {
         waitingPosition = 0;
         piloting = false;
         pilotedChair = null;
-        ChairPilotControl.stop();
+        ChairPilotControl.stop(true);
         resumeSoundNextTick = true;
         PacketDistributor.sendToServer(new ExitChairPayload());
     }

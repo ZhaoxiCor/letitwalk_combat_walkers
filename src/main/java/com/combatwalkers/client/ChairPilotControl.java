@@ -1,11 +1,14 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.armament.contract.TriggerGroup;
+import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.RedstoneChannelPair;
+import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
@@ -184,11 +187,24 @@ public final class ChairPilotControl {
     }
 
     public static void stop() {
+        stop(false);
+    }
+
+    static void stop(boolean leavingChair) {
         CombatWalkerPilotHud.clear();
         WalkerPilotHeading.clear();
         if (active != null) {
             int walk = heldKeys & 15;
-            int keys = walk != 0 && WalkersClientConfig.rememberWalkKeys() ? heldKeys & 263951 | 524288 : 0;
+            int keys = 0;
+            if (walk != 0) {
+                var core = WalkerBodyFilter.findPilotedWalker(Minecraft.getInstance().level, activeControlChair());
+                boolean remember = core instanceof CombatWalkerAccess access && access.isCombatWalker()
+                        ? leavingChair && WalkerPoseAccess.rememberWalkKeys(core)
+                        : WalkersClientConfig.rememberWalkKeys();
+                if (remember) {
+                    keys = (heldKeys & 263951) | 524288;
+                }
+            }
             PacketDistributor.sendToServer(new WalkerControlPayload(active, keys, (byte) 0, (byte) 0, 0, (byte) 0,
                     WalkerControlPayload.BLOCK, ""));
             PacketDistributor.sendToServer(new CombatWalkerAimPayload(active, false, Vec3.ZERO));
@@ -381,8 +397,9 @@ public final class ChairPilotControl {
         }
 
         boolean gone = Sable.HELPER.distanceSquaredWithSubLevels(mc.level, mc.player.position(), Vec3.atCenterOf(active)) > 100.0;
-        if (mc.screen != null || isShiftExitDown(mc) || gone) {
-            stop();
+        boolean leavingChair = mc.screen == null && isShiftExitDown(mc);
+        if (mc.screen != null || leavingChair || gone) {
+            stop(leavingChair);
             return;
         }
 
@@ -748,6 +765,14 @@ public final class ChairPilotControl {
         }
     }
 
+    // Use the frame visible at key-down, even if the tap starts and ends between two game ticks.
+    public static void onPilotKey(InputEvent.Key event) {
+        if (active == null || event.getAction() != GLFW.GLFW_PRESS || Minecraft.getInstance().screen != null
+                || ChairKeymap.getFunction(event.getKey()) != PilotFunction.SWITCH_MISSILE_TARGET) return;
+        messageTimer = 60;
+        MissileTargetHud.switchTarget(active);
+    }
+
     public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
         if (active != null) {
             event.setSwingHand(false);
@@ -799,12 +824,12 @@ public final class ChairPilotControl {
                 event.setCanceled(true);
                 if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_BAR)) {
                     net.minecraft.client.gui.GuiGraphics graphics = event.getGuiGraphics();
-                    CombatWalkerPilotHud.render(graphics);
+                    float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                    MissileTargetHud.render(graphics, partialTick);
+                    CombatWalkerPilotHud.render(graphics, partialTick);
                     // Keep let_it_walk's gear / charge bar, placed above the vanilla
                     // armor row so health, hunger and armor stay legible.
-                    renderHud(graphics,
-                            event.getPartialTick().getGameTimeDeltaPartialTick(false),
-                            graphics.guiHeight() - 67);
+                    renderHud(graphics, partialTick, graphics.guiHeight() - 67);
                 }
             }
             return;

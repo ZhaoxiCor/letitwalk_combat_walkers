@@ -63,11 +63,13 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private static final int ROW_H = 38;
     private static final int ROW_GAP = 10;
     private static final int POSE_Y = CONSTRUCTION_Y + ROW_H + ROW_GAP;
+    private static final int REMEMBER_WALK_KEYS_Y = POSE_Y + ROW_H + ROW_GAP;
     private static final int TOGGLE_W = 104;
     private static final int TOGGLE_H = 22;
     private static final int TOGGLE_X = PANEL_X + PANEL_W - 16 - TOGGLE_W;
     private static final int CONSTRUCTION_TOGGLE_Y = CONSTRUCTION_Y + (ROW_H - TOGGLE_H) / 2;
     private static final int POSE_TOGGLE_Y = POSE_Y + (ROW_H - TOGGLE_H) / 2;
+    private static final int REMEMBER_WALK_KEYS_TOGGLE_Y = REMEMBER_WALK_KEYS_Y + (ROW_H - TOGGLE_H) / 2;
 
     private static final int DONE_W = 120;
     private static final int DONE_H = 18;
@@ -79,8 +81,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private Page page = Page.ATTRIBUTES;
     private boolean constructionMode;
     private boolean gaitOptimization;
+    private boolean rememberWalkKeys;
     private boolean lastMenuConstructionMode;
     private boolean lastMenuGaitOptimization;
+    private boolean lastMenuRememberWalkKeys;
 
     public CombatWalkerControllerScreen(CombatWalkerControllerMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
@@ -88,8 +92,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         this.imageHeight = GUI_H;
         this.constructionMode = menu.constructionMode();
         this.gaitOptimization = menu.gaitOptimization();
+        this.rememberWalkKeys = menu.rememberWalkKeys();
         this.lastMenuConstructionMode = this.constructionMode;
         this.lastMenuGaitOptimization = this.gaitOptimization;
+        this.lastMenuRememberWalkKeys = this.rememberWalkKeys;
     }
 
     @Override
@@ -142,6 +148,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         if (this.menu.gaitOptimization() != this.lastMenuGaitOptimization) {
             this.lastMenuGaitOptimization = this.menu.gaitOptimization();
             this.gaitOptimization = this.lastMenuGaitOptimization;
+        }
+        if (this.menu.rememberWalkKeys() != this.lastMenuRememberWalkKeys) {
+            this.lastMenuRememberWalkKeys = this.menu.rememberWalkKeys();
+            this.rememberWalkKeys = this.lastMenuRememberWalkKeys;
         }
     }
 
@@ -282,6 +292,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"),
                 this.gaitOptimization, POSE_TOGGLE_Y,
                 poseToggleHit(uiMouseX, uiMouseY));
+        renderToggleRow(graphics, REMEMBER_WALK_KEYS_Y,
+                Component.translatable(LANG + "controller.remember_walk_keys"),
+                this.rememberWalkKeys, REMEMBER_WALK_KEYS_TOGGLE_Y,
+                rememberWalkKeysToggleHit(uiMouseX, uiMouseY));
     }
 
     private void renderToggleRow(GuiGraphics graphics, int y, Component title,
@@ -387,6 +401,13 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.gait_optimization"));
             lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
             graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
+            return;
+        }
+        if (rememberWalkKeysToggleHit(uiMouseX, uiMouseY)) {
+            List<Component> lines = new ArrayList<>();
+            lines.add(Component.translatable(LANG + "controller.remember_walk_keys"));
+            lines.add(Component.translatable("gui.letitwalk_combat_walkers.pose.toggle_hint"));
+            graphics.renderComponentTooltip(this.font, lines, screenMouseX, screenMouseY);
         }
     }
 
@@ -414,6 +435,10 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
                 }
                 if (poseToggleHit(uiMouseX, uiMouseY)) {
                     setGaitOptimization(!this.gaitOptimization);
+                    return true;
+                }
+                if (rememberWalkKeysToggleHit(uiMouseX, uiMouseY)) {
+                    setRememberWalkKeys(!this.rememberWalkKeys);
                     return true;
                 }
             }
@@ -478,9 +503,17 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
         sendConfig();
     }
 
+    private void setRememberWalkKeys(boolean value) {
+        if (this.rememberWalkKeys == value) {
+            return;
+        }
+        this.rememberWalkKeys = value;
+        sendConfig();
+    }
+
     private void sendConfig() {
         PacketDistributor.sendToServer(new CombatWalkerControllerConfigPayload(
-                this.menu.controllerPos(), this.constructionMode, this.gaitOptimization));
+                this.menu.controllerPos(), this.constructionMode, this.gaitOptimization, this.rememberWalkKeys));
     }
 
     private static int tabX(int index) {
@@ -522,6 +555,12 @@ public class CombatWalkerControllerScreen extends AbstractContainerScreen<Combat
     private static boolean poseToggleHit(double mouseX, double mouseY) {
         return mouseX >= TOGGLE_X && mouseX < TOGGLE_X + TOGGLE_W
                 && mouseY >= POSE_TOGGLE_Y && mouseY < POSE_TOGGLE_Y + TOGGLE_H;
+    }
+
+    private static boolean rememberWalkKeysToggleHit(double mouseX, double mouseY) {
+        return mouseX >= TOGGLE_X && mouseX < TOGGLE_X + TOGGLE_W
+                && mouseY >= REMEMBER_WALK_KEYS_TOGGLE_Y
+                && mouseY < REMEMBER_WALK_KEYS_TOGGLE_Y + TOGGLE_H;
     }
 
     private static boolean doneHit(double mouseX, double mouseY) {

@@ -25,6 +25,7 @@ import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import com.combatwalkers.missile.MissileGuidance;
 import com.mojang.logging.LogUtils;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
@@ -39,7 +40,6 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
-import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedBigCannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
@@ -59,7 +59,8 @@ import java.util.Set;
  * trigger group and activation mode come from the assignment (follow-left /
  * follow-right are HOLD on PRIMARY / SECONDARY, autonomous groups are TOGGLE,
  * fire groups are HOLD), never from the classifier's legacy mode field.
- * Crosshair-assist locks are accepted: autocannons apply first-order lead from
+ * Fixed mounts skip rotation and alignment and fire along their native axis.
+ * On movable mounts assisted autocannons apply first-order lead from
  * their muzzle speed while big cannons aim at the locked point without lead
  * ({@link CbcAimLead}). The aim point stays a logical world coordinate; the
  * mount bridge performs the Sable plot-frame conversion for both aiming and
@@ -104,6 +105,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     private final StationId id;
     private final FireAssignment assignment;
     private final AimSource aimSource;
+    private final boolean fixedMount;
     private final BlockPos mountPos;
     private final CbcCannonHeadClassifier.Head head;
     private final StationDescriptor descriptor;
@@ -128,9 +130,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     private BallisticDiagnostic lastLoggedBallistic;
     private long lastBallisticLogTick = Long.MIN_VALUE;
     /**
-     * Transient big-cannon reload intent set by a real shot. While armed the
-     * station finishes loading the next round even after the fire trigger is
-     * released; safety lock, admission loss or detach pauses/cancels feeding.
+     * Finish an initial projectile insertion or reload after a shot. This flag
+     * authorizes no firing. Safety and admission still gate every loading step.
      */
     private boolean autoReloadPending;
 
@@ -139,7 +140,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * callers that may hold an illegal saved value resolve it first through
      * {@link CbcCannonMountStationFactory#effectiveAssignment}.
      */
-    public CbcCannonMountStation(StationId id, FireAssignment assignment, CannonMountBlockEntity mount,
+    public CbcCannonMountStation(StationId id, FireAssignment assignment, BlockEntity mount,
                                  CbcCannonHeadClassifier.Head head) {
         this(id, assignment, mount, head, AimSource.FOLLOW_MOUSE);
     }
@@ -148,11 +149,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * Canonical constructor for the two-axis configuration (§14.2). Both the
      * trigger binding and the aim source must be legal for the head's family.
      */
-    public CbcCannonMountStation(StationId id, FireAssignment assignment, CannonMountBlockEntity mount,
+    public CbcCannonMountStation(StationId id, FireAssignment assignment, BlockEntity mount,
                                  CbcCannonHeadClassifier.Head head, AimSource aimSource) {
         this.id = Objects.requireNonNull(id, "id");
         this.assignment = Objects.requireNonNull(assignment, "assignment");
-        this.aimSource = Objects.requireNonNull(aimSource, "aimSource");
+        this.fixedMount = mount instanceof CbcFireControlMount control && control.cbw$isFixed();
+        this.aimSource = fixedMount ? AimSource.FOLLOW_MOUSE : Objects.requireNonNull(aimSource, "aimSource");
         this.mountPos = Objects.requireNonNull(mount, "mount").getBlockPos().immutable();
         this.head = Objects.requireNonNull(head, "head");
         CannonMountInfo.Family family = CbcCannonMountStationFactory.infoFamily(head.family());
@@ -160,12 +162,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             throw new IllegalArgumentException("Fire assignment " + assignment.serializedName()
                     + " is not allowed for cannon family " + family);
         }
-        if (!aimSource.isAllowedFor(family)) {
+        if (!this.aimSource.isAllowedFor(family)) {
             throw new IllegalArgumentException("Aim source " + aimSource.serializedName()
                     + " is not allowed for cannon family " + family);
         }
         this.descriptor = new StationDescriptor(id, DRIVER_ID, assignment.triggerGroup(),
-                assignment.activationMode(), true, true, aimSource);
+                assignment.activationMode(), true, !fixedMount, this.aimSource);
         this.readout = buildReadout(id, assignment, head);
     }
 
@@ -177,7 +179,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * activation mode therefore comes from the resolved {@link FireAssignment}
      * (HOLD or TOGGLE), not from the head's legacy mode.
      */
-    public CbcCannonMountStation(StationId id, TriggerGroup triggerGroup, CannonMountBlockEntity mount,
+    public CbcCannonMountStation(StationId id, TriggerGroup triggerGroup, BlockEntity mount,
                                  CbcCannonHeadClassifier.Head head) {
         this(id, legacyAssignment(triggerGroup, Objects.requireNonNull(head, "head").family()), mount, head);
     }
@@ -289,23 +291,31 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     }
 
     @Nullable
-    private CannonMountBlockEntity liveMount(ServerLevel level) {
+    private CbcFireControlMount liveMount(ServerLevel level) {
         BlockEntity be = level.getBlockEntity(mountPos);
-        return be instanceof CannonMountBlockEntity mount ? mount : null;
+        return be instanceof CbcFireControlMount mount && !be.isRemoved()
+                && mount.cbw$isFixed() == fixedMount ? mount : null;
+    }
+
+    @Override
+    public MissileReadiness missileReadiness(ServerLevel level, WalkerWeaponState state) {
+        if (head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON) return MissileReadiness.UNSUPPORTED;
+        CbcFireControlMount mount = liveMount(level);
+        if (mount == null || !(mount.cbw$liveCannon() instanceof MountedBigCannonContraption big) || big.isDropMortar()) {
+            return MissileReadiness.UNSUPPORTED;
+        }
+        return CbcOrdnanceSupply.missileReadiness(big, state.cannonAmmoFilter(mountPos));
     }
 
     @Override
     public ExecutionResult tick(StationTickContext context, TriggerIntent trigger) {
-        CannonMountBlockEntity mount = liveMount(context.level());
-        if (mount == null) {
+        CbcFireControlMount control = liveMount(context.level());
+        if (control == null) {
             autoReloadPending = false;
             return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
-        if (!(mount instanceof CbcFireControlMount control)) {
-            return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
-        }
         boolean changed = false;
-        AbstractMountedCannonContraption cannon = liveCannon(mount);
+        AbstractMountedCannonContraption cannon = control.cbw$liveCannon();
         if (cannon == null) {
             autoReloadPending = false;
             control.cbw$armShellRecovery(null);
@@ -321,7 +331,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
         // Native autocannons require a positive breech firing-rate even though
         // our station, not CBC's redstone/tick path, decides the trigger.
-        silenceAutocannon(mount, cannon);
+        silenceAutocannon(control, cannon);
         if (head.family() != CbcCannonHeadClassifier.Family.BIG_CANNON) {
             autoReloadPending = false;
         }
@@ -332,10 +342,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             if (CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
                 autoReloadPending = false;
             } else if (trigger.authorized() && weaponState != null) {
-                // The shot already happened, so completing the next round is
-                // logistics rather than trigger/fire authorization. It stays
-                // behind safety/admission (trigger.authorized) and at most one
-                // loading stage is attempted per tick.
+                // Continue across CBC's breech cooldown, including after a short
+                // click. At most one item is delivered per station tick.
                 CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
                 reloadServiced = true;
                 if (CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon)) {
@@ -345,7 +353,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
 
         if (aimSource.isAutonomous()) {
-            return tickAutonomous(context, trigger, control, mount, cannon, changed);
+            return tickAutonomous(context, trigger, control, cannon, changed);
         }
 
         // Safety first: a locked fire control never aims, feeds or fires.
@@ -353,28 +361,28 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             control.cbw$armShellRecovery(null);
             return ExecutionResult.idle(ExecutionReason.SAFETY_LOCKED, changed);
         }
-        // Direct -> crosshair point; Assisted -> lead point (autocannon) or
-        // lock point (big cannon); None -> no target. Always logical world space.
-        AimIntent aim = context.aimIntent();
-        Vec3 target = CbcAimLead.resolve(aim, head);
-        if (target == null) {
-            control.cbw$armShellRecovery(null);
-            return ExecutionResult.idle(ExecutionReason.NO_AIM_TARGET, changed);
-        }
-
-        control.cbw$aimControlledCannon(target, MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
+        // A fixed barrel fires along CBC's configured axis. Guidance receives its
+        // target at launch, independently of whether the mount has an actuator.
         boolean wantsFire = trigger.activeFor(descriptor.activationMode());
-        if (!wantsFire) {
-            // Released HOLD request (or latched-off TOGGLE): no logistics run and
-            // CBC's already loaded queue/magazine keeps its native contents.
-            control.cbw$armShellRecovery(null);
-            return ExecutionResult.active(changed);
+        if (!fixedMount) {
+            AimIntent aim = context.aimIntent();
+            Vec3 target = context.missileTarget() != null && bigCannon != null
+                    && CbcOrdnanceSupply.hasGuidedShell(bigCannon)
+                    ? context.missileTarget().center() : CbcAimLead.resolve(aim, head);
+            if (target == null) {
+                control.cbw$armShellRecovery(null);
+                return ExecutionResult.idle(ExecutionReason.NO_AIM_TARGET, changed);
+            }
+            control.cbw$aimControlledCannon(target, MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
+            if (wantsFire && control.cbw$controlledAimErrorDegrees(target) > FIRE_ALIGNMENT_DEGREES) {
+                control.cbw$armShellRecovery(null);
+                return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+            }
         }
-        // The alignment gate compares the same logical world target (locked
-        // point or predicted point) with the current barrel direction.
-        if (control.cbw$controlledAimErrorDegrees(target) > FIRE_ALIGNMENT_DEGREES) {
+        if (!wantsFire) {
+            // A pending reload can finish above, but releasing never fires it.
             control.cbw$armShellRecovery(null);
-            return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
+            return autoReloadPending ? ExecutionResult.reloading(changed) : ExecutionResult.active(changed);
         }
         // Ordnance logistics run only after the safety, request and alignment
         // gates. Autocannons top up CBC's native queue from containers adjacent
@@ -383,22 +391,32 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // its own filter) and are then fired through CBC's own
         // fireShot, whose loading/firing cooldowns gate the next requested tick.
         // The station never stores ammunition itself.
-        if (!reloadServiced && weaponState != null) {
+        if (!reloadServiced && weaponState != null
+                && (bigCannon == null || !CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon))) {
             CbcOrdnanceSupply.ensureForShot(context.level(), context.core(), weaponState, mountPos, cannon, head);
         }
         boolean bigRoundLoadedBeforeShot = bigCannon != null && CbcOrdnanceSupply.bigCannonRoundLoaded(bigCannon);
+        if (bigCannon != null && !bigRoundLoadedBeforeShot) {
+            // CBC fireShot processes even an uncharged projectile as a firing
+            // attempt (including squib handling). Wait for the second stage.
+            if (CbcOrdnanceSupply.awaitingPropellant(bigCannon)) {
+                autoReloadPending = true;
+                return ExecutionResult.reloading(changed);
+            }
+            return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
+        }
         CbcDispatch dispatch;
         if (head.family() == CbcCannonHeadClassifier.Family.AUTOCANNON) {
             // onRedstoneUpdate on an autocannon only assigns breech fire rate;
             // our mount mixin blocks external redstone, not this internal call.
-            cannon.onRedstoneUpdate(context.level(), mount.getContraption(), true, MAX_AUTOCANNON_POWER, mount);
+            cannon.onRedstoneUpdate(context.level(), control.getContraption(), true, MAX_AUTOCANNON_POWER, control);
             // Shell recovery is armed only around this single station-controlled
             // shot. The finally block always clears it, so released, locked,
             // detached or native firing keeps CBC's unmodified ItemEntity drop.
             dispatch = dispatchAuthorizedShot(control,
                     CbcShellRecovery.sink(context.level(), context.core(), weaponState));
         } else {
-            dispatch = dispatchAuthorizedShot(control, null);
+            dispatch = MissileGuidance.withTarget(context.missileTarget(), () -> dispatchAuthorizedShot(control, null));
         }
         reportDispatch(context.receipts(), dispatch);
         if (!dispatch.invoked()) {
@@ -410,7 +428,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             // automatically on subsequent ticks, even if the trigger is released.
             BlockPos proxyPos = weaponState == null ? null
                     : CbcOrdnanceSupply.supplyProxy(context.level(), context.core(), weaponState);
-            CbcOrdnanceSupply.recoverSpentBigCartridge(context.level(), proxyPos, bigCannon, mount.getContraption());
+            CbcOrdnanceSupply.recoverSpentBigCartridge(context.level(), proxyPos, bigCannon, control.getContraption());
             autoReloadPending = true;
         }
         // HOLD requests (follow left/right, fire groups) and latched TOGGLE
@@ -428,7 +446,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * credit is available.
      */
     private ExecutionResult tickAutonomous(StationTickContext context, TriggerIntent trigger,
-                                           CbcFireControlMount control, CannonMountBlockEntity mount,
+                                           CbcFireControlMount control,
                                            AbstractMountedCannonContraption cannon, boolean changed) {
         ballisticDiagnostic = null;
         if (!trigger.authorized()) {
@@ -466,7 +484,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return ExecutionResult.blocked(ExecutionReason.TRACK_EXPIRED, changed);
         }
         CbcMuzzlePose muzzle = control.cbw$muzzleWorldPose();
-        PitchOrientedContraptionEntity entity = mount.getContraption();
+        PitchOrientedContraptionEntity entity = control.getContraption();
         if (muzzle == null || entity == null || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
             stableAlignedTicks = 0;
             control.cbw$armShellRecovery(null);
@@ -615,7 +633,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // firing cooldown elapsed". While silenced the gear is 0, so the gear
         // is raised to 15 first (native onRedstoneUpdate), then canFire() is
         // read again read-only to honour CBC's cooldown before firing.
-        cannon.onRedstoneUpdate(context.level(), mount.getContraption(), true, MAX_AUTOCANNON_POWER, mount);
+        cannon.onRedstoneUpdate(context.level(), control.getContraption(), true, MAX_AUTOCANNON_POWER, control);
         CbcBreechState nativeState = control.cbw$breechState();
         if (nativeState == null || !nativeState.canFire()) {
             control.cbw$armShellRecovery(null);
@@ -740,12 +758,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         if (!aimSource.isAutonomous() || head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
             return null;
         }
-        CannonMountBlockEntity mount = liveMount(level);
-        if (!(mount instanceof CbcFireControlMount control)) {
+        CbcFireControlMount control = liveMount(level);
+        if (control == null) {
             return null;
         }
         CbcMuzzlePose muzzle = control.cbw$muzzleWorldPose();
-        PitchOrientedContraptionEntity entity = mount.getContraption();
+        PitchOrientedContraptionEntity entity = control.getContraption();
         if (muzzle == null || entity == null) {
             return null;
         }
@@ -799,19 +817,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         return new EngagementScore(threat, responseTicks, flightTicks, 0.0D);
     }
 
-    @Nullable
-    private static AbstractMountedCannonContraption liveCannon(CannonMountBlockEntity mount) {
-        if (!mount.isRunning()) {
-            return null;
-        }
-        PitchOrientedContraptionEntity entity = mount.getContraption();
-        if (entity == null || !entity.isAlive()) {
-            return null;
-        }
-        return entity.getContraption() instanceof AbstractMountedCannonContraption cannon ? cannon : null;
-    }
-
-    private void silenceAutocannon(CannonMountBlockEntity mount, AbstractMountedCannonContraption cannon) {
+    private void silenceAutocannon(CbcFireControlMount mount, AbstractMountedCannonContraption cannon) {
         if (head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
             return;
         }
@@ -822,17 +828,14 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
 
     @Override
     public void onDetached(WalkerCoreBlockEntity core) {
+        autoReloadPending = false;
         if (core.getLevel() == null || core.getLevel().isClientSide) {
             return;
         }
         if (core.getLevel().getBlockEntity(mountPos) instanceof CbcFireControlMount control) {
             control.cbw$armShellRecovery(null);
-            if (core.getLevel().getBlockEntity(mountPos) instanceof CannonMountBlockEntity mount) {
-                AbstractMountedCannonContraption cannon = liveCannon(mount);
-                if (cannon != null) {
-                    silenceAutocannon(mount, cannon);
-                }
-            }
+            AbstractMountedCannonContraption cannon = control.cbw$liveCannon();
+            if (cannon != null) silenceAutocannon(control, cannon);
             control.cbw$setFireControlTakeover(false);
         }
     }

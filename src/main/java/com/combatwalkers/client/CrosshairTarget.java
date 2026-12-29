@@ -2,6 +2,7 @@ package com.combatwalkers.client;
 
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.missile.MissileTargets;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -65,7 +66,7 @@ public final class CrosshairTarget {
 
         Entity vehicle = mc.player.getVehicle();
         Predicate<Entity> filter = entity -> !entity.isSpectator() && entity.isPickable()
-                && entity != mc.player && entity != vehicle;
+                && entity != mc.player && entity != vehicle && !MissileTargets.isCbcProjectile(entity);
         double limit = Math.min(RANGE, Math.sqrt(bestDistSq));
         EntityHitResult entityHit = null;
         double from = 0.0D;
@@ -86,7 +87,7 @@ public final class CrosshairTarget {
     }
 
     @Nullable
-    private static Predicate<SubLevel> ignorePilotedWalker(Minecraft mc, @Nullable BlockPos chairPos) {
+    static Predicate<SubLevel> ignorePilotedWalker(Minecraft mc, @Nullable BlockPos chairPos) {
         if (mc.level == null || chairPos == null
                 || !(mc.level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
             return null;

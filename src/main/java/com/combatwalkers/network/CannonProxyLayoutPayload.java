@@ -108,6 +108,7 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
         buf.writeVarInt(info.aimSource().wireId());
         ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, info.ammoFilter());
         ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, info.propellantFilter());
+        buf.writeBoolean(info.fixedMount());
     }
 
     private static CannonMountInfo readCannon(RegistryFriendlyByteBuf buf) {
@@ -155,10 +156,11 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
         }
         ItemStack ammoFilter = ItemStack.OPTIONAL_STREAM_CODEC.decode(buf);
         ItemStack propellantFilter = ItemStack.OPTIONAL_STREAM_CODEC.decode(buf);
+        boolean fixedMount = buf.readBoolean();
         try {
             return new CannonMountInfo(mountPos, family, materialId, barrelCount, chamberCount, muzzleCount,
                     breechCount, recoilSpringCount, breechKind, autoLoadable, assignment, ammoFilter,
-                    propellantFilter, aimSource);
+                    propellantFilter, aimSource, fixedMount);
         } catch (IllegalArgumentException ex) {
             throw new DecoderException("Invalid cannon mount entry: " + ex.getMessage(), ex);
         }
@@ -173,7 +175,7 @@ public record CannonProxyLayoutPayload(BlockPos proxyPos, List<CannonMountInfo> 
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToClient(TYPE, STREAM_CODEC, CannonProxyLayoutPayload::handle);
     }
 

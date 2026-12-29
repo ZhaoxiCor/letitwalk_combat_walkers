@@ -1,0 +1,10 @@
+{
+  "missile_acquiring": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.missile_acquiring",
+    "sounds": ["letitwalk_combat_walkers:missile_acquiring"]
+  },
+  "missile_locked": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.missile_locked",
+    "sounds": ["letitwalk_combat_walkers:missile_locked"]
+  }
+}

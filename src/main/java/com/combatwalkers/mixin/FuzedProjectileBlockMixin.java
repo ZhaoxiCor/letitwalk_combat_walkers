@@ -1,0 +1,31 @@
+package com.combatwalkers.mixin;
+
+import com.combatwalkers.missile.GuidanceFuzeItem;
+import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import rbasamoyai.createbigcannons.munitions.big_cannon.he_shell.HEShellBlock;
+import rbasamoyai.createbigcannons.munitions.big_cannon.FuzedProjectileBlock;
+
+@Mixin(FuzedProjectileBlock.class)
+public abstract class FuzedProjectileBlockMixin {
+    @Inject(method = "useItemOn(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/phys/BlockHitResult;)Lnet/minecraft/world/ItemInteractionResult;",
+            at = @At("HEAD"), cancellable = true, remap = false)
+    private void combatwalkers$restrictGuidanceFuzes(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                                      Player player, InteractionHand hand, BlockHitResult hit,
+                                                      CallbackInfoReturnable<ItemInteractionResult> cir) {
+        if (stack.getItem() instanceof GuidanceFuzeItem
+                && !(state.getBlock() instanceof HEShellBlock)) {
+            cir.setReturnValue(ItemInteractionResult.FAIL);
+        }
+    }
+}

@@ -790,6 +790,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             return false;
         }
         if (aimSourceAxis) {
+            if (info.fixedMount()) {
+                return false;
+            }
             AimSource next = ArmamentStations.cycleCannonAimSource(info, forward);
             if (next == info.aimSource()) {
                 // Single-option family (big cannon): no-op, never writes the state.

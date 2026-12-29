@@ -75,6 +75,11 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private CbcShellRecovery.CbcShellSink combatwalkers$shellSink;
 
     @Override
+    public boolean cbw$isRunning() {
+        return running;
+    }
+
+    @Override
     public void cbw$setFireControlTakeover(boolean active) {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
         if (!active) {

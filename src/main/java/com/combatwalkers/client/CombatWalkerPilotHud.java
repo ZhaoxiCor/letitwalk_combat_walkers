@@ -343,7 +343,7 @@ public final class CombatWalkerPilotHud {
         return active && flying;
     }
 
-    public static void render(GuiGraphics graphics) {
+    public static void render(GuiGraphics graphics, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         if (!active || mc.options.hideGui) {
             return;
@@ -371,7 +371,7 @@ public final class CombatWalkerPilotHud {
         drawVerticalBar(graphics, heatX, verticalY, verticalW, verticalH, heat, maxHeat, 0xFFFF8C1A);
         // Radar sits immediately left of the capacitance bar; the capacity
         // bar keeps its established position and size.
-        WalkerRadarHud.render(graphics, capacityX, verticalY, verticalH);
+        WalkerRadarHud.render(graphics, capacityX, verticalY, verticalH, partialTick);
 
         drawHorizontalBar(graphics, font, x, shieldY, barW, barH, shield, maxShield,
                 "hud.letitwalk_combat_walkers.shield", 0xFF3A8DFF);
@@ -860,7 +860,7 @@ public final class CombatWalkerPilotHud {
     }
 
     @Nullable
-    private static double[] projectToGui(double x, double y, double z, int width, int height) {
+    static double[] projectToGui(double x, double y, double z, int width, int height) {
         if (worldModelView == null || worldProjection == null) {
             return null;
         }

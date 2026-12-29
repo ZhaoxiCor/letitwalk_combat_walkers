@@ -300,11 +300,12 @@ public final class PilotAuthority {
     }
 
     /**
-     * Applies controller construction/gait changes only when the sender has
+     * Applies controller settings only when the sender has
      * the matching controller menu open and it is still valid.
      */
     public static boolean applyControllerConfig(ServerPlayer player, BlockPos controllerPos,
-                                                boolean constructionMode, boolean gaitOptimization) {
+                                                boolean constructionMode, boolean gaitOptimization,
+                                                boolean rememberWalkKeys) {
         ServerLevel level = levelOf(player);
         if (level == null || !allowRequest(player)) {
             return false;
@@ -321,6 +322,7 @@ public final class PilotAuthority {
         }
         access.setConstructionMode(constructionMode);
         WalkerPoseAccess.applyGaitOptimization(core, gaitOptimization);
+        WalkerPoseAccess.applyRememberWalkKeys(core, rememberWalkKeys);
         return true;
     }
 
@@ -425,7 +427,7 @@ public final class PilotAuthority {
         return level;
     }
 
-    private static boolean clearAimRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
+    public static boolean clearAimRay(ServerLevel level, WalkerCoreBlockEntity core, Vec3 eye, Vec3 target) {
         ClipContext clip = new ClipContext(eye, target, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, CollisionContext.empty());
         Set<UUID> ownSubLevels = WalkerBodyFilter.subLevelIds(core);

@@ -1246,6 +1246,25 @@ public final class CbcCannonAutoLoadGameTests {
             return;
         }
 
+        // A single tick starts the first round. Releasing during the breech cooldown
+        // must let the cartridge follow, without authorizing a delayed shot.
+        tickHullOnce(level, rig.core(), rig.access(), rig.mount(), rig.target(), heldMask);
+        if (blockOf(chamberInfo(rig.big())) != Block.byItem(solidShot)
+                || countMatching(chest, plainSolid) != 4 || countMatching(chest, positiveOne) != 5) {
+            h.fail("first trigger tick must seat exactly one projectile and leave the propellant in supply");
+            return;
+        }
+        for (int i = 0; i < 400 && !CbcOrdnanceSupply.bigCannonRoundLoaded(rig.big()); i++) {
+            tickHullOnce(level, rig.core(), rig.access(), rig.mount(), rig.target(), 0);
+        }
+        if (!isLoadedCartridge(rig.big(), cbcItem("big_cartridge"), 2.0F)
+                || blockOf(forwardInfo(rig.big())) != Block.byItem(solidShot)
+                || countMatching(chest, plainSolid) != 4 || countMatching(chest, positiveOne) != 4
+                || countPowerZeroCartridges(chest) != 0) {
+            h.fail("released trigger must finish charging the first round without firing it");
+            return;
+        }
+
         // ---- Held request, repeated for two real shots. Each shot is observed as CBC spawning one new projectile.
         //      The station immediately recovers each fired big cartridge's empty casing into the adjacent chest,
         //      then automatically loads another projectile and positive cartridge and fires again.

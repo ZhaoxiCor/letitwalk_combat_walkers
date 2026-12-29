@@ -4,6 +4,7 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
+import com.combatwalkers.missile.MissileTarget;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -15,7 +16,13 @@ import java.util.Objects;
 public record StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                                  long gameTime, AimIntent aimIntent,
                                  @Nullable SharedTrackTable.TrackView assignedTrack,
-                                 @Nullable FireReceiptSink fireReceipts) {
+                                 @Nullable FireReceiptSink fireReceipts, @Nullable MissileTarget missileTarget) {
+    public StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
+                              long gameTime, AimIntent aimIntent, @Nullable SharedTrackTable.TrackView assignedTrack,
+                              @Nullable FireReceiptSink fireReceipts) {
+        this(level, core, access, gameTime, aimIntent, assignedTrack, fireReceipts, null);
+    }
+
     /** Compatibility constructor for stations without an autonomous assignment. */
     public StationTickContext(ServerLevel level, WalkerCoreBlockEntity core, CombatWalkerAccess access,
                               long gameTime, AimIntent aimIntent) {

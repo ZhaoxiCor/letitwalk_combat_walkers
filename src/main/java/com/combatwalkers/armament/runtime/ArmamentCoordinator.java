@@ -44,6 +44,8 @@ import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
 import com.combatwalkers.network.CombatWalkerFireReceiptPayload;
+import com.combatwalkers.missile.MissileTracker;
+import com.combatwalkers.missile.MissileTarget;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -231,6 +233,17 @@ public final class ArmamentCoordinator {
         return runtime == null ? null : runtime.radarHud;
     }
 
+    @Nullable
+    public static MissileTracker missileTracker(WalkerCoreBlockEntity core) {
+        Runtime runtime = RUNTIMES.get(core);
+        return runtime == null ? null : runtime.missiles;
+    }
+
+    public static void switchMissileTarget(WalkerCoreBlockEntity core, ServerPlayer pilot, int entityId) {
+        MissileTracker missiles = missileTracker(core);
+        if (missiles != null) missiles.prefer(pilot, entityId);
+    }
+
     /** Package-private seam for lifecycle tests that inject a real-station runtime. */
     static void installRuntimeForTest(WalkerCoreBlockEntity core, Runtime runtime) {
         synchronized (RUNTIMES) {
@@ -263,6 +276,7 @@ public final class ArmamentCoordinator {
         @Nullable
         private RadarHudSnapshot radarHud;
         private final EngagementAllocator allocator = new EngagementAllocator();
+        private final MissileTracker missiles = new MissileTracker();
         private final FireReceiptCollector fireReceipts = new FireReceiptCollector();
         private long lastScanTick = Long.MIN_VALUE;
         private long scanCount;
@@ -446,7 +460,7 @@ public final class ArmamentCoordinator {
                 }
             }
             if (!radarController) {
-                // Autonomous (and any future radar-lock) station requires the
+                // Autonomous and missile-lock stations require the
                 // radar controller. No scan, no target allocation and no fire.
                 participants.clear();
             }
@@ -471,6 +485,13 @@ public final class ArmamentCoordinator {
                     || gameTime - lastScanTick >= radarCapability.scanIntervalTicks()) {
                 lastScanTick = gameTime;
                 scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy, radarCapability);
+            }
+            Map<StationId, MissileTarget> missileAssignments;
+            if (radarActive && seatedPilot instanceof ServerPlayer driver) {
+                missileAssignments = missiles.update(server, core, driver, policy, state, stations.values(), reservation);
+            } else {
+                missiles.clear();
+                missileAssignments = Map.of();
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -500,7 +521,7 @@ public final class ArmamentCoordinator {
                 }
                 StationTickContext context = new StationTickContext(
                         server, core, access, gameTime, stationAim, assignedTrack,
-                        fireReceipts.sinkFor(descriptor.id().value(), gameTime));
+                        fireReceipts.sinkFor(descriptor.id().value(), gameTime), missileAssignments.get(descriptor.id()));
                 ExecutionResult result = station.tick(context, trigger);
                 dirty |= result.stateChanged();
                 StationReadout stationReadout = station.readout();
@@ -708,6 +729,7 @@ public final class ArmamentCoordinator {
         }
 
         private void clearRadar() {
+            missiles.clear();
             radarScan = null;
             radarHud = null;
             radarKnown.clear();

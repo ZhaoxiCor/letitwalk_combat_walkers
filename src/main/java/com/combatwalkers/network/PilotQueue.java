@@ -142,8 +142,8 @@ public final class PilotQueue {
                 access.setFireControlArmed(false);
                 access.setAssistAimEnabled(false);
             }
-            if (next != null && core instanceof ChairInputAccess inputs) {
-                inputs.clearChairInput();
+            if (core instanceof ChairInputAccess inputs) {
+                inputs.onChairDriverLeft(next != null);
             }
             driver.clearOutputs();
         });

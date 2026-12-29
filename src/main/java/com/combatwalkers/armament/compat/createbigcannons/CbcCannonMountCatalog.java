@@ -12,16 +12,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import org.jetbrains.annotations.Nullable;
-import rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
 import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -70,35 +66,21 @@ public final class CbcCannonMountCatalog {
                 positions.add(entry.mountPos());
             }
         }
-        positions.sort(Comparator.comparingLong(BlockPos::asLong));
-        // Resolve live, classifiable mounts first so the sorted index driving
-        // the default left/right alternation matches the station factory,
-        // which also orders only the mounts it actually publishes.
-        List<BlockPos> livePositions = new ArrayList<>();
-        Map<BlockPos, CbcCannonHeadClassifier.Head> heads = new HashMap<>();
-        for (BlockPos pos : positions) {
-            if (!(level.getBlockEntity(pos) instanceof CannonMountBlockEntity mount)) {
-                continue;
-            }
-            CbcCannonHeadClassifier.Head head = CbcCannonMountStationFactory.mountedHead(mount);
-            if (head == null) {
-                continue;
-            }
-            livePositions.add(pos);
-            heads.put(pos, head);
-        }
-        List<CannonMountInfo> result = new ArrayList<>(livePositions.size());
-        for (int order = 0; order < livePositions.size(); order++) {
-            BlockPos pos = livePositions.get(order);
-            CbcCannonHeadClassifier.Head head = heads.get(pos);
+        var mounts = CbcCannonMountStationFactory.liveMounts(level, positions);
+        List<CannonMountInfo> result = new ArrayList<>(mounts.size());
+        for (int order = 0; order < mounts.size(); order++) {
+            var mount = mounts.get(order);
+            BlockPos pos = mount.block().getBlockPos();
+            CbcCannonHeadClassifier.Head head = mount.head();
             CannonMountInfo.Family family = CbcCannonMountStationFactory.infoFamily(head.family());
             FireAssignment assignment = CbcCannonMountStationFactory.effectiveAssignment(state, pos, family, order);
-            AimSource aimSource = CbcCannonMountStationFactory.effectiveAimSource(state, pos, family);
+            AimSource aimSource = mount.fixed() ? AimSource.FOLLOW_MOUSE
+                    : CbcCannonMountStationFactory.effectiveAimSource(state, pos, family);
             ItemStack filter = state == null ? ItemStack.EMPTY : state.cannonAmmoFilter(pos);
             ItemStack propellantFilter = state == null ? ItemStack.EMPTY : state.cannonPropellantFilter(pos);
             result.add(new CannonMountInfo(pos, family, head.materialId(), head.barrelLength(),
                     head.chamberCount(), head.muzzleCount(), head.breechCount(), head.recoilSpringCount(),
-                    head.breechKind(), head.autoLoadable(), assignment, filter, propellantFilter, aimSource));
+                    head.breechKind(), head.autoLoadable(), assignment, filter, propellantFilter, aimSource, mount.fixed()));
         }
         return List.copyOf(result);
     }
@@ -128,6 +110,7 @@ public final class CbcCannonMountCatalog {
      */
     public static AimSource cycleCannonAimSource(CannonMountInfo info, boolean forward) {
         Objects.requireNonNull(info, "info");
+        if (info.fixedMount()) return AimSource.FOLLOW_MOUSE;
         List<AimSource> allowed = AimSource.allowedFor(info.family());
         int index = allowed.indexOf(info.aimSource());
         if (index < 0) {
