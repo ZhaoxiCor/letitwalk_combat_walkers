@@ -22,7 +22,7 @@ import java.util.WeakHashMap;
 /** Shared per scan tick. No world, block entity or physics object is kept in the snapshot. */
 final class SubLevelGroups {
     record Group(Set<UUID> members, List<BlockPos> cores) {}
-    record Snapshot(long tick, Map<UUID, Group> byMember, Map<UUID, List<Group>> byPilot) {}
+    record Snapshot(long tick, Map<UUID, Group> byMember, List<Group> groups) {}
     private static final Map<ServerLevel, Snapshot> CACHE = new WeakHashMap<>();
 
     /** Reuse radar topology between sweeps, including after the launching walker goes offline. */
@@ -85,21 +85,7 @@ final class SubLevelGroups {
             group.members().add(id);
             group.cores().addAll(cores.getOrDefault(id, List.of()));
         }
-        // Keep untracked links in the topology, but visit only groups sent to this pilot on a sweep.
-        Map<UUID, List<Group>> byPilot = new HashMap<>();
-        Set<UUID> viewers = new HashSet<>();
-        for (Group group : groups.values()) {
-            viewers.clear();
-            for (UUID member : group.members()) {
-                if (container.getSubLevel(member) instanceof ServerSubLevel body) {
-                    viewers.addAll(body.getTrackingPlayers());
-                }
-            }
-            for (UUID viewer : viewers) {
-                byPilot.computeIfAbsent(viewer, ignored -> new ArrayList<>()).add(group);
-            }
-        }
-        return new Snapshot(level.getGameTime(), byMember, byPilot);
+        return new Snapshot(level.getGameTime(), byMember, List.copyOf(groups.values()));
     }
 
     private UUID root(UUID id) {

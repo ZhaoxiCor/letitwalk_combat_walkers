@@ -101,7 +101,8 @@ final class SubLevelRadar {
         updateOwn(core, index);
         Vec3 eye = pilot.getEyePosition();
         Vec3 look = pilot.getViewVector(1);
-        for (Group group : index.byPilot().getOrDefault(pilot.getUUID(), List.of())) {
+        // Share only the topology. Check live tracking on each member as we choose the contact.
+        for (Group group : index.groups()) {
             if (!Collections.disjoint(own, group.members())) continue;
             // A split follows the marked/locked member. On merge prefer the primary, then a reservation.
             Integer retained = null;
@@ -204,7 +205,8 @@ final class SubLevelRadar {
     }
 
     private static boolean tracked(ServerSubLevel body, ServerPlayer pilot) {
-        return !body.isRemoved() && body.getTrackingPlayers().contains(pilot.getUUID());
+        // Sable's SubLevelTrackingSystem stores the player's GameProfile ID.
+        return !body.isRemoved() && body.getTrackingPlayers().contains(pilot.getGameProfile().getId());
     }
 
     private static Identification identify(Group group, WalkerCoreBlockEntity core, ServerPlayer pilot,
