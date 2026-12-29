@@ -14,6 +14,7 @@ import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FireAssignment;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerWeaponState;
@@ -27,8 +28,10 @@ import com.mojang.authlib.GameProfile;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.demo.DemoWalkers;
 import dev.letitwalk.walker.WalkerAssembler;
+import dev.letitwalk.walker.LegRuntime;
 import dev.letitwalk.walker.WalkerTracker;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -1227,6 +1230,152 @@ public final class AutonomousRealMountGameTests {
                 seats[i].discard();
                 PilotAuthority.clearPlayer(riders[i].getUUID());
             }
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "chair_face_sublevels")
+    public static void seatedPilotMarkedFacesPowerHullArmAndLegSubLevels(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 152);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            ServerLevel level = start.level();
+            SubLevel hull = findWalker(h, start.pad());
+            WalkerCoreBlockEntity core = hull == null ? null : coreAt(level, hull);
+            if (hull == null || core == null || !(core instanceof CombatWalkerAccess access)) {
+                h.fail("assembled Sable walker/core missing for chair face sub-level test");
+                return;
+            }
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker to combat walker");
+                return;
+            }
+            SubLevelContainer container = SubLevelContainer.getContainer(level);
+            SubLevel arm = null;
+            SubLevel leg = null;
+            if (container != null) {
+                for (LegRuntime runtime : core.legs) {
+                    if (runtime == null || runtime.built == null || runtime.built.segments.isEmpty()) {
+                        continue;
+                    }
+                    SubLevel last = container.getSubLevel(
+                            runtime.built.segments.get(runtime.built.segments.size() - 1));
+                    if (last == null || last.isRemoved()) {
+                        continue;
+                    }
+                    if (runtime.arm && arm == null) {
+                        arm = last;
+                    } else if (!runtime.arm && leg == null) {
+                        leg = last;
+                    }
+                }
+            }
+            if (arm == null || leg == null) {
+                h.fail("walker has no arm/leg Sable sub-levels: arm=" + arm + " leg=" + leg);
+                return;
+            }
+
+            BlockPos chairPos = null;
+            for (int dx = -19; dx <= -15 && chairPos == null; dx++) {
+                for (int dz = -19; dz <= -15; dz++) {
+                    BlockPos candidate = start.pad().offset(dx, 1, dz);
+                    if (level.getBlockState(candidate).isAir()
+                            && Sable.HELPER.getContaining(level, candidate) == null) {
+                        chairPos = candidate.immutable();
+                        break;
+                    }
+                }
+            }
+            if (chairPos == null) {
+                h.fail("no free world cell beside the walker pad for the face sub-level test chair");
+                return;
+            }
+            level.setBlockAndUpdate(chairPos, ModRegistry.CONTROL_CHAIR.get().defaultBlockState());
+            if (!(level.getBlockEntity(chairPos) instanceof ControlChairBlockEntity chair)) {
+                h.fail("face sub-level test control chair block entity missing");
+                return;
+            }
+            chair.linkedWalker = core.walkerId();
+            chair.setChanged();
+            Vec3 center = Vec3.atCenterOf(chairPos);
+            TestSeat seat = new TestSeat(level);
+            seat.setChairPos(chairPos);
+            seat.setPos(center.x, center.y + ControlChairSeatEntity.SEAT_Y_OFFSET, center.z);
+            if (!level.addFreshEntity(seat)) {
+                h.fail("could not spawn face sub-level test seat");
+                return;
+            }
+            SeatedTestPlayer pilot = new SeatedTestPlayer(level,
+                    new GameProfile(UUID.randomUUID(), "face-sublevel-pilot"));
+            pilot.setPos(center.x, center.y, center.z);
+            if (!seat.mount(pilot) || PilotAuthority.requireSeatedPilot(level, pilot, chairPos) == null) {
+                h.fail("face sub-level test pilot could not board or was not authorized");
+                return;
+            }
+
+            SubLevel[] bodies = {hull, arm, leg};
+            String[] names = {"hull", "arm", "leg"};
+            BlockPos[] lamps = new BlockPos[bodies.length];
+            FaceRef[] faces = new FaceRef[bodies.length];
+            for (int i = 0; i < bodies.length; i++) {
+                BlockPos lampPos = WalkerEquipmentTestSupport.findFreeSegmentCell(level, bodies[i]);
+                if (lampPos == null) {
+                    h.fail("no free " + names[i] + " sub-level cell for a redstone lamp");
+                    return;
+                }
+                level.setBlock(lampPos, Blocks.REDSTONE_LAMP.defaultBlockState(), 3);
+                Direction markedFace = null;
+                for (Direction direction : Direction.values()) {
+                    BlockPos neighbor = lampPos.relative(direction);
+                    if (level.getBlockState(neighbor).isAir()
+                            && bodies[i].equals(Sable.HELPER.getContaining(level, neighbor))) {
+                        markedFace = direction;
+                        break;
+                    }
+                }
+                if (markedFace == null) {
+                    h.fail("no free marked face beside " + names[i] + " sub-level lamp at " + lampPos);
+                    return;
+                }
+                lamps[i] = lampPos.immutable();
+                faces[i] = new FaceRef(lampPos, markedFace);
+            }
+
+            if (!PilotAuthority.applyFaceActivation(pilot, chairPos, List.of(faces))) {
+                h.fail("seated pilot marked-face request for hull/arm/leg sub-levels was rejected");
+                return;
+            }
+            for (int i = 0; i < bodies.length; i++) {
+                BlockPos source = lamps[i].relative(faces[i].face());
+                int signal = level.getSignal(source, faces[i].face());
+                if (signal != 15 || !level.hasNeighborSignal(lamps[i])
+                        || !level.getBlockState(lamps[i]).getValue(BlockStateProperties.LIT)) {
+                    h.fail("marked face on " + names[i] + " sub-level did not power its lamp: signal="
+                            + signal + " neighborSignal=" + level.hasNeighborSignal(lamps[i])
+                            + " lit=" + level.getBlockState(lamps[i]).getValue(BlockStateProperties.LIT)
+                            + " lamp=" + lamps[i] + " face=" + faces[i].face());
+                    return;
+                }
+            }
+
+            if (!PilotAuthority.applyFaceActivation(pilot, chairPos, List.of())) {
+                h.fail("seated pilot could not release hull/arm/leg marked-face outputs");
+                return;
+            }
+            for (int i = 0; i < bodies.length; i++) {
+                BlockPos source = lamps[i].relative(faces[i].face());
+                if (level.getSignal(source, faces[i].face()) != 0 || level.hasNeighborSignal(lamps[i])) {
+                    h.fail("marked face on " + names[i] + " sub-level stayed powered after release");
+                    return;
+                }
+            }
+
+            PilotAuthority.clearPlayer(pilot.getUUID());
+            seat.unmount(pilot);
+            seat.discard();
             h.succeed();
         });
     }

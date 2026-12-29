@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "letitwalk_combat_walkers:block/health_equipment/large_shield_recharger"
+  }
+}

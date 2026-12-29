@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+    },
+    "facing=east": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+    },
+    "facing=south": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+    },
+    "facing=west": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+    }
+  }
+}

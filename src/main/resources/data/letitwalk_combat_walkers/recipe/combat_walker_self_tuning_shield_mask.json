@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " K ",
+    "LDL",
+    " P "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "L": {
+      "item": "minecraft:lapis_block"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:combat_walker_self_tuning_shield_mask",
+    "count": 1
+  }
+}

@@ -10,6 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,14 +42,22 @@ public final class WalkerWeaponState {
     private static final String TAG_FIRE_COOLDOWN = "FireCooldown";
     private static final String TAG_RELOAD_TICKS = "ReloadTicks";
     private static final String TAG_RADAR_MODE = "RadarMode";
+    private static final String TAG_MINER_FILTERS = "MinerFilters";
+    private static final String TAG_MINER_SLOT = "Slot";
+    private static final String TAG_MINER_ITEMS = "Filters";
+    private static final String TAG_MINER_INDEX = "Index";
+    private static final String TAG_MINER_ITEM = "Item";
 
     private final Map<BlockPos, HandEntry> hands = new LinkedHashMap<>();
     private final Map<BlockPos, MountedEntry> mounted = new LinkedHashMap<>();
     private final Map<BlockPos, CannonEntry> cannons = new LinkedHashMap<>();
+    private final Map<WalkerEquipmentSlot, List<ItemStack>> minerFilters =
+            new EnumMap<>(WalkerEquipmentSlot.class);
     @Nullable
     private BlockPos proxyPos;
     private RadarMode radarMode = RadarMode.DEFAULT_MODE;
     private long cannonConfigRevision;
+    private long minerConfigRevision;
 
     /**
      * Result of replacing a hand weapon or ammo mark. Whenever live rounds
@@ -371,7 +380,82 @@ public final class WalkerWeaponState {
 
     public boolean isEmpty() {
         return hands.isEmpty() && mounted.isEmpty() && cannons.isEmpty() && proxyPos == null
-                && radarMode == RadarMode.DEFAULT_MODE;
+                && radarMode == RadarMode.DEFAULT_MODE && minerFilters.isEmpty();
+    }
+
+    /**
+     * Padded immutable view of one miner's ghost item filters: always exactly
+     * {@link WalkerEquipmentSlot#filterSlotCount()} entries, each a single
+     * item or {@link ItemStack#EMPTY}. Non-miner slots return an empty list.
+     */
+    public List<ItemStack> minerFilters(WalkerEquipmentSlot slot) {
+        if (slot == null || !slot.isMiner()) {
+            return List.of();
+        }
+        List<ItemStack> stored = minerFilters.get(slot);
+        List<ItemStack> padded = new ArrayList<>(slot.filterSlotCount());
+        for (int i = 0; i < slot.filterSlotCount(); i++) {
+            padded.add(stored != null && i < stored.size() ? single(stored.get(i)) : ItemStack.EMPTY);
+        }
+        return List.copyOf(padded);
+    }
+
+    public ItemStack minerFilter(WalkerEquipmentSlot slot, int index) {
+        if (slot == null || !slot.isMiner() || index < 0 || index >= slot.filterSlotCount()) {
+            return ItemStack.EMPTY;
+        }
+        return minerFilters(slot).get(index).copy();
+    }
+
+    /**
+     * Stores or clears one ghost miner filter. Any non-empty stack is reduced
+     * to a single-item copy (the given count is ignored and the supplied stack
+     * is never retained). Empty filter slots never participate in matching.
+     *
+     * @return whether the stored configuration changed
+     */
+    public boolean setMinerFilter(WalkerEquipmentSlot slot, int index, ItemStack stack) {
+        if (slot == null || !slot.isMiner() || index < 0 || index >= slot.filterSlotCount()) {
+            return false;
+        }
+        ItemStack next = single(stack);
+        List<ItemStack> padded = new ArrayList<>(minerFilters(slot));
+        if (ItemStack.matches(padded.get(index), next)) {
+            return false;
+        }
+        padded.set(index, next);
+        if (WalkerMinerRules.hasAnyFilter(padded)) {
+            minerFilters.put(slot, List.copyOf(padded));
+        } else {
+            minerFilters.remove(slot);
+        }
+        minerConfigRevision++;
+        return true;
+    }
+
+    /**
+     * Drops every saved mining filter of one miner slot when its physical
+     * block is destroyed or removed. The next installed miner starts with
+     * empty filters. Returns whether the saved data changed; the revision is
+     * bumped so any running miner drops its current target and progress.
+     */
+    public boolean clearMinerFilters(WalkerEquipmentSlot slot) {
+        if (slot == null || !slot.isMiner()) {
+            return false;
+        }
+        if (minerFilters.remove(slot) == null) {
+            return false;
+        }
+        minerConfigRevision++;
+        return true;
+    }
+
+    /**
+     * Transient revision bumped whenever a miner filter changes. Miners watch
+     * it to drop current targets/progress and rescan with the new filter set.
+     */
+    public long minerConfigRevision() {
+        return minerConfigRevision;
     }
 
     @Nullable
@@ -452,6 +536,26 @@ public final class WalkerWeaponState {
         return getOrCreateHand(pos).replaceAmmoFilter(stack);
     }
 
+    /**
+     * Drops the saved ammo-filter mark of one hand whose physical block has
+     * been destroyed or removed. Live rounds and the gripped weapon stay in
+     * the entry so the existing refund/recovery path can still return them;
+     * an entry with nothing left to recover is removed completely. Returns
+     * whether the saved data changed.
+     */
+    public boolean clearHandAmmoFilter(BlockPos pos) {
+        HandEntry entry = hands.get(pos);
+        if (entry == null || entry.ammoFilter.isEmpty()) {
+            return false;
+        }
+        entry.ammoFilter = ItemStack.EMPTY;
+        if (entry.weapon.isEmpty() && entry.ammoBuffer.isEmpty()
+                && entry.magazine == 0 && entry.reloadTicks == 0) {
+            hands.remove(pos);
+        }
+        return true;
+    }
+
     /** Take the real contents once. Neither the ammo filter nor the hand's render copy is inventory. */
     List<ItemStack> takeHandContents(BlockPos pos) {
         HandEntry entry = hands.get(pos);
@@ -492,6 +596,21 @@ public final class WalkerWeaponState {
 
     public boolean setMountedAmmoBuffer(BlockPos pos, ItemStack stack) {
         return getOrCreateMounted(pos).setAmmoBuffer(stack);
+    }
+
+    /** Removes every saved setting (binding, aim source, both filters) of one cannon mount. */
+    public boolean clearCannonConfig(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        if (cannons.remove(pos) == null) {
+            return false;
+        }
+        cannonConfigRevision++;
+        return true;
+    }
+
+    /** Plot-local positions that currently have saved cannon configuration. */
+    public List<BlockPos> cannonPositions() {
+        return List.copyOf(cannons.keySet());
     }
 
     /**
@@ -747,6 +866,30 @@ public final class WalkerWeaponState {
             cannonList.add(tag);
         }
         root.put(TAG_CANNONS, cannonList);
+        ListTag minerList = new ListTag();
+        for (Map.Entry<WalkerEquipmentSlot, List<ItemStack>> entry : minerFilters.entrySet()) {
+            WalkerEquipmentSlot slot = entry.getKey();
+            List<ItemStack> filters = minerFilters(slot);
+            ListTag items = new ListTag();
+            for (int i = 0; i < filters.size(); i++) {
+                ItemStack filter = filters.get(i);
+                if (filter.isEmpty()) {
+                    continue;
+                }
+                CompoundTag itemTag = new CompoundTag();
+                itemTag.putInt(TAG_MINER_INDEX, i);
+                putStack(itemTag, TAG_MINER_ITEM, filter, registries);
+                items.add(itemTag);
+            }
+            if (items.isEmpty()) {
+                continue;
+            }
+            CompoundTag minerTag = new CompoundTag();
+            minerTag.putString(TAG_MINER_SLOT, slot.serializedName());
+            minerTag.put(TAG_MINER_ITEMS, items);
+            minerList.add(minerTag);
+        }
+        root.put(TAG_MINER_FILTERS, minerList);
         return root;
     }
 
@@ -833,6 +976,34 @@ public final class WalkerWeaponState {
             entry.ammoFilter = filter;
             entry.propellantFilter = propellantFilter;
             state.cannons.put(pos, entry);
+        }
+        // Sparse miner ghost filters. Unknown slots, out-of-range indexes and
+        // empty items are ignored; the padded live view always has exactly the
+        // slot's declared filter capacity. Loading never advances the transient
+        // revision, so a running miner sees a stable baseline after reload.
+        ListTag minerList = root.getList(TAG_MINER_FILTERS, Tag.TAG_COMPOUND);
+        for (int i = 0; i < minerList.size(); i++) {
+            CompoundTag minerTag = minerList.getCompound(i);
+            WalkerEquipmentSlot slot = WalkerEquipmentSlot.byName(minerTag.getString(TAG_MINER_SLOT));
+            if (slot == null || !slot.isMiner()) {
+                continue;
+            }
+            List<ItemStack> padded = new ArrayList<>(slot.filterSlotCount());
+            for (int j = 0; j < slot.filterSlotCount(); j++) {
+                padded.add(ItemStack.EMPTY);
+            }
+            ListTag items = minerTag.getList(TAG_MINER_ITEMS, Tag.TAG_COMPOUND);
+            for (int j = 0; j < items.size(); j++) {
+                CompoundTag itemTag = items.getCompound(j);
+                int index = itemTag.getInt(TAG_MINER_INDEX);
+                if (index < 0 || index >= padded.size()) {
+                    continue;
+                }
+                padded.set(index, single(readStack(itemTag, TAG_MINER_ITEM, registries)));
+            }
+            if (WalkerMinerRules.hasAnyFilter(padded)) {
+                state.minerFilters.put(slot, List.copyOf(padded));
+            }
         }
         return state;
     }

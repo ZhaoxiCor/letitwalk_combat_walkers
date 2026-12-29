@@ -61,6 +61,11 @@ public final class ArmamentStations {
         return CbcCannonMountRegistry.revision(level);
     }
 
+    /** Whether a live CBC cannon mount block entity still exists at this plot-local position. */
+    public static boolean isLiveCannonMountAt(ServerLevel level, net.minecraft.core.BlockPos pos) {
+        return CbcCannonMountCatalog.isLiveMountAt(level, pos);
+    }
+
     /** Drops cached mount lifecycle state when the server stops. */
     public static void clearMountedRegistry() {
         CbcCannonMountRegistry.clearAll();

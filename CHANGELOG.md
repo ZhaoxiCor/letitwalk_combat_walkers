@@ -1,5 +1,95 @@
 # Changelog
 
+## 0.0.63 — 控制椅标记面红石控制支持肢体子层（候选版）
+
+- **根因**：`FaceActivationPayload.isValidWalkerFace` 只允许船体子层或 `SubLevelHelper.getConnectedChain(hull)` 内的子层。手臂、手部与腿是 Let It Walk 通过运动学肢体链驱动的独立 Sable 子层，不在 Sable 的连接依赖链中，因此标记在手臂/腿部方块面上的红石输出请求在服务端被过滤，按住“标记面”键对肢体上的红石装置无效。
+- **修复**：`isValidWalkerFace` 在原有 Sable 连接链判断之外，接受 `WalkerWeaponSystem.isOwnWalkerBlock(core, level, pos)` 判定的本步行机所属全部子层（船体与所有 `leg.built.segments` 肢体段：手臂、手部、腿、足）。仍需方块位于已加载的 Sable 子层内且非空气；其他步行机、世界方块或其他结构不生效。信号按标记面所在子层的 plot 坐标记录并通知同子层相邻方块，因此手部/手臂/腿上的红石灯、红石粉、中继器、采矿器等均能按标记面收到 15 级弱信号。
+- **测试**：新增真实 Sable 步行机 GameTest `seatedPilotMarkedFacesPowerHullArmAndLegSubLevels`（`AutonomousRealMountGameTests`）：真实装配并转换步行机，放置真实控制椅与座位、由 `SeatedTestPlayer` 就座，在船体、手臂末端段、腿末端段三个子层各放一盏红石灯并标记其相邻面；`PilotAuthority.applyFaceActivation` 后三处 `getSignal` 均为 15、`hasNeighborSignal` 为真且红石灯 `LIT` 为真；空列表释放后三处均断电。另已确认真实装配下 Sable `getConnectedChain(hull)` 不包含手臂/腿子层，旧校验必然拒绝这些标记面。JUnit `35/35`；完整 GameTest `159/159`（47.27 s）。
+
+## 0.0.62 — 采矿器红石触发恢复为仅同子层（候选版）
+
+- **回退外部红石供电**：`WalkerMinerRuntime.tickMiner` 的通电判定恢复为仅 `server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos)`（采矿器所在 Sable 子层 plot 坐标的六个相邻面）；删除 `hasWorldNeighborSignal`（不再检查采矿器逻辑世界位置所在格及其主世界相邻格）。放在主世界或步行机其他子层、即使紧贴采矿器可见位置的红石块/拉杆也不再触发采矿器。
+- **保留项**：0.0.61 的主世界坐标回退（`logicalCenter` 在方块无所属子层时直接返回主世界坐标）与限频诊断日志保留；日志字段由 `plotPower`/`worldPower` 简化为单一 `powered=<bool>`（仅同子层红石），其余字段不变：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) powered=<bool> filters=[<物品>] targets=<n> active=<bool>`。
+- **测试**：`armMountedMinersMineWorldTargets` 改为两阶段：先在两臂采矿器可见位置旁的主世界放置红石块供电 60 tick，断言两个目标均未被挖、电量不变；移除主世界红石块并在各自手臂子层内放置红石块后，两者均成功挖掉目标并合计耗电 0.3。JUnit `35/35`；完整 GameTest `158/158`（39.60 s）。
+
+## 0.0.61 — 采矿器供电与主世界坐标回退加固（候选版）
+
+- **主世界放置回退**：`WalkerMinerRuntime.logicalCenter` 在 `Sable.HELPER.getContaining(level, minerPos)` 返回空时直接返回方块自身的世界坐标，不再用船体子层姿态变换主世界坐标（0.0.60 的船体回退会把已处于主世界的采矿器坐标再次变换到错误位置）。
+- **双空间红石供电**：采矿器通电判定 = 原 `level.hasNeighborSignal(minerPos)`（同子层相邻面） **或** `hasWorldNeighborSignal(server, origin)`（采矿器逻辑世界位置所在格及其六个相邻主世界格中是否存在给该格供能的红石源）。覆盖红石源放在步行机外部紧贴采矿器可见位置、或放在另一个子层的场景；同子层内红石块供电保持原有行为。
+- **现场诊断日志**：`WalkerMinerRuntime` 在每次状态变化时输出 INFO 日志（同一矿机最多每秒一条）：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) plotPower=<bool> worldPower=<bool> filters=[<物品>] targets=<n> active=<bool>`。用于判断是未通电、过滤为空/不匹配、所属子层/原点换算异常还是扫描不到目标。
+- **测试**：`armMountedMinersMineWorldTargets` 扩展为两臂分别覆盖同子层红石供电（采矿激光器）与主世界外部红石供电（露天采矿器），并断言该处手臂子层与船体姿态结果不同。JUnit `35/35`；完整 GameTest `158/158`（45.13 s）。
+
+## 0.0.60 — 装甲维修器启动扣电与手臂采矿器定位修复（候选版）
+
+- **装甲维修器启动即扣电**：`WalkerHealthEquipment.tick` 中三种装甲维修器改为在通电且空闲时先支付整轮电量（2 / 4 / 7），支付成功才进入 40 tick 冷却；冷却结束时回复对应装甲（+2 / +5 / +10，按上限裁剪），已扣电的循环不再依赖红石信号。冷却结束若仍通电且电量足够下一轮，则立即再次扣电并开始下一轮冷却，否则待机并在下次通电时重试。启动时电量不足不启动冷却、不部分扣电、不回复。满装甲仍按原规则预付整轮电量并完成循环；已损毁步行机不扣电也不回复。
+- **手臂/手部采矿器无法挖矿的根因修复**：`WalkerMinerRuntime.logicalCenter` 原先把采矿器的 plot 坐标用核心船体子层的 `logicalPose()` 换算为世界坐标；手臂与手部是独立的 Sable 子层，plot 坐标系不同，导致装在手臂末端的采矿器扫描圈偏离实际方块位置，任何目标都找不到，因而不挖、不耗电。现改为取 `Sable.HELPER.getContaining(level, minerPos)` 返回的实际所属子层姿态进行换算，子层缺失时回退船体姿态或原始坐标。船体安装、过滤、耗电、输出与断电暂停等既有行为不变。
+- **测试**：`WalkerHealthEquipmentTest` 与 `WalkerHealthEquipmentGameTests` 更新为启动预付语义（启动即扣电、冷却中不重复扣、断电仍完成回复、下一轮需要通电并再次预付、电量不足不启动冷却）。`WalkerMinerGameTests` 新增真实 Sable 步行机测试 `armMountedMinersMineWorldTargets`：在两条手臂末端子层分别放置采矿激光器与露天采矿器，经 onPlace 生产钩子绑定、同子层红石供电、过滤远古残骸/钻石矿，成功破坏对应主世界方块并扣除 0.2+0.1 电量；并断言该处手臂子层与船体姿态换算结果不同（旧逻辑必然扫描错位）。JUnit `35/35`；完整 GameTest `158/158`。
+- **文档与提示**：更新中英文装甲维修器悬浮提示与玩家说明中的扣电/结算时机；补充采矿器按所在子层换算世界位置的规则。
+
+## 0.0.59 — 镗头采矿手碎岩轮上限 3 个（候选版）
+
+- **碎岩轮计数上限**：`WalkerMiningRules.MAX_WHEELS` 从 32 改为 3，`findWheelMounts` 在同一手臂末端结构段只收集前 3 个碎岩轮；超出的轮子不计入转速质量、不加入采样区，也不参与旋转同步。质量系数对超过 3 的数量按 3 封顶（`massFactor`），后续调用传入更多轮数也按 3 个计算。
+- **挖掘速度**：上限 64 RPM 不变；1 / 2 / 3 个轮的质量系数为 1.0 / 1.5 / 2.0，空转每 tick 升速 3.2 / 2.133 / 1.6 RPM，升满约 20 / 30 / 40 tick；断电降速为升速的 2 倍。满速破坏速度仍为 `clamp(64 × 倍率 / 100, 0.01, 16) ÷ max(采样区有效方块数 / 50, 1)`，倍率 5 / 10 / 100 对应普通 / 有效 / 超有效标签。
+- **可挖硬度**：没有硬度上限，也没有工具等级门槛；只要不是液体/空气、硬度不为 `-1`、不属于 Create 的不可破坏标签且具有碰撞箱即可挖，实际耗时按 Offroad 的 `进度 += 速度 / 硬度`、进度达到 10 破坏结算，硬度越高越慢。
+- **验证**：新增 2 / 3 轮升速与超出轮数封顶断言、`MAX_WHEELS == 3` 断言。
+
+## 0.0.58 — 移除方块时清理过滤配置（候选版）
+
+- **手部武器弹药过滤**：手部方块被破坏或移除时，`WalkerHandBlock.onRemove` 立即清除核心 `WalkerWeaponState` 中该手位的 `AmmoFilter` 标记，并调用 `setChanged()` 标记核心保存。准星/实弹退回逻辑不变：玩家拆除时仍由 `onDestroyedByPlayer` 通过原有 `WalkerWeaponRefund` 退回武器、弹匣实弹与缓冲弹药；非玩家拆除时这些实物数据继续保留到原有恢复路径取回，只有过滤标记被移除，条目清空时整个手位条目一并删除。
+- **CBC 炮座**：炮座方块被移除（`CannonMountBlockEntityMixin` 的 `remove` 钩子）或火炮被拆解（`disassemble` 钩子，包括扳手拆炮和方块破坏触发的原生拆解）时，移除核心 `WalkerWeaponState.Cannons` 中该炮位的整条配置（触发方式、瞄准来源、弹药过滤、发射药过滤），并递增 `cannonConfigRevision` 以通知协调器刷新站点。只清除该坐标，其他炮座不受影响；同位置之后装上的新炮不会继承旧配置。未加载区块不会触发 `remove` 钩子，因此重新加载世界不会误删。
+- **采矿器挖掘过滤**：采矿器方块 `onRemove` 走 `WalkerEquipmentRules.unbindRemoved`，除清除安装位置外还清除 `MinerFilters` 中该槽位的全部过滤数据并递增 `minerConfigRevision`，正在运行的采矿器随即丢弃目标与进度；重新安装的采矿器从空过滤开始（`bindPlaced` 也会清理旧存档遗留的同槽过滤）。只清除被移除的槽位，其他已安装采矿器（如激光器）的过滤保持不变；`resolve` 会清理无安装位置且未加载的孤立过滤数据，但区块暂时未加载的已安装采矿器不会丢失过滤。
+- **回退校验与边界**：`ArmamentCoordinator.tick` 对真实 Sable 步行机调用 `WalkerWeaponConfigCleanup.pruneMissing`：仅在位置已加载且该处已不是手部方块 / 存活的 CBC 炮座方块实体时清理对应配置，覆盖绕过方块钩子的结构编辑；合成测试用无 Sable 船体的核心不参与此回退，避免误删测试数据。
+- **测试与验证**：`WalkerMinerGameTests` 更新为：移除露天采矿器后仅其 9 槽过滤从状态与 `MinerFilters` NBT 消失、采矿激光器过滤保留，重新安装后过滤为空；再次配置后验证核心 NBT 往返，并在两件都移除后确认 `MinerFilters` 为空。`WalkerHandGameTests` 在真实 Sable 步行机上验证移除手部方块后核心 `cbwWeaponState.Hands` 中该手位不含 `AmmoFilter` 且武器与缓冲弹药仍保留。`MountedCannonSableGameTests` 在真实 Sable 步行机上验证拆炮后与移除炮座方块后 `Cannons` 中该炮位配置被清除。JUnit `35/35`；清空测试世界后的完整 GameTest `157/157`（21.14 s）。
+
+## 0.0.57 — 红石触发采矿激光器与露天采矿器（候选版）
+
+- **两种采矿器方块装备**：新增 `combat_walker_mining_laser`（采矿激光器）与 `combat_walker_surface_miner`（露天采矿器），均为只能安装在已转换战斗步行机结构上的独立 `WalkerEquipmentSlot` 方块，每台每种最多一个；带独立 16×16 像素贴图、方块/物品模型、方块状态、掉落表、镐标签、创造标签、有序合成配方、中英文名称与悬浮提示。原始负载合计 `7 CPU / 14 PG`，仍由 `ArmamentCoordinator` 先于武器站预约。
+- **数值表**：
+
+  | 装备 | CPU | PG | 每次成功挖掘耗电 | 射程 | 过滤槽 | 最多同时挖掘 | 挖掘速度 | 挖掘等级 | 激光颜色 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---|---|
+  | 采矿激光器 | 2 | 4 | 0.2 | 32 格 | 3 | 1 个方块 | 8（钻石工具级） | 可采远古残骸（钻石级） | 黄色 |
+  | 露天采矿器 | 5 | 10 | 0.1 | 16 格 | 9 | 4 个方块 | 6（铁工具级） | 可采远古残骸（钻石级） | 蓝色 |
+
+- **过滤槽与武器代理器 UI**：武器代理器末尾新增“采矿器过滤槽”区域，仅列出已安装的采矿器，分别提供 3 / 9 个幽灵过滤槽。左键用光标物品设置、右键或空手清空，不消耗物品；空槽不参与匹配，全部为空时不扫描也不挖掘。过滤物品同时匹配方块自身物品或其正常掉落物，便于直接放入钻石、远古残骸等产物设置采矿目标。原有 0..63 槽位索引不变，新增 64..66（激光）与 67..75（露天采矿器），总槽数 76。过滤槽内容以稀疏格式保存在 `WalkerWeaponState` 的 `MinerFilters` NBT，重载与拆装后保留；`MinerProxyLayoutPayload` 与打开菜单缓冲区尾部同步采矿器列表，兼容无尾部旧缓冲区。
+- **采矿运行时**：`WalkerMinerRuntime` 在核心 tick 中运行，使用 `level.hasNeighborSignal` 检测采矿器方块六个相邻面的红石信号。按球形射程、距离与坐标排序选择最近的匹配方块，最多维持槽位规定的并发数；进度采用原版硬度公式 `toolSpeed / hardness / 30`，两件均以钻石工具判断采集等级，可采远古残骸与黑曜石。仅在方块实际被破坏时扣除整笔电量：电量不足不扣电、不破坏、不丢进度并逐 tick 重试；断电暂停进度并立即熄灭激光，恢复供电后继续有效目标。过滤配置变化会重置目标与进度；拆除方块、核心卸载或损毁会释放全部运行时状态。
+- **产物输出与容错**：每个掉落物优先分配到武器代理器六个相邻面的容器，支持跨容器、跨槽位装入余量；容器满、部分满、代理器缺失或无容器时，未装入的余量通过 `Block.popResource` 掉落在被挖方块的原位置。不会把物品吞掉，也不会改掉落到代理器位置。
+- **激光同步与渲染**：新增 `CombatWalkerMinerLaserPayload`，服务端在工作时向 96 格内的同维度玩家同步采矿器世界坐标原点、颜色（黄/蓝）与最多 4 个目标方块；客户端 `CombatWalkerMinerVisuals` / `CombatWalkerMinerRenderer` 在世界空间绘制亮芯 + 四条平行边线的激光，5 tick 未刷新自动过期，断电/失效立即清空。原点随 Sable 逻辑姿态每 tick 更新，步行机移动时激光跟随并重新校验射程。
+- **验证**：新增 `WalkerMinerTest` 3 项 JUnit（数值表/负载、硬度进度与远古残骸 tick 数/可采等级、射程边界），JUnit 总计 `35/35`。新增 `WalkerMinerGameTests` 3 项 GameTest（方块注册与绑定/重复不叠负载/非步行机拒绝/7 CPU+14 PG/过滤槽菜单设置清空与拆装隐藏恢复/核心与过滤 NBT 往返/网络载荷与打开缓冲区/客户端槽位重排；采矿激光器空过滤不挖、远古残骸 112.5 tick 与 0.2 耗电、断电暂停续挖、0.1 电量不足原子失败与补电完成；露天采矿器 4 并发与 150 tick 速度、第 5 个接续、满箱与无容器原方块位置掉落、0.1 耗电）。完整 GameTest `157/157`（21.69 s）。
+- **配方**：两件均为有序合成，薄板（`klaxium_sheet`）在上、驾驶控制件（`pilot_controls`）在下；采矿激光器为红石块分列左右、红石灯居中；露天采矿器为红石块分列左右、钻石镐居中。
+- **边界**：未添加音效、粒子、采矿器专用 HUD 进度、无线红石直连或专用配置键位；目标仅扫描已加载区块，过滤只比较物品类型而不比较 NBT/组件；贴图、过滤槽界面排版与激光观感仍需实机确认。
+
+## 0.0.56 — 护盾/装甲减伤增幅方块装备（候选版）
+
+- **两种红石触发增幅器**：`combat_walker_adaptive_shield_amplifier`（自适应护盾增强器，CPU 2 / PG 1）开启时消耗 2 电量，使护盾受到的伤害降低 25%，持续 5 秒（100 tick）；`combat_walker_reactive_armor_amplifier`（反应式装甲增强器，CPU 1 / PG 1）开启时消耗 2 电量，使装甲受到的伤害降低 25%，持续 5 秒（100 tick）。
+- **两种持续生效增幅器**：`combat_walker_self_tuning_shield_mask`（自调谐护盾遮罩，CPU 2 / PG 1）使护盾受到的伤害降低 10%；`combat_walker_voltage_nanofilm`（电压式纳米薄膜，CPU 1 / PG 1）使装甲受到的伤害降低 10%。两者无需红石信号、电量或冷却，只要方块仍物理安装在当前步行机上即生效。
+- **红石周期规则**：红石增幅器在空闲且相邻面有红石信号时立即支付 2 电量并开启 100 tick 减伤窗口（与既有的“红石开启新循环、计时独立推进”语义一致）。窗口期间断电不会结束或缩短增益，也不影响已支付的这一轮；高频通断或重新通电不会提前再次扣电触发。窗口结束时若仍通电且电量足够，立即再支付 2 电量开启下一轮；若已断电则回到待机，重新通电后再开启。电量不足时不扣电、不获得增益，通电时下一 tick 重试。
+- **减伤与乘算**：`WalkerDamageReduction` 按当前物理安装的增幅器计算护盾/装甲伤害倍率；红石增幅器只在其增益计时（`WalkerEquipmentState.cooldownTicks`）大于 0 时生效，常驻增幅器安装即生效。同类减伤乘算叠加：红石型 -25% 与常驻型 -10% 同时生效时倍率为 `0.75 × 0.90 = 0.675`（总减伤 32.5%），不是 35%。`CombatWalkerState.hurt(amount, shieldMultiplier, armorMultiplier)` 先对进入护盾层的伤害应用护盾倍率，溢出部分再应用装甲倍率后扣除装甲；护盾为 0 时装甲倍率直接作用于整次伤害；单参数 `hurt(amount)` 保持原行为。`WalkerCoreBlockEntityMixin.damageCombatWalker` 已接入该路径，覆盖爆炸、弹丸与近战。
+- **方块、负载与持久化**：四件均为独立装备槽，只能安装在已转换的战斗步行机结构上，每台每种最多一个；重复放置被拒绝且不叠加负载；带独立 16×16 贴图、方块状态/模型、物品模型、掉落表、镐标签、创造标签、合成配方、中英文名称与悬浮提示。仅四种增幅器原始负载合计 6 CPU / 4 PG，仍由协调器先于武器站预约。红石增幅器的 100 tick 计时复用 `WalkerEquipmentState` 的按槽位存储与核心 NBT 持久化；拆除或替换方块清除对应计时并立即移除减伤。既有 8 个槽位的 NBT 键不变。
+- **配方**：四件均为有序合成，薄板（`klaxium_sheet`）在上、驾驶控制件（`pilot_controls`）在下；自适应护盾增强器为红石块分列左右、钻石居中；反应式装甲增强器为红石块分列左右、铁锭居中；自调谐护盾遮罩为青金石块分列左右、钻石居中；电压式纳米薄膜为铜块分列左右、铁锭居中。
+- **验证**：新增 `WalkerDamageAmplifierTest` 8 项 JUnit（数值表、红石护盾/装甲 100 tick 周期与断电续行、续费与待机、电量不足原子失败、被动常驻、乘算、分池承伤与溢出裁剪、NBT 持久化/拆除清除），JUnit 总计 `32/32`。新增 `WalkerAmplifierGameTests` 3 项 GameTest（四件绑定/重复不叠负载/非步行机拒绝/6 CPU+4 PG/核心 NBT 往返/逐件释放；真实红石驱动护盾增幅器及断电保护、窗口末 tick、通电续费、断电结束；真实 `damageCombatWalker` 乘算 0.675、溢出装甲与窗口失效后的被动 10%）。完整 GameTest `154/154`（21.62 s）。
+- **边界**：未添加减伤状态的客户端 HUD 倒计时、音效/粒子或无线红石频道直连；增幅器不改变原有环境伤害免疫规则。贴图与游戏内观感仍需实机确认。
+
+## 0.0.55 — 红石驱动的护盾回充与装甲维修方块装备（候选版）
+
+- **六种方块装备**：新增 `combat_walker_small_shield_recharger`（小型护盾回充增量器）、`combat_walker_medium_shield_recharger`（中型护盾回充增量器）、`combat_walker_large_shield_recharger`（大型护盾回充增量器）、`combat_walker_small_armor_repairer`（小型装甲维修器）、`combat_walker_medium_armor_repairer`（中型装甲维修器）、`combat_walker_large_armor_repairer`（大型装甲维修器）。六件都是独立的 `WalkerEquipmentSlot`，只能安装在已转换的战斗步行机结构上，每台每种最多一个；重复放置被拒绝且不叠加负载；均为完整方块物品，带独立 16×16 像素贴图、模型/方块状态、掉落表、镐标签、创造标签与中英文名称/悬浮提示。
+- **数值表**：
+
+  | 装备 | CPU | PG | 每轮耗电 | 每轮回复 | 冷却 |
+  |---|---:|---:|---:|---:|---:|
+  | 小型护盾回充增量器 | 5 | 2 | 2 | 护盾 +2 | 40 tick（2 秒） |
+  | 中型护盾回充增量器 | 10 | 4 | 4 | 护盾 +5 | 40 tick（2 秒） |
+  | 大型护盾回充增量器 | 15 | 6 | 7 | 护盾 +10 | 40 tick（2 秒） |
+  | 小型装甲维修器 | 2 | 5 | 2 | 装甲 +2 | 40 tick（2 秒） |
+  | 中型装甲维修器 | 4 | 10 | 4 | 装甲 +5 | 40 tick（2 秒） |
+  | 大型装甲维修器 | 6 | 15 | 7 | 装甲 +10 | 40 tick（2 秒） |
+
+- **红石与循环规则（修订）**：`WalkerHealthEquipmentRuntime` 每服务端 tick 对已安装且位置有效的六种方块读取 `level.hasNeighborSignal(pos)`。红石只决定是否开启新循环，冷却回合每 tick 独立推进：护盾回充增量器在冷却就绪且通电时立即消耗电量、回复护盾并进入 40 tick 冷却；冷却归零时只有仍通电才开启下一轮，否则保持待机。装甲维修器在空闲且通电时进入 40 tick 冷却，冷却结束的那一 tick 无论红石是否仍亮都照常完成本轮耗电与装甲维修；若当时已断电则回到待机，不开启下一轮，只有通电时才直接开始下一轮冷却。断电或高频重新通电不会重置/缩短冷却，也不会取消已进入蓄力的这一轮装甲维修。**护盾或装甲已满时仍支付整轮电量并进入/完成冷却循环，溢出回复量裁剪到上限**；电量不足时不回复、不扣电、不产生部分效果（通电的护盾下一 tick 重试，通电的装甲下一轮冷却结束时重试）；已损毁步行机不会复活或恢复。耗电使用既有 `CombatWalkerState.capacitance`，回复/耗电只在同一次结算中同时发生。
+- **负载与持久化**：`WalkerEquipmentSlot` 现在按槽位保存 CPU、PG、耗电、回复量和效果类型，`loadRequirement()` 为唯一来源；`WalkerEquipmentRules.Snapshot` 改为覆盖全部八个装备槽位的不可变位置映射并按已解析槽位求和，`ArmamentCoordinator` 继续先预约装备负载再准入武器站（六种全装为 42 CPU / 42 PG；仅装备无武器时也会创建空武器状态占位）。`WalkerEquipmentState` 以各槽位稳定的位置键/冷却键保存到核心 `cbwEquipmentState`，旧雷达与辅锁位置键不变；拆除或替换某方块只清除该槽位位置与冷却并释放其负载。`WalkerCoreBlockEntityMixin` 在协调器 tick 后调用装备运行器，并在属性同步判断中加入装甲变化。
+- **测试与夹具**：新增 `WalkerHealthEquipmentTest` 9 项 JUnit，覆盖六件数值、护盾/装甲各自周期与精确 40 tick 间隔、满值仍耗电并进入/继续冷却、电量不足原子失败、裁剪、损毁、断电不重置冷却且装甲完成本轮维修、高频通断电不缩短冷却/不重置蓄力、八槽位位置+冷却 NBT 往返与移除清理；JUnit 总计 `24/24`。新增 `WalkerHealthEquipmentGameTests` 3 项 GameTest，覆盖六种方块绑定/重复/非步行机放置拒绝/总负载 42+42/核心 NBT 往返/逐件释放，真实红石方块驱动护盾立即回充、断电后冷却继续且重新通电不能提前回充、满护盾仍耗电进入冷却，小型装甲维修器在断电期间仍完成本轮 40 tick 蓄力与结算、断电后不开启下一轮；真实 Sable 船体测试追加小型护盾回充方块的 `onPlace/onRemove` 与 5/2 负载释放。完整 GameTest `151/151`（20.73 s）。
+- **测试夹具修正**：`main` 新增的 `WalkerControlPayloadMixin` 要求只有已就座驾驶员可驱动控制椅，但 `ChairGameTests` 仍用未就座的 `FakePlayer` 断言载荷到达椅子；测试改为断言未就座载荷被拒绝（`keys == 0`），未放宽生产权限门禁。
+- **边界**：本次语义为“红石开启新循环、已开始的冷却/装甲维修独立完成”；未实现上升沿单次触发、装备专用 GUI/音效或无线频道直连逻辑。方块贴图与游戏内观感、真实客户端按键/同步仍待实机确认。
+
 ## 0.0.54 — 火控控制器改为步行机安装方块（候选版）
 
 - **改为方块**：`雷达控制器` 与 `辅助锁定控制器` 从 0.0.53 的控制器界面装备物品改为可安装在战斗步行机结构上的功能方块：`combat_walker_radar_controller`、`combat_walker_auxiliary_lock_controller`。新增 `CombatWalkerEquipmentBlock`、`CombatWalkerEquipmentBlockItem`，方块带 `FACING`、完整方块模型/方块状态、物品模型、掉落表、镐挖掘标签与两套有序合成配方（雷达：薄板 + 红石块 + 侦测器 + 驾驶控制件；辅控：薄板 + 标靶 + 望远镜 + 驾驶控制件）；方块物品仅可放置在已转换的战斗步行机结构上，每台步行机每种只能安装一个。

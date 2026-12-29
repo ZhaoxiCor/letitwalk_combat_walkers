@@ -5,6 +5,7 @@ import com.combatwalkers.content.CannonDisplayText;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.MinerProxyInfo;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -122,7 +123,10 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         CANNON_HEADER,
         CANNON_LIMIT,
         CANNON_ROW,
-        CANNON_EMPTY
+        CANNON_EMPTY,
+        MINER_HEADER,
+        MINER_ROW,
+        MINER_EMPTY
     }
 
     private record LowerItem(LowerKind kind, int index, int height) {
@@ -331,6 +335,20 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                     drawSlotBox(graphics, x + CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_X,
                             top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET, true);
                 }
+            } else if (item.kind == LowerKind.MINER_ROW) {
+                MinerProxyInfo info = this.menu.minerAt(item.index);
+                graphics.fill(x + LEFT_PANEL_X + 4, top,
+                        x + LEFT_PANEL_X + LEFT_PANEL_W - 4,
+                        top + CombatWalkerWeaponProxyMenu.MINER_ROW_HEIGHT, 0xFF1B222C);
+                border(graphics, x + LEFT_PANEL_X + 4, top,
+                        LEFT_PANEL_W - 8, CombatWalkerWeaponProxyMenu.MINER_ROW_HEIGHT, 0xFF2A3442);
+                if (info != null) {
+                    for (int i = 0; i < info.filters().size(); i++) {
+                        drawSlotBox(graphics,
+                                x + CombatWalkerWeaponProxyMenu.minerFilterX(info.slot(), i),
+                                top + CombatWalkerWeaponProxyMenu.MINER_SLOT_Y_OFFSET, true);
+                    }
+                }
             }
         }
     }
@@ -406,6 +424,13 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 case CANNON_ROW -> renderCannonRowLabels(graphics, item.index, top, mouseX, mouseY);
                 case CANNON_EMPTY -> drawScaledClipped(graphics, this.font,
                         Component.translatable(KEY_PREFIX + "cannons_empty"),
+                        CONTENT_X, top + 4, 0.56F, LIST_TEXT_W, COLOR_MUTED);
+                case MINER_HEADER -> drawScaled(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "miner.header"),
+                        LEFT_PANEL_X + 12, top + 5, 0.68F, COLOR_TEXT);
+                case MINER_ROW -> renderMinerRowLabels(graphics, item.index, top);
+                case MINER_EMPTY -> drawScaledClipped(graphics, this.font,
+                        Component.translatable(KEY_PREFIX + "miner.empty"),
                         CONTENT_X, top + 4, 0.56F, LIST_TEXT_W, COLOR_MUTED);
             }
         }
@@ -485,6 +510,28 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 PAGE_X, PAGE_Y, PAGE_SCALE, COLOR_NAME);
     }
 
+    private void renderMinerRowLabels(GuiGraphics graphics, int row, int rowY) {
+        MinerProxyInfo info = this.menu.minerAt(row);
+        if (info == null) {
+            return;
+        }
+        Component name = Component.translatable("block.letitwalk_combat_walkers."
+                + info.slot().serializedName());
+        drawScaledClipped(graphics, this.font, name, CONTENT_X, rowY + 2,
+                NAME_SCALE, CONTENT_W, COLOR_NAME);
+        Component stats = Component.translatable(KEY_PREFIX + "miner.row",
+                info.configuredCount(), info.filters().size(),
+                formatStat(info.slot().minerRange()), info.slot().maxConcurrentBlocks(),
+                formatStat(info.slot().toolSpeed()));
+        drawFitted(graphics, this.font, stats, CONTENT_X, rowY + 10,
+                0.48F, 0.40F, LIST_TEXT_W, COLOR_DIM);
+    }
+
+    private static String formatStat(double value) {
+        long rounded = Math.round(value);
+        return Math.abs(value - rounded) < 1.0E-6D ? Long.toString(rounded) : Double.toString(value);
+    }
+
     private void renderHoverTooltips(GuiGraphics graphics, int uiMouseX, int uiMouseY,
                                      int screenMouseX, int screenMouseY) {
         // Any occupied visible slot (hands, ammo marks, cannon filters, player
@@ -542,6 +589,23 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 return Component.translatable(KEY_PREFIX + "cannon_filter_click_help");
             }
         }
+        for (VisibleItem visible : visibleItems) {
+            if (visible.item.kind != LowerKind.MINER_ROW) {
+                continue;
+            }
+            MinerProxyInfo info = this.menu.minerAt(visible.item.index);
+            if (info == null) {
+                continue;
+            }
+            int slotY = visible.top + CombatWalkerWeaponProxyMenu.MINER_SLOT_Y_OFFSET;
+            for (int i = 0; i < info.filters().size(); i++) {
+                int slotX = CombatWalkerWeaponProxyMenu.minerFilterX(info.slot(), i);
+                if (uiMouseX >= slotX - 1 && uiMouseX < slotX + 17
+                        && uiMouseY >= slotY - 1 && uiMouseY < slotY + 17) {
+                    return Component.translatable(KEY_PREFIX + "miner.filter_click_help");
+                }
+            }
+        }
         return null;
     }
 
@@ -583,6 +647,16 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                         CombatWalkerWeaponProxyMenu.CANNON_ROW_HEIGHT));
             }
         }
+        lowerItems.add(new LowerItem(LowerKind.MINER_HEADER, -1, LIST_HEADER_H));
+        int miners = this.menu.minerCount();
+        if (miners == 0) {
+            lowerItems.add(new LowerItem(LowerKind.MINER_EMPTY, -1, LIST_NOTE_H));
+        } else {
+            for (int i = 0; i < miners; i++) {
+                lowerItems.add(new LowerItem(LowerKind.MINER_ROW, i,
+                        CombatWalkerWeaponProxyMenu.MINER_ROW_HEIGHT));
+            }
+        }
 
         pageStarts.clear();
         int cursor = 0;
@@ -619,14 +693,16 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
         int[] mountedSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_MOUNTED_WEAPONS];
         int[] cannonSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
         int[] cannonPropellantSlotYs = new int[CombatWalkerWeaponProxyMenu.MAX_CANNONS];
+        int[] minerFilterYs = new int[CombatWalkerWeaponProxyMenu.MINER_FILTER_COUNT];
         Arrays.fill(handWeaponYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(handFilterYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(mountedSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(cannonSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         Arrays.fill(cannonPropellantSlotYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
+        Arrays.fill(minerFilterYs, CombatWalkerWeaponProxyMenu.HIDDEN_SLOT_COORD);
         if (lowerItems.isEmpty()) {
             this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs,
-                    cannonPropellantSlotYs);
+                    cannonPropellantSlotYs, minerFilterYs);
             return;
         }
         int used = 0;
@@ -649,15 +725,26 @@ public class CombatWalkerWeaponProxyScreen extends AbstractContainerScreen<Comba
                 if (info != null && info.family() == CannonMountInfo.Family.BIG_CANNON) {
                     cannonPropellantSlotYs[item.index()] = top + CombatWalkerWeaponProxyMenu.CANNON_SLOT_Y_OFFSET;
                 }
+            } else if (item.kind() == LowerKind.MINER_ROW) {
+                MinerProxyInfo info = this.menu.minerAt(item.index());
+                if (info != null) {
+                    for (int filterIndex = 0; filterIndex < info.filters().size(); filterIndex++) {
+                        int global = CombatWalkerWeaponProxyMenu.minerFilterSlotIndex(
+                                info.slot(), filterIndex);
+                        minerFilterYs[global - CombatWalkerWeaponProxyMenu.MINER_FILTER_SLOT_START] =
+                                top + CombatWalkerWeaponProxyMenu.MINER_SLOT_Y_OFFSET;
+                    }
+                }
             }
             used += item.height();
         }
         this.menu.layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs,
-                cannonPropellantSlotYs);
+                cannonPropellantSlotYs, minerFilterYs);
     }
 
     private static boolean isSectionHeader(LowerKind kind) {
-        return kind == LowerKind.MOUNTED_HEADER || kind == LowerKind.CANNON_HEADER;
+        return kind == LowerKind.MOUNTED_HEADER || kind == LowerKind.CANNON_HEADER
+                || kind == LowerKind.MINER_HEADER;
     }
 
     private int visibleCannonRowTop(int row) {

@@ -29,6 +29,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -117,7 +120,8 @@ public final class MountedCannonSableGameTests {
                 h.fail("could not convert assembled walker to combat walker");
                 return;
             }
-            if (access.getOrCreateWeaponState() == null) {
+            WalkerWeaponState weapon = access.getOrCreateWeaponState();
+            if (weapon == null) {
                 h.fail("weapon state missing for Sable mounted turret test");
                 return;
             }
@@ -146,8 +150,25 @@ public final class MountedCannonSableGameTests {
             assertTakenOverAndLoaded(h, mount, access, "world-space tracking");
             access.setFireControlArmed(false);
             access.clearAimTarget();
+            ItemStack savedFilter = new ItemStack(BuiltInRegistries.ITEM.get(
+                    ResourceLocation.fromNamespaceAndPath("createbigcannons", "autocannon_cartridge")));
+            if (!weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_3)
+                    || !weapon.setCannonAmmoFilter(mountPos, savedFilter)
+                    || weapon.cannonEntry(mountPos) == null) {
+                h.fail("could not configure cannon mount for disassembly clean-up test");
+                return;
+            }
             long before = CbcCannonMountRegistry.revision(level);
             mount.disassemble();
+            CompoundTag afterDisassembleTag = new CompoundTag();
+            core.write(afterDisassembleTag, level.registryAccess(), false);
+            if (weapon.cannonEntry(mountPos) != null
+                    || afterDisassembleTag.getCompound("cbwWeaponState")
+                    .getList("Cannons", Tag.TAG_COMPOUND).size() != 0) {
+                h.fail("disassembling cannon did not drop its saved mount configuration: entry="
+                        + weapon.cannonEntry(mountPos));
+                return;
+            }
             if (mount.isRunning() || CbcCannonMountRegistry.revision(level) == before
                     || CbcCannonMountRegistry.snapshot(level).entries().stream()
                     .anyMatch(entry -> entry.subLevelId().equals(hull.getUniqueId()))) {
@@ -173,9 +194,25 @@ public final class MountedCannonSableGameTests {
             }
             ArmamentCoordinator.tick(core);
             assertTakenOverAndLoaded(h, mount, access, "reassembly event");
+            if (!weapon.setCannonAmmoFilter(mountPos, savedFilter)
+                    || !weapon.setCannonAssignment(mountPos, FireAssignment.AUTONOMOUS_3)) {
+                h.fail("could not configure reassembled cannon for block-removal clean-up test");
+                return;
+            }
             // Breaking the mount runs native remove() -> disassemble().
             if (!level.removeBlock(mount.getBlockPos(), false)) {
                 h.fail("could not remove native mount block for lifecycle test");
+                return;
+            }
+            CompoundTag afterRemovalTag = new CompoundTag();
+            core.write(afterRemovalTag, level.registryAccess(), false);
+            ListTag remainingCannons = afterRemovalTag.getCompound("cbwWeaponState")
+                    .getList("Cannons", Tag.TAG_COMPOUND);
+            if (weapon.cannonEntry(mountPos) != null
+                    || !remainingCannons.isEmpty()
+                    || weapon.cannonAmmoFilter(mountPos).getCount() != 0) {
+                h.fail("removing cannon mount block did not drop its saved filters: entry="
+                        + weapon.cannonEntry(mountPos) + " cannons=" + remainingCannons);
                 return;
             }
             ArmamentCoordinator.tick(core);

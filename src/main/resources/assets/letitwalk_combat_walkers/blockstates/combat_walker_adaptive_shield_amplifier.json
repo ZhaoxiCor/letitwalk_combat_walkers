@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_adaptive_shield_amplifier"
+    },
+    "facing=east": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_adaptive_shield_amplifier"
+    },
+    "facing=south": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_adaptive_shield_amplifier"
+    },
+    "facing=west": {
+      "model": "letitwalk_combat_walkers:block/combat_walker_adaptive_shield_amplifier"
+    }
+  }
+}

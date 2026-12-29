@@ -3,6 +3,7 @@ package com.combatwalkers.content;
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.station.ArmamentStations;
 import com.combatwalkers.network.CannonProxyLayoutPayload;
+import com.combatwalkers.network.MinerProxyLayoutPayload;
 import com.combatwalkers.network.WeaponProxyLayoutPayload;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
@@ -27,6 +28,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -68,8 +70,20 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static final int CANNON_SLOT_START = PLAYER_SLOT_START + 36;
     /** First big-cannon propellant filter slot, appended after the projectile filter slots. */
     public static final int CANNON_PROPELLANT_SLOT_START = CANNON_SLOT_START + MAX_CANNONS;
-    /** Total number of menu slots: legacy + projectile filter slots + propellant filter slots. */
-    public static final int TOTAL_SLOTS = CANNON_PROPELLANT_SLOT_START + MAX_CANNONS;
+    /** Appended miner filter area, after every legacy and cannon ghost slot. */
+    public static final int MINER_FILTER_SLOT_START = CANNON_PROPELLANT_SLOT_START + MAX_CANNONS;
+    public static final int MINING_LASER_SLOT_START = MINER_FILTER_SLOT_START;
+    public static final int MINER_FILTER_COUNT = WalkerEquipmentSlot.MINING_LASER.filterSlotCount()
+            + WalkerEquipmentSlot.SURFACE_MINER.filterSlotCount();
+    public static final int SURFACE_MINER_SLOT_START = MINING_LASER_SLOT_START
+            + WalkerEquipmentSlot.MINING_LASER.filterSlotCount();
+    /** Total number of menu slots: legacy + cannon ghosts + 3 laser + 9 surface-miner ghosts. */
+    public static final int TOTAL_SLOTS = MINER_FILTER_SLOT_START + MINER_FILTER_COUNT;
+    public static final int MAX_MINERS = WalkerMinerRuntime.MINER_SLOTS.size();
+    public static final int MINER_FILTER_START_X = 20;
+    public static final int MINER_ROW_START_Y = 120;
+    public static final int MINER_ROW_HEIGHT = 42;
+    public static final int MINER_SLOT_Y_OFFSET = 22;
 
     public static final int HAND_ROW_START_Y = 36;
     public static final int HAND_ROW_HEIGHT = 30;
@@ -120,6 +134,8 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     private final List<BlockPos> mountedWeapons = new ArrayList<>();
     /** Cannon rows currently shown (at most {@link #MAX_CANNONS}), sorted by mount position. */
     private final List<CannonMountInfo> cannons = new ArrayList<>();
+    /** Installed miner rows and their ghost filters, in laser/surface-miner order. */
+    private final List<MinerProxyInfo> miners = new ArrayList<>();
     @Nullable
     private WalkerCoreBlockEntity serverCore;
     @Nullable
@@ -134,6 +150,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     /** Cannon config revision the current list was built from (server side). */
     private long serverConfigSeen = Long.MIN_VALUE;
     private int cannonScanTicker;
+    private int minerScanTicker;
 
     /**
      * Client constructor invoked through the registered menu type.
@@ -152,7 +169,13 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         // Cannon directory appended after the legacy four fields (PLAN 5.4).
         this.cannons.addAll(CannonProxyLayoutPayload.readCannons(buf));
         this.totalCannons = this.cannons.size();
+        // Miner directory is appended after the cannon block. Older open
+        // buffers produced before miners existed end here and decode as empty.
+        if (buf.readableBytes() > 0) {
+            this.miners.addAll(MinerProxyLayoutPayload.readMiners(buf));
+        }
         addSlots(inv);
+        syncClientMinerFilterStacks();
         registerDataSlots();
     }
 
@@ -192,6 +215,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         }
         this.structureSignature = core != null ? core.structureSignature : Long.MIN_VALUE;
         this.serverConfigSeen = state != null ? state.cannonConfigRevision() : 0L;
+        refreshServerMiners();
         addSlots(inv);
         registerDataSlots();
     }
@@ -239,6 +263,16 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             int rowY = CANNON_ROW_START_Y + cannonIndex * CANNON_ROW_HEIGHT + CANNON_SLOT_Y_OFFSET;
             addSlot(createCannonPropellantSlot(cannonIndex, CANNON_PROPELLANT_SLOT_X, rowY));
         }
+        // Appended ghost miner filter slots: 3 for the laser, 9 for the surface miner.
+        int minerRow = 0;
+        for (WalkerEquipmentSlot slot : WalkerMinerRuntime.MINER_SLOTS) {
+            for (int filterIndex = 0; filterIndex < slot.filterSlotCount(); filterIndex++) {
+                int x = minerFilterX(slot, filterIndex);
+                int y = MINER_ROW_START_Y + minerRow * MINER_ROW_HEIGHT + MINER_SLOT_Y_OFFSET;
+                addSlot(createMinerSlot(slot, filterIndex, x, y));
+            }
+            minerRow++;
+        }
     }
 
     private Slot createHandSlot(int handIndex, HandField field, int x, int y) {
@@ -270,6 +304,27 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                 ? new CannonFilterSlotContainer(cannonIndex, true)
                 : new SimpleContainer(1);
         return new CannonPropellantFilterSlot(container, cannonIndex, x, y);
+    }
+
+    private Slot createMinerSlot(WalkerEquipmentSlot slot, int filterIndex, int x, int y) {
+        Container container = serverSide
+                ? new MinerFilterSlotContainer(slot, filterIndex)
+                : new SimpleContainer(1);
+        return new MinerFilterSlot(container, slot, filterIndex, x, y);
+    }
+
+    public static int minerFilterSlotIndex(WalkerEquipmentSlot slot, int filterIndex) {
+        if (slot == WalkerEquipmentSlot.MINING_LASER) {
+            return MINING_LASER_SLOT_START + filterIndex;
+        }
+        if (slot == WalkerEquipmentSlot.SURFACE_MINER) {
+            return SURFACE_MINER_SLOT_START + filterIndex;
+        }
+        throw new IllegalArgumentException("Not a miner slot: " + slot);
+    }
+
+    public static int minerFilterX(WalkerEquipmentSlot slot, int filterIndex) {
+        return MINER_FILTER_START_X + filterIndex * 18;
     }
 
     public static void open(ServerLevel level, ServerPlayer player, BlockPos pos) {
@@ -304,6 +359,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         // The open buffer keeps its legacy four fields and appends the live cannon directory.
         List<CannonMountInfo> liveCannons = ArmamentStations.listCannonMounts(level, core, state);
         List<CannonMountInfo> shownCannons = limitCannons(liveCannons);
+        List<MinerProxyInfo> liveMiners = installedMiners(core, state);
         Component title = Component.translatable("gui.letitwalk_combat_walkers.title.weapon_proxy");
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new CombatWalkerWeaponProxyMenu(id, inv, pos,
@@ -317,7 +373,44 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                         buf.writeLong(mountedPos.asLong());
                     }
                     CannonProxyLayoutPayload.writeCannons(buf, shownCannons);
+                    MinerProxyLayoutPayload.writeMiners(buf, liveMiners);
                 });
+    }
+
+    /** Installed miners and their current ghost filters for one walker. */
+    public static List<MinerProxyInfo> installedMiners(@Nullable WalkerCoreBlockEntity core,
+                                                       @Nullable WalkerWeaponState state) {
+        if (core == null || state == null) {
+            return List.of();
+        }
+        WalkerEquipmentRules.Snapshot snapshot = WalkerEquipmentRules.resolve(core);
+        List<MinerProxyInfo> result = new ArrayList<>(MAX_MINERS);
+        for (WalkerEquipmentSlot slot : WalkerMinerRuntime.MINER_SLOTS) {
+            if (snapshot.has(slot) && result.size() < MAX_MINERS) {
+                result.add(MinerProxyInfo.fromState(state, slot));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private List<MinerProxyInfo> buildServerMiners() {
+        if (serverSide) {
+            return installedMiners(serverCore, serverState);
+        }
+        return List.copyOf(miners);
+    }
+
+    /** Rebuilds the server menu's visible miner list; true when it changed. */
+    private boolean refreshServerMiners() {
+        if (!serverSide) {
+            return false;
+        }
+        List<MinerProxyInfo> fresh = buildServerMiners();
+        if (fresh.equals(miners)) {
+            return false;
+        }
+        applyMinerLayout(fresh);
+        return true;
     }
 
     /**
@@ -373,6 +466,87 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                     publishCannonLayout(level, state, menu.proxyPos, shown, fresh.size(), menu);
                 } else {
                     menu.serverConfigSeen = cannonRevision;
+                }
+            }
+            // Installed miners / ghost filters: rebuild when the set changes
+            // (or on the periodic safety refresh) and push to every viewer.
+            if (menu.minerScanTicker++ % 20 == 0) {
+                List<MinerProxyInfo> freshMiners = installedMiners(core, state);
+                if (!freshMiners.equals(menu.miners)) {
+                    publishMinerLayout(level, state, menu.proxyPos, freshMiners, menu);
+                }
+            }
+        }
+    }
+
+    /**
+     * Sends the current miner rows/filters to every open menu bound to this
+     * proxy and state. The origin menu is updated first so server-side slot
+     * activity immediately reflects an installation, removal or filter edit.
+     */
+    public static void publishMinerLayout(ServerLevel level, WalkerWeaponState state, BlockPos proxyPos,
+                                          List<MinerProxyInfo> rows,
+                                          @Nullable CombatWalkerWeaponProxyMenu origin) {
+        List<MinerProxyInfo> shown = rows.size() <= MAX_MINERS
+                ? List.copyOf(rows) : List.copyOf(rows.subList(0, MAX_MINERS));
+        if (origin != null) {
+            origin.applyMinerLayout(shown);
+        }
+        MinerProxyLayoutPayload payload = null;
+        for (ServerPlayer viewer : level.players()) {
+            if (viewer != null && viewer.containerMenu instanceof CombatWalkerWeaponProxyMenu menu
+                    && menu.proxyPos.equals(proxyPos) && menu.serverState == state
+                    && menu.serverCore != null && menu.serverCore.getLevel() == viewer.level()) {
+                menu.applyMinerLayout(shown);
+                if (payload == null) {
+                    payload = new MinerProxyLayoutPayload(proxyPos, shown);
+                }
+                PacketDistributor.sendToPlayer(viewer, payload);
+            }
+        }
+    }
+
+    /**
+     * Client-side payload application by {@link MinerProxyLayoutPayload}.
+     *
+     * @return whether the payload belonged to the currently open proxy menu
+     */
+    public static boolean acceptMinerLayout(@Nullable Player viewer, BlockPos proxyPos,
+                                            List<MinerProxyInfo> updated) {
+        if (viewer != null && viewer.containerMenu instanceof CombatWalkerWeaponProxyMenu menu
+                && menu.proxyPos.equals(proxyPos)) {
+            menu.applyMinerLayout(updated);
+            return true;
+        }
+        return false;
+    }
+
+    private void applyMinerLayout(List<MinerProxyInfo> updated) {
+        Objects.requireNonNull(updated, "updated");
+        miners.clear();
+        for (MinerProxyInfo info : updated) {
+            if (info != null && miners.size() < MAX_MINERS) {
+                miners.add(info);
+            }
+        }
+        if (!serverSide) {
+            // Keep ghost slot containers in sync for secondary viewers, which
+            // receive this payload instead of the origin's broadcastChanges().
+            syncClientMinerFilterStacks();
+        }
+    }
+
+    private void syncClientMinerFilterStacks() {
+        if (serverSide) {
+            return;
+        }
+        for (WalkerEquipmentSlot slot : WalkerMinerRuntime.MINER_SLOTS) {
+            MinerProxyInfo info = minerFor(slot);
+            for (int i = 0; i < slot.filterSlotCount(); i++) {
+                int slotIndex = minerFilterSlotIndex(slot, i);
+                if (slotIndex >= 0 && slotIndex < slots.size()
+                        && slots.get(slotIndex).container instanceof SimpleContainer container) {
+                    container.setItem(0, info == null ? ItemStack.EMPTY : info.filters().get(i));
                 }
             }
         }
@@ -532,6 +706,24 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public void layoutClientSlots(int[] handWeaponYs, int[] handFilterYs,
                                   int[] mountedSlotYs, int[] cannonSlotYs,
                                   int[] cannonPropellantSlotYs) {
+        int[] hiddenMinerYs = new int[MINER_FILTER_COUNT];
+        Arrays.fill(hiddenMinerYs, HIDDEN_SLOT_COORD);
+        layoutClientSlots(handWeaponYs, handFilterYs, mountedSlotYs, cannonSlotYs,
+                cannonPropellantSlotYs, hiddenMinerYs);
+    }
+
+    /**
+     * Full layout entry including the appended miner filter ghosts. The
+     * seven-parameter overload keeps older callers/tests source-compatible by
+     * parking every miner slot at {@link #HIDDEN_SLOT_COORD}.
+     *
+     * @param minerFilterYs desired y for each miner filter slot in
+     *                      {@link #MINER_FILTER_SLOT_START} order, or
+     *                      {@link #HIDDEN_SLOT_COORD} when it is off-page
+     */
+    public void layoutClientSlots(int[] handWeaponYs, int[] handFilterYs,
+                                  int[] mountedSlotYs, int[] cannonSlotYs,
+                                  int[] cannonPropellantSlotYs, int[] minerFilterYs) {
         if (serverSide) {
             return;
         }
@@ -540,9 +732,11 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         Objects.requireNonNull(mountedSlotYs, "mountedSlotYs");
         Objects.requireNonNull(cannonSlotYs, "cannonSlotYs");
         Objects.requireNonNull(cannonPropellantSlotYs, "cannonPropellantSlotYs");
+        Objects.requireNonNull(minerFilterYs, "minerFilterYs");
         if (handWeaponYs.length != MAX_HANDS || handFilterYs.length != MAX_HANDS
                 || mountedSlotYs.length != MAX_MOUNTED_WEAPONS || cannonSlotYs.length != MAX_CANNONS
-                || cannonPropellantSlotYs.length != MAX_CANNONS) {
+                || cannonPropellantSlotYs.length != MAX_CANNONS
+                || minerFilterYs.length != MINER_FILTER_COUNT) {
             throw new IllegalArgumentException("unified-list layout length mismatch");
         }
         for (int i = 0; i < MAX_HANDS; i++) {
@@ -586,6 +780,22 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             replacement.index = current.index;
             this.slots.set(slotIndex, replacement);
         }
+        for (WalkerEquipmentSlot minerSlot : WalkerMinerRuntime.MINER_SLOTS) {
+            for (int filterIndex = 0; filterIndex < minerSlot.filterSlotCount(); filterIndex++) {
+                int global = minerFilterSlotIndex(minerSlot, filterIndex);
+                int arrayIndex = global - MINER_FILTER_SLOT_START;
+                int y = minerFilterYs[arrayIndex];
+                int x = y < 0 ? HIDDEN_SLOT_COORD : minerFilterX(minerSlot, filterIndex);
+                Slot current = this.slots.get(global);
+                if (current.x == x && current.y == y) {
+                    continue;
+                }
+                MinerFilterSlot replacement = new MinerFilterSlot(current.container, minerSlot,
+                        filterIndex, x, y);
+                replacement.index = current.index;
+                this.slots.set(global, replacement);
+            }
+        }
     }
 
     private void relocateHandSlot(int slotIndex, int handIndex, HandField field, int y) {
@@ -628,6 +838,29 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         return index >= 0 && index < cannons.size() ? cannons.get(index) : null;
     }
 
+    public int minerCount() {
+        return miners.size();
+    }
+
+    @Nullable
+    public MinerProxyInfo minerAt(int index) {
+        return index >= 0 && index < miners.size() ? miners.get(index) : null;
+    }
+
+    @Nullable
+    public MinerProxyInfo minerFor(WalkerEquipmentSlot slot) {
+        for (MinerProxyInfo info : miners) {
+            if (info.slot() == slot) {
+                return info;
+            }
+        }
+        return null;
+    }
+
+    public boolean hasMiner(WalkerEquipmentSlot slot) {
+        return minerFor(slot) != null;
+    }
+
     /**
      * Client-side cannon list update from {@link CannonProxyLayoutPayload}.
      * Fewer than {@link #MAX_CANNONS} rows prove the total; an exactly full list
@@ -648,6 +881,24 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         // Slots for missing hands/weapons or empty rows never accept clicks,
         // even if a client skips the screen and targets their index directly.
         if (slot != null && !slot.isActive()) {
+            return;
+        }
+        if (slot instanceof MinerFilterSlot filterSlot) {
+            if (clickType == ClickType.PICKUP && !player.level().isClientSide && serverState != null
+                    && serverCore != null && player.level() instanceof ServerLevel level) {
+                WalkerEquipmentSlot minerSlot = filterSlot.minerSlot;
+                if (hasMiner(minerSlot)) {
+                    ItemStack carried = getCarried();
+                    ItemStack next = button == 1 || carried.isEmpty()
+                            ? ItemStack.EMPTY : carried.copyWithCount(1);
+                    if (serverState.setMinerFilter(minerSlot, filterSlot.filterIndex, next)) {
+                        serverCore.setChanged();
+                        broadcastChanges();
+                        publishMinerLayout(level, serverState, proxyPos,
+                                installedMiners(serverCore, serverState), this);
+                    }
+                }
+            }
             return;
         }
         if (slot instanceof CannonPropellantFilterSlot propellantSlot) {
@@ -1059,6 +1310,107 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         @Override
         public int getMaxStackSize() {
             return 1;
+        }
+    }
+
+    /**
+     * Ghost miner filter slot appended after all cannon ghosts. Active only
+     * while its miner block is installed on the walker; clicks are handled by
+     * the menu's {@code clicked} override which only reads the carried stack.
+     */
+    private class MinerFilterSlot extends Slot {
+        private final WalkerEquipmentSlot minerSlot;
+        private final int filterIndex;
+
+        private MinerFilterSlot(Container container, WalkerEquipmentSlot minerSlot,
+                                int filterIndex, int x, int y) {
+            super(container, 0, x, y);
+            this.minerSlot = minerSlot;
+            this.filterIndex = filterIndex;
+        }
+
+        @Override
+        public boolean isActive() {
+            return hasMiner(minerSlot);
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return false;
+        }
+
+        @Override
+        public boolean mayPickup(Player player) {
+            return false;
+        }
+
+        @Override
+        public int getMaxStackSize() {
+            return 1;
+        }
+    }
+
+    /**
+     * Server-side read-only view of one miner ghost filter. Mutations only go
+     * through the validated {@code clicked} path.
+     */
+    private class MinerFilterSlotContainer implements Container {
+        private final WalkerEquipmentSlot minerSlot;
+        private final int filterIndex;
+
+        private MinerFilterSlotContainer(WalkerEquipmentSlot minerSlot, int filterIndex) {
+            this.minerSlot = minerSlot;
+            this.filterIndex = filterIndex;
+        }
+
+        @Override
+        public int getContainerSize() {
+            return 1;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return getItem(0).isEmpty();
+        }
+
+        @Override
+        public ItemStack getItem(int slot) {
+            if (serverState == null || !hasMiner(minerSlot)) {
+                return ItemStack.EMPTY;
+            }
+            return serverState.minerFilter(minerSlot, filterIndex);
+        }
+
+        @Override
+        public ItemStack removeItem(int slot, int amount) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public ItemStack removeItemNoUpdate(int slot) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public void setItem(int slot, ItemStack stack) {
+            // Filter changes only happen through the validated ghost-slot click path.
+        }
+
+        @Override
+        public void setChanged() {
+            if (serverCore != null) {
+                serverCore.setChanged();
+            }
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return true;
+        }
+
+        @Override
+        public void clearContent() {
+            // Ghost slot: never clears the saved filter through container mutation.
         }
     }
 

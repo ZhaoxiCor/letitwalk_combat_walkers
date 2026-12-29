@@ -1,5 +1,6 @@
 package com.combatwalkers.mixin;
 
+import com.combatwalkers.content.WalkerWeaponConfigCleanup;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
@@ -136,7 +137,9 @@ public abstract class FixedCannonMountBlockEntityMixin implements CbcFireControl
     private void combatwalkers$afterRemoval(CallbackInfo ci) {
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
-        CbcCannonMountRegistry.refresh((BlockEntity) (Object) this);
+        BlockEntity mount = (BlockEntity) (Object) this;
+        CbcCannonMountRegistry.refresh(mount);
+        WalkerWeaponConfigCleanup.clearCannonAt(mount.getLevel(), mount.getBlockPos());
     }
 
     @Inject(method = "read", at = @At("RETURN"))

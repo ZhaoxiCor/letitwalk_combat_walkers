@@ -8,7 +8,9 @@ import org.jetbrains.annotations.Nullable;
  * Persistent combat stats of a combat walker.
  *
  * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
- * on its own; armor takes the overflow and never regenerates. Capacitance
+ * on its own; armor takes the overflow and does not regenerate on its own.
+ * Redstone-powered walker equipment can spend capacitance to restore shield
+ * or armor while the walker is alive. Capacitance
  * recharges on its own at a slow base rate, or faster while a Combat Walker
  * Energy Proxy has prepaid boosted ticks with lava from an adjacent fluid
  * container. Firing training weapons spends capacitance and adds heat. Heat
@@ -204,6 +206,50 @@ public final class CombatWalkerState {
     }
 
     /**
+     * Adds shield, clamped to [0, maxShield]. A destroyed walker cannot be
+     * restored. Used by shield recharger equipment and covered by the same
+     * whole-cost energy payment immediately before the call.
+     *
+     * @return true if the shield value changed
+     */
+    public boolean addShield(double amount) {
+        if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
+            return false;
+        }
+        double updated = Math.min(maxShield, shield + amount);
+        if (maxShield - updated < EPSILON) {
+            updated = maxShield;
+        }
+        if (Double.compare(shield, updated) == 0) {
+            return false;
+        }
+        shield = updated;
+        return true;
+    }
+
+    /**
+     * Adds armor, clamped to [0, maxArmor]. A destroyed walker cannot be
+     * repaired back to life. Used by armor repairer equipment after its energy
+     * cost has been paid.
+     *
+     * @return true if the armor value changed
+     */
+    public boolean addArmor(double amount) {
+        if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
+            return false;
+        }
+        double updated = Math.min(maxArmor, armor + amount);
+        if (maxArmor - updated < EPSILON) {
+            updated = maxArmor;
+        }
+        if (Double.compare(armor, updated) == 0) {
+            return false;
+        }
+        armor = updated;
+        return true;
+    }
+
+    /**
      * Spends capacitor charge for an operation such as firing a training weapon.
      * The whole cost must be available; a failed spend leaves the charge untouched.
      *
@@ -337,23 +383,46 @@ public final class CombatWalkerState {
      * Applies damage: shield absorbs first, overflow goes to armor.
      * Armor reaching zero destroys the walker.
      *
+     * <p>Equivalent to {@link #hurt(double, double, double)} with both
+     * multipliers at 1.0 (no equipment reduction).</p>
+     *
      * @return true if damage was applied
      */
     public boolean hurt(double amount) {
+        return hurt(amount, 1.0D, 1.0D);
+    }
+
+    /**
+     * Applies damage with separate equipment multipliers for the shield and
+     * armor pools. The shield multiplier scales the incoming hit entering the
+     * shield layer; whatever overflows then has the armor multiplier applied
+     * before it is removed from armor. With no shield, the armor multiplier
+     * applies to the whole hit. Multipliers are clamped to [0, 1] and multiple
+     * equipment reductions are already multiplied together by the caller.
+     *
+     * @param shieldDamageMultiplier multiplier applied to damage entering the shield pool
+     * @param armorDamageMultiplier  multiplier applied to overflow reaching armor
+     * @return true if damage was applied
+     */
+    public boolean hurt(double amount, double shieldDamageMultiplier, double armorDamageMultiplier) {
         if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
             return false;
         }
+        double shieldMultiplier = WalkerDamageReduction.sanitizeMultiplier(shieldDamageMultiplier);
+        double armorMultiplier = WalkerDamageReduction.sanitizeMultiplier(armorDamageMultiplier);
         double remaining = amount;
         if (shield > 0.0D) {
-            double absorbed = Math.min(shield, remaining);
+            double shieldIncoming = remaining * shieldMultiplier;
+            double absorbed = Math.min(shield, shieldIncoming);
             shield -= absorbed;
-            remaining -= absorbed;
+            remaining = Math.max(0.0D, shieldIncoming - absorbed);
             if (shield < EPSILON) {
                 shield = 0.0D;
             }
         }
         if (remaining > 0.0D) {
-            armor -= remaining;
+            double armorIncoming = remaining * armorMultiplier;
+            armor -= armorIncoming;
             if (armor <= EPSILON) {
                 armor = 0.0D;
                 shield = 0.0D;

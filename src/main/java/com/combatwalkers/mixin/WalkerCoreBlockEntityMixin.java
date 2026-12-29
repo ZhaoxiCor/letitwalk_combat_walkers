@@ -9,8 +9,11 @@ import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ChairInputAccess;
+import com.combatwalkers.content.WalkerDamageReduction;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
+import com.combatwalkers.content.WalkerHealthEquipmentRuntime;
+import com.combatwalkers.content.WalkerMinerRuntime;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -712,10 +715,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         if (source != null && CombatWalkerProtection.isImmuneDamage(source)) {
             return false;
         }
-        if (!cbw$combatState.hurt(amount)) {
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        WalkerDamageReduction.Multipliers reduction = WalkerDamageReduction.multipliers(self);
+        if (!cbw$combatState.hurt(amount, reduction.shield(), reduction.armor())) {
             return false;
         }
-        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         if (cbw$combatState.isDestroyed()) {
             cbw$destroyCombatWalker(self);
         } else {
@@ -741,11 +745,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "setRemoved", at = @At("HEAD"))
     private void cbw$releaseArmamentOnRemoval(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
+        WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "invalidate", at = @At("HEAD"))
     private void cbw$releaseArmamentOnInvalidate(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
+        WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "sable$tick", at = @At("RETURN"))
@@ -755,6 +761,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         double beforeShield = cbw$combatState.shield();
+        double beforeArmor = cbw$combatState.armor();
         double beforeHeat = cbw$combatState.heat();
         double beforeCapacitance = cbw$combatState.capacitance();
         cbw$combatState.tickRegen();
@@ -778,8 +785,11 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
 
         ArmamentCoordinator.tick(self);
+        WalkerHealthEquipmentRuntime.tick(self);
+        WalkerMinerRuntime.tick(self);
 
-        if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat
+        if (cbw$combatState.shield() != beforeShield || cbw$combatState.armor() != beforeArmor
+                || cbw$combatState.heat() != beforeHeat
                 || cbw$combatState.capacitance() != beforeCapacitance) {
             self.setChanged();
             if (++cbw$combatSyncTicks >= 20) {
@@ -794,6 +804,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         // Destruction removes the physical Sable bodies immediately; release
         // mounted leases before their ticks can disappear with the structure.
         ArmamentCoordinator.release(self);
+        WalkerMinerRuntime.release(self);
         self.syncToClients();
         if (self.getLevel() instanceof ServerLevel server) {
             ServerSubLevelContainer container = SubLevelContainer.getContainer(server);

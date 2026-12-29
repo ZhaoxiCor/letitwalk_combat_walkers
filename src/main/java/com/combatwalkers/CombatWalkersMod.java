@@ -8,6 +8,7 @@ import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
+import com.combatwalkers.content.WalkerMinerRuntime;
 import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.network.CombatWalkerAimPayload;
 import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
@@ -21,6 +22,7 @@ import com.combatwalkers.missile.MissileThreats;
 import com.combatwalkers.network.CombatWalkerRadarHudPayload;
 import com.combatwalkers.network.CombatWalkerTriggerPayload;
 import com.combatwalkers.network.CombatWalkerMiningPayload;
+import com.combatwalkers.network.CombatWalkerMinerLaserPayload;
 import com.combatwalkers.network.CombatWalkerTracerPayload;
 import com.combatwalkers.network.CannonProxyLayoutPayload;
 import com.combatwalkers.network.ControlChairConfigPayload;
@@ -28,6 +30,7 @@ import com.combatwalkers.network.ControlChairAimModePayload;
 import com.combatwalkers.network.ControlChairRadarModePayload;
 import com.combatwalkers.network.ExitChairPayload;
 import com.combatwalkers.network.FaceActivationPayload;
+import com.combatwalkers.network.MinerProxyLayoutPayload;
 import com.combatwalkers.network.OpenChairMenuPayload;
 import com.combatwalkers.network.PilotAuthority;
 import com.combatwalkers.network.PilotHudSession;
@@ -74,6 +77,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkerFireReceiptPayload::register);
         modBus.addListener(CombatWalkerTracerPayload::register);
         modBus.addListener(CombatWalkerMiningPayload::register);
+        modBus.addListener(CombatWalkerMinerLaserPayload::register);
         modBus.addListener(FaceActivationPayload::register);
         modBus.addListener(RedstoneChannelPayload::register);
         modBus.addListener(OpenChairMenuPayload::register);
@@ -83,6 +87,7 @@ public final class CombatWalkersMod {
         modBus.addListener(CombatWalkerAssistAimPayload::register);
         modBus.addListener(WeaponProxyLayoutPayload::register);
         modBus.addListener(CannonProxyLayoutPayload::register);
+        modBus.addListener(MinerProxyLayoutPayload::register);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(MissileSettings::registerCommands);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
@@ -125,6 +130,18 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get());
             event.accept(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_LARGE_SHIELD_RECHARGER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_SMALL_ARMOR_REPAIRER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_LARGE_ARMOR_REPAIRER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_ADAPTIVE_SHIELD_AMPLIFIER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_REACTIVE_ARMOR_AMPLIFIER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_SELF_TUNING_SHIELD_MASK_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_VOLTAGE_NANOFILM_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_MINING_LASER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_SURFACE_MINER_ITEM.get());
         }
     }
 
@@ -147,6 +164,7 @@ public final class CombatWalkersMod {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
         ArmamentCoordinator.clearAll();
+        WalkerMinerRuntime.releaseAll();
         CbcBallisticsCache.invalidateAll();
         CombatWalkerPilotHudPayload.clearAll();
         MissileThreats.clearAll();
@@ -163,6 +181,7 @@ public final class CombatWalkersMod {
             PhysicalLinks.clear(level);
             PilotQueue.unload(level);
             ArmamentCoordinator.releaseLevel(level);
+            WalkerMinerRuntime.releaseLevel(level);
         }
     }
 

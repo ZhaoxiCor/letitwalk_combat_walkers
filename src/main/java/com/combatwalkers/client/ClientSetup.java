@@ -22,6 +22,8 @@ public final class ClientSetup {
         NeoForge.EVENT_BUS.addListener(FaceMarkingClient::onClientTick);
         NeoForge.EVENT_BUS.addListener(FaceMarkingClient::onInteraction);
         NeoForge.EVENT_BUS.addListener(FaceMarkingRenderer::onRenderLevel);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerMinerRenderer::onRenderLevel);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerMinerVisuals::onClientTick);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onClientTickPre);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onClientTick);
         NeoForge.EVENT_BUS.addListener(ChairPilotControl::onMovementInput);
