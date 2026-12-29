@@ -15,6 +15,8 @@
     "letitwalk_combat_walkers:combat_walker_adaptive_shield_amplifier",
     "letitwalk_combat_walkers:combat_walker_reactive_armor_amplifier",
     "letitwalk_combat_walkers:combat_walker_self_tuning_shield_mask",
-    "letitwalk_combat_walkers:combat_walker_voltage_nanofilm"
+    "letitwalk_combat_walkers:combat_walker_voltage_nanofilm",
+    "letitwalk_combat_walkers:combat_walker_mining_laser",
+    "letitwalk_combat_walkers:combat_walker_surface_miner"
   ]
 }

@@ -380,5 +380,17 @@
   "material.steel": "钢",
   "material.log": "原木",
   "material.wrought_iron": "熟铁",
-  "material.nethersteel": "下界钢"
+  "material.nethersteel": "下界钢",
+  "block.letitwalk_combat_walkers.combat_walker_mining_laser": "采矿激光器",
+  "block.letitwalk_combat_walkers.combat_walker_surface_miner": "露天采矿器",
+  "tooltip.letitwalk_combat_walkers.miner.summary": "可安装在战斗步行机上的红石触发采矿器",
+  "tooltip.letitwalk_combat_walkers.miner.trigger": "红石信号持续开启：自动挖掘过滤指定方块，每成功挖掘 1 格消耗 %s 电量",
+  "tooltip.letitwalk_combat_walkers.miner.stats": "射程 %s 格 | 过滤槽 %s 个 | 最多同时挖掘 %s 格 | 挖掘速度 %s（可采远古残骸）",
+  "tooltip.letitwalk_combat_walkers.miner.load": "CPU 占用：%s | 能量栅格占用：%s",
+  "tooltip.letitwalk_combat_walkers.miner.filter": "在武器代理器配置过滤槽；所有槽为空时不挖掘；产物存入代理器相邻容器，容器满或无容器时掉落在原方块位置",
+  "tooltip.letitwalk_combat_walkers.miner.placement": "安装在已转换的战斗步行机结构上；每台步行机每种只能安装一个；断电暂停，恢复供电后继续",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.header": "采矿器过滤槽",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.empty": "未安装采矿器",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.row": "已配置 %s/%s 槽 · 射程 %s 格 · 同时 %s 格 · 速度 %s",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.filter_click_help": "左键用光标物品设置过滤，右键或空手清空；不消耗物品。空的过滤槽不参与匹配，全部为空时不挖掘。"
 }

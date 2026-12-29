@@ -13,6 +13,7 @@ import com.combatwalkers.content.WalkerDamageReduction;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
 import com.combatwalkers.content.WalkerHealthEquipmentRuntime;
+import com.combatwalkers.content.WalkerMinerRuntime;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -707,11 +708,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "setRemoved", at = @At("HEAD"))
     private void cbw$releaseArmamentOnRemoval(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
+        WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "invalidate", at = @At("HEAD"))
     private void cbw$releaseArmamentOnInvalidate(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
+        WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "sable$tick", at = @At("RETURN"))
@@ -746,6 +749,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
 
         ArmamentCoordinator.tick(self);
         WalkerHealthEquipmentRuntime.tick(self);
+        WalkerMinerRuntime.tick(self);
 
         if (cbw$combatState.shield() != beforeShield || cbw$combatState.armor() != beforeArmor
                 || cbw$combatState.heat() != beforeHeat
@@ -763,6 +767,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         // Destruction removes the physical Sable bodies immediately; release
         // mounted leases before their ticks can disappear with the structure.
         ArmamentCoordinator.release(self);
+        WalkerMinerRuntime.release(self);
         self.syncToClients();
         if (self.getLevel() instanceof ServerLevel server) {
             ServerSubLevelContainer container = SubLevelContainer.getContainer(server);

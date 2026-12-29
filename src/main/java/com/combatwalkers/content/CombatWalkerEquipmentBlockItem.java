@@ -129,6 +129,28 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
                     .withStyle(ChatFormatting.DARK_GRAY));
             return;
         }
+        if (slot.isMiner()) {
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.summary")
+                    .withStyle(ChatFormatting.GRAY));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.trigger",
+                            CombatWalkerCoreItem.fmt(slot.energyCost()))
+                    .withStyle(ChatFormatting.AQUA));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.stats",
+                            CombatWalkerCoreItem.fmt(slot.minerRange()),
+                            slot.filterSlotCount(),
+                            slot.maxConcurrentBlocks(),
+                            CombatWalkerCoreItem.fmt(slot.toolSpeed()))
+                    .withStyle(ChatFormatting.AQUA));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.load",
+                            CombatWalkerCoreItem.fmt(slot.cpuLoad()),
+                            CombatWalkerCoreItem.fmt(slot.powerGridLoad()))
+                    .withStyle(ChatFormatting.GOLD));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.filter",
+                            slot.filterSlotCount()).withStyle(ChatFormatting.DARK_GRAY));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "miner.placement")
+                    .withStyle(ChatFormatting.DARK_GRAY));
+            return;
+        }
         String base = TOOLTIP_PREFIX + slot.serializedName() + ".";
         tooltip.add(Component.translatable(base + "summary").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable(base + "function").withStyle(ChatFormatting.AQUA));
@@ -173,7 +195,7 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
     }
 
     private boolean namesEquipment() {
-        return slot.isHealthEquipment() || slot.isAmplifier();
+        return slot.isHealthEquipment() || slot.isAmplifier() || slot.isMiner();
     }
 
     private static String percent(double fraction) {

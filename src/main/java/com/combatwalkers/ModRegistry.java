@@ -278,6 +278,26 @@ public final class ModRegistry {
                     () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_VOLTAGE_NANOFILM.get(),
                             new Item.Properties(), WalkerEquipmentSlot.VOLTAGE_NANOFILM));
 
+    // Redstone-triggered miners. Each block reserves its CPU / power-grid load
+    // and exposes its fixed ghost filter slots through the weapon proxy.
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_MINING_LASER =
+            BLOCKS.register("combat_walker_mining_laser",
+                    () -> equipmentBlock(WalkerEquipmentSlot.MINING_LASER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_MINING_LASER_ITEM =
+            ITEMS.register("combat_walker_mining_laser",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_MINING_LASER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.MINING_LASER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_SURFACE_MINER =
+            BLOCKS.register("combat_walker_surface_miner",
+                    () -> equipmentBlock(WalkerEquipmentSlot.SURFACE_MINER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_SURFACE_MINER_ITEM =
+            ITEMS.register("combat_walker_surface_miner",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_SURFACE_MINER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.SURFACE_MINER));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(
                     "walker_hand",

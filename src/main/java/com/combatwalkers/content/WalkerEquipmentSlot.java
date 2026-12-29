@@ -9,8 +9,11 @@ import org.jetbrains.annotations.Nullable;
  * installed. Radar and auxiliary-lock controllers provide capability gates;
  * the six health-equipment entries are redstone-driven shield rechargers and
  * armor repairers; the four amplifier entries reduce incoming shield or armor
- * damage. Energy costs, restore amounts, cycle lengths and damage reductions
- * are defined here as the single source of truth.
+ * damage. The two miner entries are redstone-driven excavation equipment;
+ * their range, filter capacity, concurrency, tool speed and energy cost per
+ * successfully mined block are defined here. Energy costs, restore amounts,
+ * cycle lengths and damage reductions are defined here as the single source
+ * of truth.
  */
 public enum WalkerEquipmentSlot {
     RADAR_CONTROLLER("combat_walker_radar_controller", "RadarControllerPos",
@@ -39,14 +42,23 @@ public enum WalkerEquipmentSlot {
     SELF_TUNING_SHIELD_MASK("combat_walker_self_tuning_shield_mask", "SelfTuningShieldMaskPos",
             2.0D, 1.0D, Effect.SHIELD_AMPLIFIER, 0.0D, 0.0D, 0, 0.10D),
     VOLTAGE_NANOFILM("combat_walker_voltage_nanofilm", "VoltageNanofilmPos",
-            1.0D, 1.0D, Effect.ARMOR_AMPLIFIER, 0.0D, 0.0D, 0, 0.10D);
+            1.0D, 1.0D, Effect.ARMOR_AMPLIFIER, 0.0D, 0.0D, 0, 0.10D),
+    // Redstone-triggered miners. Energy is spent per successfully mined block,
+    // never for scanning, waiting or failed (unpowered / blocked) attempts.
+    MINING_LASER("combat_walker_mining_laser", "MiningLaserPos",
+            2.0D, 4.0D, Effect.MINER, 0.2D, 0.0D, 0, 0.0D,
+            32.0D, 3, 1, 8.0F),
+    SURFACE_MINER("combat_walker_surface_miner", "SurfaceMinerPos",
+            5.0D, 10.0D, Effect.MINER, 0.1D, 0.0D, 0, 0.0D,
+            16.0D, 9, 4, 6.0F);
 
     public enum Effect {
         NONE,
         SHIELD_RECHARGER,
         ARMOR_REPAIRER,
         SHIELD_AMPLIFIER,
-        ARMOR_AMPLIFIER
+        ARMOR_AMPLIFIER,
+        MINER
     }
 
     private final String serializedName;
@@ -58,10 +70,22 @@ public enum WalkerEquipmentSlot {
     private final double restoreAmount;
     private final int durationTicks;
     private final double damageReduction;
+    private final double minerRange;
+    private final int filterSlots;
+    private final int maxConcurrentBlocks;
+    private final float toolSpeed;
 
     WalkerEquipmentSlot(String serializedName, String positionTag, double cpuLoad, double powerGridLoad,
                         Effect effect, double energyCost, double restoreAmount,
                         int durationTicks, double damageReduction) {
+        this(serializedName, positionTag, cpuLoad, powerGridLoad, effect, energyCost, restoreAmount,
+                durationTicks, damageReduction, 0.0D, 0, 0, 0.0F);
+    }
+
+    WalkerEquipmentSlot(String serializedName, String positionTag, double cpuLoad, double powerGridLoad,
+                        Effect effect, double energyCost, double restoreAmount,
+                        int durationTicks, double damageReduction,
+                        double minerRange, int filterSlots, int maxConcurrentBlocks, float toolSpeed) {
         this.serializedName = serializedName;
         this.positionTag = positionTag;
         this.cpuLoad = cpuLoad;
@@ -71,6 +95,10 @@ public enum WalkerEquipmentSlot {
         this.restoreAmount = restoreAmount;
         this.durationTicks = durationTicks;
         this.damageReduction = damageReduction;
+        this.minerRange = minerRange;
+        this.filterSlots = filterSlots;
+        this.maxConcurrentBlocks = maxConcurrentBlocks;
+        this.toolSpeed = toolSpeed;
     }
 
     /** Stable NBT name; never renamed. */
@@ -137,6 +165,31 @@ public enum WalkerEquipmentSlot {
     /** Always-on amplifier that needs no redstone, energy or cooldown. */
     public boolean isPassiveAmplifier() {
         return isAmplifier() && durationTicks == 0;
+    }
+
+    /** Redstone-triggered mining equipment (mining laser or surface miner). */
+    public boolean isMiner() {
+        return effect == Effect.MINER;
+    }
+
+    /** Maximum target distance in blocks from the miner block centre. */
+    public double minerRange() {
+        return minerRange;
+    }
+
+    /** Number of ghost item filter slots exposed in the weapon proxy. */
+    public int filterSlotCount() {
+        return filterSlots;
+    }
+
+    /** Maximum number of blocks this miner works on at the same time. */
+    public int maxConcurrentBlocks() {
+        return maxConcurrentBlocks;
+    }
+
+    /** Tool speed used by the vanilla hardness-based breaking formula. */
+    public float toolSpeed() {
+        return toolSpeed;
     }
 
     /**

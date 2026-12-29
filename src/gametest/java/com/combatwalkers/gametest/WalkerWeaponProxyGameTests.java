@@ -604,15 +604,16 @@ public final class WalkerWeaponProxyGameTests {
         CombatWalkerWeaponProxyMenu menu = new CombatWalkerWeaponProxyMenu(41, player.getInventory(),
                 proxyPos, handLeft, handRight, List.of(mountedPos), List.of(autoRow, bigRow), core, state);
 
-        // Legacy slots 0..47 keep their indices; 8 projectile + 8 propellant ghosts are appended.
+        // Legacy slots 0..47 keep their indices; 8 projectile + 8 propellant
+        // + 3 mining-laser + 9 surface-miner ghost slots are appended.
         if (CombatWalkerWeaponProxyMenu.MOUNTED_SLOT_START != 4 || CombatWalkerWeaponProxyMenu.PLAYER_SLOT_START != 12
                 || CombatWalkerWeaponProxyMenu.MAX_CANNONS != 8
                 || CombatWalkerWeaponProxyMenu.CANNON_SLOT_START != 48
                 || CombatWalkerWeaponProxyMenu.CANNON_SLOT_START != CombatWalkerWeaponProxyMenu.PLAYER_SLOT_START + 36
                 || CombatWalkerWeaponProxyMenu.CANNON_PROPELLANT_SLOT_START != 56
-                || CombatWalkerWeaponProxyMenu.TOTAL_SLOTS != 64
+                || CombatWalkerWeaponProxyMenu.TOTAL_SLOTS != 76
                 || menu.slots.size() != CombatWalkerWeaponProxyMenu.TOTAL_SLOTS) {
-            h.fail("weapon proxy slot total mismatch: expected 48 legacy + 8 projectile ghosts + 8 propellant ghosts = 64, got "
+            h.fail("weapon proxy slot total mismatch: expected 48 legacy + 8 projectile + 8 propellant + 12 miner ghosts = 76, got "
                     + menu.slots.size());
             return;
         }

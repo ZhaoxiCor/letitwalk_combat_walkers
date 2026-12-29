@@ -380,5 +380,17 @@
   "material.steel": "Steel",
   "material.log": "Log",
   "material.wrought_iron": "Wrought Iron",
-  "material.nethersteel": "Nethersteel"
+  "material.nethersteel": "Nethersteel",
+  "block.letitwalk_combat_walkers.combat_walker_mining_laser": "Mining Laser",
+  "block.letitwalk_combat_walkers.combat_walker_surface_miner": "Surface Miner",
+  "tooltip.letitwalk_combat_walkers.miner.summary": "Redstone-triggered mining equipment for combat walkers",
+  "tooltip.letitwalk_combat_walkers.miner.trigger": "Redstone ON: automatically mines blocks matching its filters; each successfully mined block spends %s energy",
+  "tooltip.letitwalk_combat_walkers.miner.stats": "Range %s blocks | %s filter slots | up to %s blocks at once | mining speed %s (harvests ancient debris)",
+  "tooltip.letitwalk_combat_walkers.miner.load": "CPU load: %s | Power Grid load: %s",
+  "tooltip.letitwalk_combat_walkers.miner.filter": "Configure filters in the weapon proxy; empty filters never match and no mining occurs while all are empty. Output goes to containers adjacent to the proxy, or drops at the original block position when full/missing",
+  "tooltip.letitwalk_combat_walkers.miner.placement": "Place on a converted combat walker structure; one of each type per walker; power loss pauses progress and restoring power resumes",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.header": "Miner filters",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.empty": "No miners installed",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.row": "Configured %s/%s · Range %s · Max %s · Speed %s",
+  "gui.letitwalk_combat_walkers.weapon_proxy.miner.filter_click_help": "Left-click with a carried item to set a filter; right-click or empty hand clears it; items are never consumed. Empty slots never match, and no mining occurs while all slots are empty."
 }

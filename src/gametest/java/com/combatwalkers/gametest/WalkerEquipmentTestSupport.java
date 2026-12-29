@@ -39,6 +39,8 @@ public final class WalkerEquipmentTestSupport {
             case REACTIVE_ARMOR_AMPLIFIER -> ModRegistry.COMBAT_WALKER_REACTIVE_ARMOR_AMPLIFIER.get();
             case SELF_TUNING_SHIELD_MASK -> ModRegistry.COMBAT_WALKER_SELF_TUNING_SHIELD_MASK.get();
             case VOLTAGE_NANOFILM -> ModRegistry.COMBAT_WALKER_VOLTAGE_NANOFILM.get();
+            case MINING_LASER -> ModRegistry.COMBAT_WALKER_MINING_LASER.get();
+            case SURFACE_MINER -> ModRegistry.COMBAT_WALKER_SURFACE_MINER.get();
         };
     }
 
@@ -62,6 +64,8 @@ public final class WalkerEquipmentTestSupport {
             case REACTIVE_ARMOR_AMPLIFIER -> core.getBlockPos().offset(-1, 0, 1);
             case SELF_TUNING_SHIELD_MASK -> core.getBlockPos().offset(1, 0, -1);
             case VOLTAGE_NANOFILM -> core.getBlockPos().offset(-1, 0, -1);
+            case MINING_LASER -> core.getBlockPos().offset(1, 0, 0);
+            case SURFACE_MINER -> core.getBlockPos().offset(-1, 0, 0);
         };
         return installAt(level, core, access, slot, pos);
     }
