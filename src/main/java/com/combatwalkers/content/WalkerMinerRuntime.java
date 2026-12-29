@@ -198,12 +198,14 @@ public final class WalkerMinerRuntime {
             resetTargeting(state);
         }
         List<ItemStack> filters = weaponState.minerFilters(slot);
-        boolean plotPowered = server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos);
-        boolean worldPowered = hasWorldNeighborSignal(server, origin);
-        boolean powered = plotPowered || worldPowered;
+        // Only redstone living in the same Sable sub-level (the walker's own
+        // plot) can trigger a miner. A redstone block or lever in the main
+        // level or another sub-level, even when it visually touches the miner,
+        // must not power it.
+        boolean powered = server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos);
         if (!powered || !WalkerMinerRules.hasAnyFilter(filters)) {
             // Paused, not lost: partial progress survives a redstone outage.
-            diagnose(server, slot, state, minerPos, owner, origin, plotPowered, worldPowered, filters, false);
+            diagnose(server, slot, state, minerPos, owner, origin, powered, filters, false);
             clearVisual(server, state);
             return;
         }
@@ -220,7 +222,7 @@ public final class WalkerMinerRuntime {
         }
 
         fillTargets(server, core, slot, filters, origin, state);
-        diagnose(server, slot, state, minerPos, owner, origin, plotPowered, worldPowered, filters, true);
+        diagnose(server, slot, state, minerPos, owner, origin, powered, filters, true);
 
         List<BlockPos> processing = new ArrayList<>(state.targets);
         for (BlockPos target : processing) {
@@ -472,36 +474,13 @@ public final class WalkerMinerRuntime {
     }
 
     /**
-     * Redstone signal coming from a block physically adjacent to the miner's
-     * world position, regardless of which sub-level (or main level) that power
-     * source lives in. The plot-space check covers redstone placed in the same
-     * Sable sub-level as the miner; this world-space check covers power sources
-     * placed against the walker's visible faces from another sub-level or the
-     * main world.
-     */
-    private static boolean hasWorldNeighborSignal(ServerLevel server, Vec3 origin) {
-        BlockPos worldPos = BlockPos.containing(origin);
-        if (server.hasNeighborSignal(worldPos)) {
-            return true;
-        }
-        for (Direction direction : Direction.values()) {
-            BlockPos neighbor = worldPos.relative(direction);
-            if (server.isLoaded(neighbor) && server.hasNeighborSignal(neighbor)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * Throttled state diagnostics (logged on state change, at most once per
      * second per miner) for troubleshooting installations that appear powered
      * and filtered but never mine.
      */
     private static void diagnose(ServerLevel server, WalkerEquipmentSlot slot, MinerState state,
                                  BlockPos minerPos, @Nullable SubLevel owner, Vec3 origin,
-                                 boolean plotPowered, boolean worldPowered,
-                                 List<ItemStack> filters, boolean active) {
+                                 boolean powered, List<ItemStack> filters, boolean active) {
         StringBuilder filterText = new StringBuilder();
         for (ItemStack filter : filters) {
             if (filter != null && !filter.isEmpty()) {
@@ -513,17 +492,17 @@ public final class WalkerMinerRuntime {
         }
         boolean hasTargets = !state.targets.isEmpty();
         String signature = (owner == null ? "world" : owner.getUniqueId().toString())
-                + '|' + plotPowered + '|' + worldPowered + '|' + filterText + '|' + hasTargets;
+                + '|' + powered + '|' + filterText + '|' + hasTargets;
         long now = server.getGameTime();
         if (now - state.lastDiagTick < 20 || signature.equals(state.lastDiag)) {
             return;
         }
         state.lastDiag = signature;
         state.lastDiagTick = now;
-        LOGGER.info("Miner {} at {}: owner={} origin=({}, {}, {}) plotPower={} worldPower={} filters=[{}] targets={} active={}",
+        LOGGER.info("Miner {} at {}: owner={} origin=({}, {}, {}) powered={} filters=[{}] targets={} active={}",
                 slot, minerPos, owner == null ? "world" : owner.getUniqueId().toString(),
                 String.format("%.2f", origin.x), String.format("%.2f", origin.y), String.format("%.2f", origin.z),
-                plotPowered, worldPowered, filterText, state.targets.size(), active);
+                powered, filterText, state.targets.size(), active);
     }
 
     private static void deliverDrops(ServerLevel server, WalkerCoreBlockEntity core,

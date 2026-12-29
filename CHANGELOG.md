@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.62 — 采矿器红石触发恢复为仅同子层（候选版）
+
+- **回退外部红石供电**：`WalkerMinerRuntime.tickMiner` 的通电判定恢复为仅 `server.isLoaded(minerPos) && server.hasNeighborSignal(minerPos)`（采矿器所在 Sable 子层 plot 坐标的六个相邻面）；删除 `hasWorldNeighborSignal`（不再检查采矿器逻辑世界位置所在格及其主世界相邻格）。放在主世界或步行机其他子层、即使紧贴采矿器可见位置的红石块/拉杆也不再触发采矿器。
+- **保留项**：0.0.61 的主世界坐标回退（`logicalCenter` 在方块无所属子层时直接返回主世界坐标）与限频诊断日志保留；日志字段由 `plotPower`/`worldPower` 简化为单一 `powered=<bool>`（仅同子层红石），其余字段不变：`Miner <slot> at <plotPos>: owner=<子层UUID|world> origin=(x,y,z) powered=<bool> filters=[<物品>] targets=<n> active=<bool>`。
+- **测试**：`armMountedMinersMineWorldTargets` 改为两阶段：先在两臂采矿器可见位置旁的主世界放置红石块供电 60 tick，断言两个目标均未被挖、电量不变；移除主世界红石块并在各自手臂子层内放置红石块后，两者均成功挖掉目标并合计耗电 0.3。JUnit `35/35`；完整 GameTest `158/158`（39.60 s）。
+
 ## 0.0.61 — 采矿器供电与主世界坐标回退加固（候选版）
 
 - **主世界放置回退**：`WalkerMinerRuntime.logicalCenter` 在 `Sable.HELPER.getContaining(level, minerPos)` 返回空时直接返回方块自身的世界坐标，不再用船体子层姿态变换主世界坐标（0.0.60 的船体回退会把已处于主世界的采矿器坐标再次变换到错误位置）。

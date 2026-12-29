@@ -835,6 +835,8 @@ public final class WalkerMinerGameTests {
                     Blocks.ANCIENT_DEBRIS, Blocks.DIAMOND_ORE};
             BlockPos[] targets = new BlockPos[2];
             BlockPos[] miners = new BlockPos[2];
+            SubLevel[] segments = new SubLevel[2];
+            BlockPos[] worldSignals = new BlockPos[2];
             int index = 0;
             for (LegRuntime leg : core.legs) {
                 if (index >= slots.length) {
@@ -872,33 +874,29 @@ public final class WalkerMinerGameTests {
                             + "segmentOrigin=" + origin + " hullOrigin=" + hullPoseOrigin);
                     return;
                 }
-                if (index == 0) {
-                    // Laser: redstone block inside the same arm sub-level.
-                    BlockPos signalPos = WalkerEquipmentTestSupport.freeNeighbor(level, segment, minerPos);
-                    if (signalPos == null) {
-                        h.fail("no adjacent free cell for redstone power next to miner " + slot);
-                        return;
-                    }
-                    level.setBlock(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
-                    if (!level.hasNeighborSignal(minerPos)) {
-                        h.fail("adjacent redstone block in the arm segment did not power " + slot);
-                        return;
-                    }
-                } else {
-                    // Surface miner: redstone block placed in the main world
-                    // against the miner's visible world position (not in the
-                    // arm sub-level). The runtime must still see this power.
-                    BlockPos worldSignal = BlockPos.containing(origin).offset(1, 0, 0);
-                    level.setBlockAndUpdate(worldSignal, Blocks.REDSTONE_BLOCK.defaultBlockState());
-                    if (level.hasNeighborSignal(minerPos)) {
-                        h.fail("test setup expected no sub-level redstone power for " + slot);
-                        return;
-                    }
+                // Put a redstone block in the main level adjacent to the
+                // miner's visible position. It must NOT trigger the miner:
+                // only redstone inside the walker's own sub-level may.
+                BlockPos worldSignal = findWorldOnlySignalCell(level, origin);
+                if (worldSignal == null) {
+                    h.fail("no free main-level cell adjacent to miner " + slot);
+                    return;
+                }
+                level.setBlockAndUpdate(worldSignal, Blocks.REDSTONE_BLOCK.defaultBlockState());
+                if (Sable.HELPER.getContaining(level, worldSignal) != null) {
+                    h.fail("world-side redstone test cell unexpectedly belongs to a sub-level: " + worldSignal);
+                    return;
+                }
+                if (level.hasNeighborSignal(minerPos)) {
+                    h.fail("test setup expected no sub-level redstone power for " + slot);
+                    return;
                 }
                 BlockPos target = BlockPos.containing(origin).offset(0, -2, 2);
                 level.setBlockAndUpdate(target, targetBlocks[index].defaultBlockState());
                 targets[index] = target;
                 miners[index] = minerPos;
+                segments[index] = segment;
+                worldSignals[index] = worldSignal;
                 index++;
             }
             if (index != 2) {
@@ -913,6 +911,38 @@ public final class WalkerMinerGameTests {
                 return;
             }
             double startEnergy = combat.capacitance();
+            // Phase 1: only main-level redstone touching the miner's visible
+            // position. Nothing may be mined and no energy may be spent.
+            for (int i = 0; i < 60; i++) {
+                WalkerMinerRuntime.tick(core);
+            }
+            for (int i = 0; i < 2; i++) {
+                if (level.getBlockState(targets[i]).isAir()) {
+                    h.fail("main-level redstone outside the walker sub-level triggered " + slots[i]
+                            + " at " + miners[i] + " (world signal " + worldSignals[i] + ")");
+                    return;
+                }
+            }
+            if (Math.abs(startEnergy - combat.capacitance()) > 1.0E-6D) {
+                h.fail("miner consumed energy from a main-level redstone source: spent "
+                        + (startEnergy - combat.capacitance()));
+                return;
+            }
+            // Phase 2: remove the world-side sources and power each miner from
+            // a redstone block inside its own arm sub-level.
+            for (int i = 0; i < 2; i++) {
+                level.setBlockAndUpdate(worldSignals[i], Blocks.AIR.defaultBlockState());
+                BlockPos signalPos = WalkerEquipmentTestSupport.freeNeighbor(level, segments[i], miners[i]);
+                if (signalPos == null) {
+                    h.fail("no adjacent free cell for redstone power next to miner " + slots[i]);
+                    return;
+                }
+                level.setBlock(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+                if (!level.hasNeighborSignal(miners[i])) {
+                    h.fail("adjacent redstone block in the arm segment did not power " + slots[i]);
+                    return;
+                }
+            }
             for (int i = 0; i < 160; i++) {
                 WalkerMinerRuntime.tick(core);
             }
@@ -934,6 +964,31 @@ public final class WalkerMinerGameTests {
             WalkerMinerRuntime.release(core);
             h.succeed();
         });
+    }
+
+    @org.jetbrains.annotations.Nullable
+    private static BlockPos findWorldOnlySignalCell(ServerLevel level, Vec3 origin) {
+        BlockPos worldPos = BlockPos.containing(origin);
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 2) {
+                        continue;
+                    }
+                    BlockPos candidate = worldPos.offset(dx, dy, dz);
+                    if (!level.isLoaded(candidate) || !level.getBlockState(candidate).isAir()
+                            || level.getBlockEntity(candidate) != null
+                            || Sable.HELPER.getContaining(level, candidate) != null) {
+                        continue;
+                    }
+                    // The reverted world-side check examined this cell and its
+                    // six neighbours, so a source at distance 1 or 2 from
+                    // worldPos would have powered the miner before 0.0.62.
+                    return candidate.immutable();
+                }
+            }
+        }
+        return null;
     }
 
     private static BlockPos giantPad(ServerLevel level, int slot) {
