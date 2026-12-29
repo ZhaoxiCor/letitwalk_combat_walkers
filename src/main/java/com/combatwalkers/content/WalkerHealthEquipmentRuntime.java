@@ -9,8 +9,10 @@ import net.minecraft.server.level.ServerLevel;
  * {@link WalkerHealthEquipment}. A slot counts as powered only while its
  * validated block position has an adjacent redstone signal, matching normal
  * block redstone behavior (levers, redstone blocks, dust, repeaters, and any
- * mod-provided weak power on the walker). Removing the signal clears that
- * slot's cooldown and cancels pending armor repairs on the next tick.
+ * mod-provided weak power on the walker). The signal only gates starting a new
+ * cycle: an active cooldown keeps advancing without it, armor repairs already
+ * in their windup still complete, and flickering the signal cannot reset or
+ * shorten the cooldown.
  */
 public final class WalkerHealthEquipmentRuntime {
     private WalkerHealthEquipmentRuntime() {

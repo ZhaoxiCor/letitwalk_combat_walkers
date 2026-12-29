@@ -196,7 +196,7 @@ public final class WalkerHealthEquipmentGameTests {
     }
 
     @GameTest(template = "chair_test", batch = "walker_health_equipment", timeoutTicks = 100)
-    public static void redstoneDrivesShieldRechargerAndStopsWhenUnpowered(GameTestHelper h) {
+    public static void redstoneDrivesShieldRechargerAndCooldownSurvivesSignalLoss(GameTestHelper h) {
         ServerLevel level = h.getLevel();
         BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
         TestWalkerCore core = newCore(level, corePos);
@@ -220,7 +220,7 @@ public final class WalkerHealthEquipmentGameTests {
         BlockPos signalPos = equipmentPos.above();
         combat.hurt(6.0D); // shield 4 / armor 10 / energy 10
 
-        // No redstone signal: no effect, no energy, no cooldown.
+        // No redstone signal: no new cycle, no energy, no cooldown.
         WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.shield(), 4.0D) || !close(combat.capacitance(), 10.0D)
                 || equipment.cooldownTicks(slot) != 0) {
@@ -240,7 +240,7 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
 
-        // Next tick is only cooldown reduction, not another immediate heal.
+        // One tick later the cooldown is counting, not reset.
         WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.shield(), 6.0D) || !close(combat.capacitance(), 8.0D)
                 || equipment.cooldownTicks(slot) != 39) {
@@ -249,23 +249,78 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
 
-        // Cutting the redstone signal clears the cooldown and stops spending.
+        // Cutting the signal keeps the cooldown advancing.
         level.setBlockAndUpdate(signalPos, Blocks.AIR.defaultBlockState());
         WalkerHealthEquipmentRuntime.tick(core);
-        if (!close(combat.shield(), 6.0D) || !close(combat.capacitance(), 8.0D)
-                || equipment.cooldownTicks(slot) != 0) {
-            h.fail("cutting redstone did not stop the shield recharger: cooldown="
+        if (equipment.cooldownTicks(slot) != 38) {
+            h.fail("cutting redstone reset the shield cooldown instead of finishing it: cooldown="
                     + equipment.cooldownTicks(slot));
             return;
         }
 
-        // Re-powering after damage activates immediately again (fresh cycle).
+        // Re-powering during that cooldown cannot buy an early second heal.
         combat.hurt(4.0D); // shield 2, armor untouched
         level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
         WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.shield(), 2.0D) || !close(combat.capacitance(), 8.0D)
+                || equipment.cooldownTicks(slot) != 37) {
+            h.fail("re-powering during shield cooldown healed early: shield=" + combat.shield()
+                    + " energy=" + combat.capacitance() + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+        for (int i = 0; i < 36; i++) {
+            WalkerHealthEquipmentRuntime.tick(core);
+        }
+        if (!close(combat.shield(), 2.0D) || !close(combat.capacitance(), 8.0D)
+                || equipment.cooldownTicks(slot) != 1) {
+            h.fail("shield recharger did not hold off until the original cooldown ended: shield="
+                    + combat.shield() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+        WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.shield(), 4.0D) || !close(combat.capacitance(), 6.0D)
                 || equipment.cooldownTicks(slot) != 40) {
-            h.fail("re-powered small shield recharger did not start a fresh immediate cycle: shield="
+            h.fail("shield recharger did not start the next paid cycle when cooldown ended powered: shield="
+                    + combat.shield() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+
+        // Losing the signal for this whole cooldown lets it finish to zero,
+        // but starts no further shield activation while unpowered.
+        level.setBlockAndUpdate(signalPos, Blocks.AIR.defaultBlockState());
+        for (int i = 0; i < 39; i++) {
+            WalkerHealthEquipmentRuntime.tick(core);
+        }
+        if (equipment.cooldownTicks(slot) != 1) {
+            h.fail("unpowered shield cooldown did not reach its final tick: "
+                    + equipment.cooldownTicks(slot));
+            return;
+        }
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.shield(), 4.0D) || !close(combat.capacitance(), 6.0D)
+                || equipment.cooldownTicks(slot) != 0) {
+            h.fail("shield cooldown completion without redstone changed stats or started a new cycle: shield="
+                    + combat.shield() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.shield(), 4.0D) || !close(combat.capacitance(), 6.0D)
+                || equipment.cooldownTicks(slot) != 0) {
+            h.fail("idle unpowered shield recharger should remain idle");
+            return;
+        }
+
+        // A full shield still pays and starts a fresh cooldown once the old
+        // cooldown has finished and power is present.
+        combat.addShield(100.0D); // clamp back to full
+        level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.shield(), 10.0D) || !close(combat.capacitance(), 4.0D)
+                || equipment.cooldownTicks(slot) != 40) {
+            h.fail("full-shield cycle at ready state did not pay and enter cooldown: shield="
                     + combat.shield() + " energy=" + combat.capacitance()
                     + " cooldown=" + equipment.cooldownTicks(slot));
             return;
@@ -275,7 +330,7 @@ public final class WalkerHealthEquipmentGameTests {
     }
 
     @GameTest(template = "chair_test", batch = "walker_health_equipment", timeoutTicks = 100)
-    public static void redstoneDrivesArmorRepairerAfterFortyTickWindup(GameTestHelper h) {
+    public static void signalLossStillCompletesArmorRepairThenStopsNextCycle(GameTestHelper h) {
         ServerLevel level = h.getLevel();
         BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
         TestWalkerCore core = newCore(level, corePos);
@@ -299,7 +354,7 @@ public final class WalkerHealthEquipmentGameTests {
         BlockPos signalPos = equipmentPos.above();
         combat.hurt(19.0D); // shield 0 / armor 1 / energy 10
 
-        // Unpowered: neither energy nor cooldown changes.
+        // Unpowered at idle: no new cycle.
         WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.armor(), 1.0D) || !close(combat.capacitance(), 10.0D)
                 || equipment.cooldownTicks(slot) != 0) {
@@ -320,48 +375,90 @@ public final class WalkerHealthEquipmentGameTests {
             return;
         }
 
-        for (int i = 0; i < 39; i++) {
+        for (int i = 0; i < 10; i++) {
             WalkerHealthEquipmentRuntime.tick(core);
-            if (!close(combat.armor(), 1.0D) || !close(combat.capacitance(), 10.0D)) {
-                h.fail("armor was restored before the 40-tick windup completed at tick " + i);
-                return;
-            }
         }
-        if (equipment.cooldownTicks(slot) != 1) {
-            h.fail("armor repairer cooldown should be 1 tick just before completion: "
+        if (equipment.cooldownTicks(slot) != 30) {
+            h.fail("armor windup did not count down to 30 while powered: "
                     + equipment.cooldownTicks(slot));
+            return;
+        }
+
+        // The signal dies mid-windup; cooldown still advances.
+        level.setBlockAndUpdate(signalPos, Blocks.AIR.defaultBlockState());
+        for (int i = 0; i < 29; i++) {
+            WalkerHealthEquipmentRuntime.tick(core);
+        }
+        if (equipment.cooldownTicks(slot) != 1 || !close(combat.armor(), 1.0D)
+                || !close(combat.capacitance(), 10.0D)) {
+            h.fail("signal loss paused or charged the armor windup: cooldown="
+                    + equipment.cooldownTicks(slot) + " armor=" + combat.armor()
+                    + " energy=" + combat.capacitance());
+            return;
+        }
+
+        // That already-started repair completes even with redstone still off.
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+                || equipment.cooldownTicks(slot) != 0) {
+            h.fail("armor repair in its windup did not complete without redstone: armor="
+                    + combat.armor() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
             return;
         }
         WalkerHealthEquipmentRuntime.tick(core);
         if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+                || equipment.cooldownTicks(slot) != 0) {
+            h.fail("unpowered armor repairer started another cycle after completing the first");
+            return;
+        }
+
+        // Power returns: a new 40-tick windup starts with no immediate repair.
+        level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
                 || equipment.cooldownTicks(slot) != 40) {
-            h.fail("small armor repairer did not pay 2 energy for 2 armor at cooldown end: armor="
+            h.fail("re-powered armor repairer did not start a fresh windup: armor="
+                    + combat.armor() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+        for (int i = 0; i < 39; i++) {
+            WalkerHealthEquipmentRuntime.tick(core);
+        }
+        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+                || equipment.cooldownTicks(slot) != 1) {
+            h.fail("second armor windup completed early or started another cycle: armor="
+                    + combat.armor() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
+            return;
+        }
+        WalkerHealthEquipmentRuntime.tick(core);
+        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 6.0D)
+                || equipment.cooldownTicks(slot) != 40) {
+            h.fail("powered armor repairer did not complete its second cycle: armor="
                     + combat.armor() + " energy=" + combat.capacitance()
                     + " cooldown=" + equipment.cooldownTicks(slot));
             return;
         }
 
-        // Cutting power cancels an unfinished windup without spending energy.
+        // The next cycle has already started while powered. Cutting power now
+        // still lets that cycle finish its repair, then stops further cycles.
         level.setBlockAndUpdate(signalPos, Blocks.AIR.defaultBlockState());
-        WalkerHealthEquipmentRuntime.tick(core);
-        level.setBlockAndUpdate(signalPos, Blocks.REDSTONE_BLOCK.defaultBlockState());
-        WalkerHealthEquipmentRuntime.tick(core);
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 39; i++) {
             WalkerHealthEquipmentRuntime.tick(core);
         }
-        if (equipment.cooldownTicks(slot) != 20) {
-            h.fail("second armor repair windup did not count down to 20: "
-                    + equipment.cooldownTicks(slot));
+        if (!close(combat.armor(), 5.0D) || !close(combat.capacitance(), 6.0D)
+                || equipment.cooldownTicks(slot) != 1) {
+            h.fail("ongoing armor repair cycle did not advance after signal loss: armor="
+                    + combat.armor() + " energy=" + combat.capacitance()
+                    + " cooldown=" + equipment.cooldownTicks(slot));
             return;
         }
-        level.setBlockAndUpdate(signalPos, Blocks.AIR.defaultBlockState());
         WalkerHealthEquipmentRuntime.tick(core);
-        for (int i = 0; i < 5; i++) {
-            WalkerHealthEquipmentRuntime.tick(core);
-        }
-        if (!close(combat.armor(), 3.0D) || !close(combat.capacitance(), 8.0D)
+        if (!close(combat.armor(), 7.0D) || !close(combat.capacitance(), 4.0D)
                 || equipment.cooldownTicks(slot) != 0) {
-            h.fail("cutting redstone did not cancel pending armor repair without energy: armor="
+            h.fail("armor repair cycle did not finish after signal loss or started a new one: armor="
                     + combat.armor() + " energy=" + combat.capacitance()
                     + " cooldown=" + equipment.cooldownTicks(slot));
             return;
