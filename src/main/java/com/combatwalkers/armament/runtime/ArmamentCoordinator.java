@@ -24,6 +24,7 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
+import com.combatwalkers.content.WalkerWeaponConfigCleanup;
 import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
@@ -116,6 +117,11 @@ public final class ArmamentCoordinator {
             release(core);
             return;
         }
+        // Drop saved hand/cannon filters whose physical block is gone. Block
+        // hooks do this immediately; this per-tick pass is the fallback for
+        // removals that bypass them and runs only on real Sable walkers.
+        WalkerWeaponConfigCleanup.pruneMissing(core, server, state,
+                pos -> ArmamentStations.isLiveCannonMountAt(server, pos));
         Runtime runtime = RUNTIMES.computeIfAbsent(core, ignored -> new Runtime());
         runtime.tick(server, core, access, state, combat);
     }

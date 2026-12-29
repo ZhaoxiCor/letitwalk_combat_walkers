@@ -8,6 +8,7 @@ import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandPlacement;
 import com.combatwalkers.content.WalkerJetEnhancements;
+import com.combatwalkers.content.WalkerWeaponState;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.letitwalk.ModContent;
 import dev.letitwalk.content.LegJointBlock;
@@ -28,11 +29,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
@@ -183,6 +188,47 @@ public final class WalkerHandGameTests {
             }
             if (!assembledArmTipAcceptsHand(level, handlessArm)) {
                 h.fail("hand placement was rejected at the end of an assembled arm");
+                return;
+            }
+            // Removing a hand block drops only its saved ammo-filter mark from
+            // the walker core; the gripped weapon and buffered live rounds
+            // remain in the entry so the existing recovery path can return them.
+            CombatWalkerAccess access = (CombatWalkerAccess) core;
+            if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
+                h.fail("could not convert assembled walker for hand filter clean-up test");
+                return;
+            }
+            WalkerWeaponState weapons = access.getOrCreateWeaponState();
+            if (weapons == null
+                    || !weapons.setWeapon(assembledHand, new ItemStack(Items.IRON_SWORD))
+                    || !weapons.setAmmoFilter(assembledHand, new ItemStack(Items.ARROW))
+                    || !weapons.setAmmoBuffer(assembledHand, new ItemStack(Items.ARROW, 3))) {
+                h.fail("could not configure hand weapon and ammo filter for removal clean-up test");
+                return;
+            }
+            BlockPos removedHand = assembledHand;
+            if (!level.setBlockAndUpdate(removedHand, Blocks.AIR.defaultBlockState())) {
+                h.fail("could not remove assembled hand block for filter clean-up test");
+                return;
+            }
+            CompoundTag coreTag = new CompoundTag();
+            core.write(coreTag, level.registryAccess(), false);
+            ListTag savedHands = coreTag.getCompound("cbwWeaponState")
+                    .getList("Hands", Tag.TAG_COMPOUND);
+            boolean savedEntry = false;
+            boolean savedFilter = false;
+            for (int i = 0; i < savedHands.size(); i++) {
+                CompoundTag entry = savedHands.getCompound(i);
+                if (entry.getLong("Pos") == removedHand.asLong()) {
+                    savedEntry = true;
+                    savedFilter = entry.contains("AmmoFilter");
+                }
+            }
+            if (!weapons.ammoFilter(removedHand).isEmpty() || savedFilter || !savedEntry
+                    || !weapons.weapon(removedHand).is(Items.IRON_SWORD)) {
+                h.fail("removing hand block did not drop only its saved ammo filter: filter="
+                        + weapons.ammoFilter(removedHand) + " savedEntry=" + savedEntry
+                        + " savedFilter=" + savedFilter + " weapon=" + weapons.weapon(removedHand));
                 return;
             }
             forceChunks(level, pad, false);

@@ -111,6 +111,11 @@ public class WalkerHandBlock extends Block implements EntityBlock {
         super.onRemove(state, level, pos, newState, movedByPiston);
         if (!level.isClientSide && !movedByPiston && !state.is(newState.getBlock())) {
             BuiltLegAssembler.markEdited();
+            // The ammo filter mark belongs to this physical hand. A player
+            // break still refunds the weapon and live rounds afterwards
+            // through onDestroyedByPlayer; clearing only the mark here keeps
+            // that recovery path intact.
+            WalkerWeaponConfigCleanup.clearHandAmmoFilterAt(level, pos);
         }
     }
 

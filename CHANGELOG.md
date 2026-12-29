@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.58 — 移除方块时清理过滤配置（候选版）
+
+- **手部武器弹药过滤**：手部方块被破坏或移除时，`WalkerHandBlock.onRemove` 立即清除核心 `WalkerWeaponState` 中该手位的 `AmmoFilter` 标记，并调用 `setChanged()` 标记核心保存。准星/实弹退回逻辑不变：玩家拆除时仍由 `onDestroyedByPlayer` 通过原有 `WalkerWeaponRefund` 退回武器、弹匣实弹与缓冲弹药；非玩家拆除时这些实物数据继续保留到原有恢复路径取回，只有过滤标记被移除，条目清空时整个手位条目一并删除。
+- **CBC 炮座**：炮座方块被移除（`CannonMountBlockEntityMixin` 的 `remove` 钩子）或火炮被拆解（`disassemble` 钩子，包括扳手拆炮和方块破坏触发的原生拆解）时，移除核心 `WalkerWeaponState.Cannons` 中该炮位的整条配置（触发方式、瞄准来源、弹药过滤、发射药过滤），并递增 `cannonConfigRevision` 以通知协调器刷新站点。只清除该坐标，其他炮座不受影响；同位置之后装上的新炮不会继承旧配置。未加载区块不会触发 `remove` 钩子，因此重新加载世界不会误删。
+- **采矿器挖掘过滤**：采矿器方块 `onRemove` 走 `WalkerEquipmentRules.unbindRemoved`，除清除安装位置外还清除 `MinerFilters` 中该槽位的全部过滤数据并递增 `minerConfigRevision`，正在运行的采矿器随即丢弃目标与进度；重新安装的采矿器从空过滤开始（`bindPlaced` 也会清理旧存档遗留的同槽过滤）。只清除被移除的槽位，其他已安装采矿器（如激光器）的过滤保持不变；`resolve` 会清理无安装位置且未加载的孤立过滤数据，但区块暂时未加载的已安装采矿器不会丢失过滤。
+- **回退校验与边界**：`ArmamentCoordinator.tick` 对真实 Sable 步行机调用 `WalkerWeaponConfigCleanup.pruneMissing`：仅在位置已加载且该处已不是手部方块 / 存活的 CBC 炮座方块实体时清理对应配置，覆盖绕过方块钩子的结构编辑；合成测试用无 Sable 船体的核心不参与此回退，避免误删测试数据。
+- **测试与验证**：`WalkerMinerGameTests` 更新为：移除露天采矿器后仅其 9 槽过滤从状态与 `MinerFilters` NBT 消失、采矿激光器过滤保留，重新安装后过滤为空；再次配置后验证核心 NBT 往返，并在两件都移除后确认 `MinerFilters` 为空。`WalkerHandGameTests` 在真实 Sable 步行机上验证移除手部方块后核心 `cbwWeaponState.Hands` 中该手位不含 `AmmoFilter` 且武器与缓冲弹药仍保留。`MountedCannonSableGameTests` 在真实 Sable 步行机上验证拆炮后与移除炮座方块后 `Cannons` 中该炮位配置被清除。JUnit `35/35`；清空测试世界后的完整 GameTest `157/157`（21.14 s）。
+
 ## 0.0.57 — 红石触发采矿激光器与露天采矿器（候选版）
 
 - **两种采矿器方块装备**：新增 `combat_walker_mining_laser`（采矿激光器）与 `combat_walker_surface_miner`（露天采矿器），均为只能安装在已转换战斗步行机结构上的独立 `WalkerEquipmentSlot` 方块，每台每种最多一个；带独立 16×16 像素贴图、方块/物品模型、方块状态、掉落表、镐标签、创造标签、有序合成配方、中英文名称与悬浮提示。原始负载合计 `7 CPU / 14 PG`，仍由 `ArmamentCoordinator` 先于武器站预约。

@@ -26,6 +26,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -302,9 +304,24 @@ public final class WalkerMinerGameTests {
             return;
         }
 
-        // Removing a miner hides/deactivates its ghost slots and rejects clicks;
-        // its stored filters survive and return when it is reinstalled.
+        // Removing a miner hides/deactivates its ghost slots, rejects clicks
+        // and drops its saved filters from the core NBT. Other installed
+        // miners keep their own filters.
         WalkerEquipmentTestSupport.remove(level, core, access, SURFACE);
+        CompoundTag afterRemovalTag = new CompoundTag();
+        core.write(afterRemovalTag, level.registryAccess(), false);
+        ListTag remainingMinerTags = afterRemovalTag.getCompound("cbwWeaponState")
+                .getList("MinerFilters", Tag.TAG_COMPOUND);
+        if (remainingMinerTags.size() != 1
+                || !LASER.serializedName().equals(remainingMinerTags.getCompound(0).getString("Slot"))
+                || WalkerMinerRules.hasAnyFilter(state.minerFilters(SURFACE))
+                || !state.minerFilter(LASER, 0).is(Items.ANCIENT_DEBRIS)
+                || !state.minerFilter(SURFACE, 0).isEmpty()) {
+            h.fail("removing surface miner did not drop only its saved filters: tags="
+                    + remainingMinerTags + " laser=" + state.minerFilter(LASER, 0)
+                    + " surface=" + state.minerFilter(SURFACE, 0));
+            return;
+        }
         CombatWalkerWeaponProxyMenu laserOnly = new CombatWalkerWeaponProxyMenu(52, player.getInventory(),
                 proxyPos, null, null, List.of(), List.of(), core, state);
         if (laserOnly.minerCount() != 1 || laserOnly.minerAt(0).slot() != LASER
@@ -315,10 +332,10 @@ public final class WalkerMinerGameTests {
         laserOnly.setCarried(new ItemStack(Items.GOLD_INGOT, 2));
         laserOnly.clicked(CombatWalkerWeaponProxyMenu.SURFACE_MINER_SLOT_START,
                 0, ClickType.PICKUP, player);
-        if (!state.minerFilter(SURFACE, 0).is(Items.ANCIENT_DEBRIS)
+        if (!state.minerFilter(SURFACE, 0).isEmpty()
                 || !laserOnly.getCarried().is(Items.GOLD_INGOT)
                 || laserOnly.getCarried().getCount() != 2) {
-            h.fail("inactive miner ghost slot accepted a click");
+            h.fail("inactive miner ghost slot accepted a click or restored removed filters");
             return;
         }
         laserOnly.setCarried(ItemStack.EMPTY);
@@ -327,8 +344,16 @@ public final class WalkerMinerGameTests {
             return;
         }
         if (!surfacePos.equals(equipment.position(SURFACE))
-                || !close(WalkerEquipmentRules.resolve(core).load().cpu(), 7.0D)) {
-            h.fail("reinstalled surface miner did not restore its position/load");
+                || !close(WalkerEquipmentRules.resolve(core).load().cpu(), 7.0D)
+                || WalkerMinerRules.hasAnyFilter(state.minerFilters(SURFACE))) {
+            h.fail("reinstalled surface miner did not restore its position/load or inherited stale filters");
+            return;
+        }
+        // The reinstalled miner starts clean; configure its sparse filters
+        // again so the core NBT round trip below keeps covering them.
+        if (!state.setMinerFilter(SURFACE, 0, new ItemStack(Items.ANCIENT_DEBRIS))
+                || !state.setMinerFilter(SURFACE, 8, new ItemStack(Items.DEEPSLATE))) {
+            h.fail("could not configure the reinstalled surface miner for the NBT round trip");
             return;
         }
 
@@ -476,6 +501,15 @@ public final class WalkerMinerGameTests {
         }
         for (WalkerEquipmentSlot slot : new WalkerEquipmentSlot[]{LASER, SURFACE}) {
             WalkerEquipmentTestSupport.remove(level, core, access, slot);
+        }
+        CompoundTag cleanedTag = new CompoundTag();
+        core.write(cleanedTag, level.registryAccess(), false);
+        if (WalkerMinerRules.hasAnyFilter(state.minerFilters(LASER))
+                || WalkerMinerRules.hasAnyFilter(state.minerFilters(SURFACE))
+                || cleanedTag.getCompound("cbwWeaponState")
+                .getList("MinerFilters", Tag.TAG_COMPOUND).size() != 0) {
+            h.fail("removing both miners left saved mining filters behind");
+            return;
         }
         ArmamentCoordinator.release(core);
         WalkerMinerRuntime.release(core);

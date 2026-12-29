@@ -95,9 +95,10 @@ public final class WalkerEquipmentTestSupport {
             if (level.isLoaded(pos)) {
                 level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
             }
-            if (equipment.setPosition(slot, null)) {
-                core.setChanged();
-            }
+            // Production block hooks resolve the owning core through Sable;
+            // synthetic test cores have no hull, so invoke the same removal
+            // logic directly to keep position and miner-filter clean-up equal.
+            WalkerEquipmentRules.unbindRemoved(core, pos, slot);
         }
     }
 

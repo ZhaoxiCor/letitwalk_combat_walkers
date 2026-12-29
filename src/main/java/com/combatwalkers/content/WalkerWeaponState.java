@@ -434,6 +434,23 @@ public final class WalkerWeaponState {
     }
 
     /**
+     * Drops every saved mining filter of one miner slot when its physical
+     * block is destroyed or removed. The next installed miner starts with
+     * empty filters. Returns whether the saved data changed; the revision is
+     * bumped so any running miner drops its current target and progress.
+     */
+    public boolean clearMinerFilters(WalkerEquipmentSlot slot) {
+        if (slot == null || !slot.isMiner()) {
+            return false;
+        }
+        if (minerFilters.remove(slot) == null) {
+            return false;
+        }
+        minerConfigRevision++;
+        return true;
+    }
+
+    /**
      * Transient revision bumped whenever a miner filter changes. Miners watch
      * it to drop current targets/progress and rescan with the new filter set.
      */
@@ -519,6 +536,26 @@ public final class WalkerWeaponState {
         return getOrCreateHand(pos).replaceAmmoFilter(stack);
     }
 
+    /**
+     * Drops the saved ammo-filter mark of one hand whose physical block has
+     * been destroyed or removed. Live rounds and the gripped weapon stay in
+     * the entry so the existing refund/recovery path can still return them;
+     * an entry with nothing left to recover is removed completely. Returns
+     * whether the saved data changed.
+     */
+    public boolean clearHandAmmoFilter(BlockPos pos) {
+        HandEntry entry = hands.get(pos);
+        if (entry == null || entry.ammoFilter.isEmpty()) {
+            return false;
+        }
+        entry.ammoFilter = ItemStack.EMPTY;
+        if (entry.weapon.isEmpty() && entry.ammoBuffer.isEmpty()
+                && entry.magazine == 0 && entry.reloadTicks == 0) {
+            hands.remove(pos);
+        }
+        return true;
+    }
+
     /** Take the real contents once. Neither the ammo filter nor the hand's render copy is inventory. */
     List<ItemStack> takeHandContents(BlockPos pos) {
         HandEntry entry = hands.get(pos);
@@ -559,6 +596,21 @@ public final class WalkerWeaponState {
 
     public boolean setMountedAmmoBuffer(BlockPos pos, ItemStack stack) {
         return getOrCreateMounted(pos).setAmmoBuffer(stack);
+    }
+
+    /** Removes every saved setting (binding, aim source, both filters) of one cannon mount. */
+    public boolean clearCannonConfig(BlockPos pos) {
+        Objects.requireNonNull(pos, "pos");
+        if (cannons.remove(pos) == null) {
+            return false;
+        }
+        cannonConfigRevision++;
+        return true;
+    }
+
+    /** Plot-local positions that currently have saved cannon configuration. */
+    public List<BlockPos> cannonPositions() {
+        return List.copyOf(cannons.keySet());
     }
 
     /**

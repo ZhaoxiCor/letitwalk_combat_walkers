@@ -83,6 +83,19 @@ public final class WalkerEquipmentRules {
                 positions.put(slot, pos);
             }
         }
+        // A miner filter only belongs to a physically installed miner. Drop
+        // orphaned filter data (old saves or removals without a block hook),
+        // but keep the filters while a cached part is merely unloaded.
+        boolean filtersCleared = false;
+        for (WalkerEquipmentSlot slot : WalkerMinerRuntime.MINER_SLOTS) {
+            if (!positions.containsKey(slot)
+                    && (equipment == null || equipment.position(slot) == null)) {
+                filtersCleared |= clearMinerFilters(core, slot);
+            }
+        }
+        if (filtersCleared) {
+            core.setChanged();
+        }
         return positions.isEmpty() ? Snapshot.EMPTY : new Snapshot(positions);
     }
 
@@ -147,6 +160,11 @@ public final class WalkerEquipmentRules {
             return;
         }
         if (equipment.setPosition(slot, pos)) {
+            // A newly placed miner always starts with empty filters; stale
+            // filters from an old save must not be inherited by the new block.
+            if (slot.isMiner()) {
+                clearMinerFilters(core, slot);
+            }
             core.setChanged();
         }
     }
@@ -157,19 +175,38 @@ public final class WalkerEquipmentRules {
      * block hook (for example structure edits or chunk loads).
      */
     public static void unbindRemoved(Level level, BlockPos pos, WalkerEquipmentSlot slot) {
-        if (!(level instanceof ServerLevel server)
-                || !(CombatWalkerControllerBlock.findWalkerCore(server, pos) instanceof CombatWalkerAccess access)
-                || !access.isCombatWalker()) {
+        if (!(level instanceof ServerLevel server)) {
+            return;
+        }
+        unbindRemoved(CombatWalkerControllerBlock.findWalkerCore(server, pos), pos, slot);
+    }
+
+    /** Core-addressed removal hook used by tests whose core has no Sable hull. */
+    public static void unbindRemoved(@Nullable WalkerCoreBlockEntity core, BlockPos pos, WalkerEquipmentSlot slot) {
+        if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
             return;
         }
         WalkerEquipmentState equipment = access.getEquipmentState();
         if (equipment == null || !pos.equals(equipment.position(slot))) {
             return;
         }
-        WalkerCoreBlockEntity core = (WalkerCoreBlockEntity) access;
-        if (equipment.setPosition(slot, null)) {
+        boolean changed = equipment.setPosition(slot, null);
+        if (slot.isMiner()) {
+            // The miner's ghost filters are configuration of this physical
+            // block, so removing it drops them from the core NBT.
+            changed |= clearMinerFilters(core, slot);
+        }
+        if (changed) {
             core.setChanged();
         }
+    }
+
+    private static boolean clearMinerFilters(WalkerCoreBlockEntity core, WalkerEquipmentSlot slot) {
+        if (!(core instanceof CombatWalkerAccess access)) {
+            return false;
+        }
+        WalkerWeaponState weapons = access.getWeaponState();
+        return weapons != null && weapons.clearMinerFilters(slot);
     }
 
     @Nullable
@@ -188,6 +225,9 @@ public final class WalkerEquipmentRules {
             return cached;
         }
         if (equipment.setPosition(slot, null)) {
+            if (slot.isMiner()) {
+                clearMinerFilters(core, slot);
+            }
             core.setChanged();
         }
         return null;

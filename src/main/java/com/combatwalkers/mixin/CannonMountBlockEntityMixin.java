@@ -1,6 +1,7 @@
 package com.combatwalkers.mixin;
 
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
+import com.combatwalkers.content.WalkerWeaponConfigCleanup;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
@@ -296,14 +297,27 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private void combatwalkers$afterDisassemble(CallbackInfo ci) {
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
-        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        CbcCannonMountRegistry.refresh(self);
+        // Disassembling (wrench or block removal) destroys the mounted cannon;
+        // its saved binding and filters must not reappear on a later cannon
+        // built at the same mount position.
+        combatwalkers$clearCannonConfig(self);
     }
 
     @Inject(method = "remove", at = @At("RETURN"))
     private void combatwalkers$afterRemove(CallbackInfo ci) {
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
-        CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        CbcCannonMountRegistry.refresh(self);
+        combatwalkers$clearCannonConfig(self);
+    }
+
+    private static void combatwalkers$clearCannonConfig(CannonMountBlockEntity mount) {
+        if (mount.getLevel() != null && !mount.getLevel().isClientSide) {
+            WalkerWeaponConfigCleanup.clearCannonAt(mount.getLevel(), mount.getBlockPos());
+        }
     }
 
     @Inject(method = "read", at = @At("RETURN"))

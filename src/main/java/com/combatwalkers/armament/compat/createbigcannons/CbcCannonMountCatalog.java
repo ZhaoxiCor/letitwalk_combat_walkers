@@ -48,6 +48,17 @@ public final class CbcCannonMountCatalog {
     }
 
     /**
+     * Whether a live cannon mount block entity still occupies this plot-local
+     * position. Used by the saved-config clean-up fallback when a mount block
+     * disappears without firing the normal removal hook.
+     */
+    public static boolean isLiveMountAt(@Nullable ServerLevel level, @Nullable BlockPos pos) {
+        return level != null && pos != null
+                && level.getBlockEntity(pos) instanceof CannonMountBlockEntity mount
+                && !mount.isRemoved();
+    }
+
+    /**
      * Lists every live assembled cannon mount owned by the walker, sorted by
      * mount position. {@code state} may be null for a walker without saved
      * configuration, which yields default bindings and empty filters.
