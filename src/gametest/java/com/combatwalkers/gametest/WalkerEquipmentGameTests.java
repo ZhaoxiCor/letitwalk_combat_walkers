@@ -297,6 +297,33 @@ public final class WalkerEquipmentGameTests {
                 h.fail("breaking the real hull auxiliary controller block did not release all load");
                 return;
             }
+            if (!WalkerEquipmentTestSupport.installOnHull(level, hull, core, access,
+                    WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER)) {
+                h.fail("small shield recharger block placement on real hull did not bind through onPlace");
+                return;
+            }
+            BlockPos rechargerPos = equipment.position(WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER);
+            ArmamentCoordinator.tick(core);
+            if (rechargerPos == null
+                    || !level.getBlockState(rechargerPos).is(ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER.get())
+                    || !WalkerEquipmentRules.has(core, WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER)
+                    || access.getCombatWalkerState().cpu() != 5.0D
+                    || access.getCombatWalkerState().powerGrid() != 2.0D) {
+                h.fail("real hull small shield recharger did not bind or reserve 5 CPU / 2 PG: pos="
+                        + rechargerPos + " cpu=" + access.getCombatWalkerState().cpu()
+                        + " pg=" + access.getCombatWalkerState().powerGrid());
+                return;
+            }
+            level.setBlockAndUpdate(rechargerPos, Blocks.AIR.defaultBlockState());
+            ArmamentCoordinator.tick(core);
+            if (WalkerEquipmentRules.has(core, WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER)
+                    || equipment.position(WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER) != null
+                    || !WalkerEquipmentRules.resolve(core).isEmpty()
+                    || access.getCombatWalkerState().cpu() != 0.0D
+                    || access.getCombatWalkerState().powerGrid() != 0.0D) {
+                h.fail("breaking the real hull small shield recharger did not clear its binding and 5/2 load");
+                return;
+            }
             ArmamentCoordinator.release(core);
             h.succeed();
         });

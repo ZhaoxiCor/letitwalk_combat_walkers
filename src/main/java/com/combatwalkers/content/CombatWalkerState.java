@@ -8,7 +8,9 @@ import org.jetbrains.annotations.Nullable;
  * Persistent combat stats of a combat walker.
  *
  * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
- * on its own; armor takes the overflow and never regenerates. Capacitance
+ * on its own; armor takes the overflow and does not regenerate on its own.
+ * Redstone-powered walker equipment can spend capacitance to restore shield
+ * or armor while the walker is alive. Capacitance
  * recharges on its own at a slow base rate, or faster while a Combat Walker
  * Energy Proxy has prepaid boosted ticks with lava from an adjacent fluid
  * container. Firing training weapons spends capacitance and adds heat. Heat
@@ -197,6 +199,50 @@ public final class CombatWalkerState {
             return false;
         }
         capacitance = updated;
+        return true;
+    }
+
+    /**
+     * Adds shield, clamped to [0, maxShield]. A destroyed walker cannot be
+     * restored. Used by shield recharger equipment and covered by the same
+     * whole-cost energy payment immediately before the call.
+     *
+     * @return true if the shield value changed
+     */
+    public boolean addShield(double amount) {
+        if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
+            return false;
+        }
+        double updated = Math.min(maxShield, shield + amount);
+        if (maxShield - updated < EPSILON) {
+            updated = maxShield;
+        }
+        if (Double.compare(shield, updated) == 0) {
+            return false;
+        }
+        shield = updated;
+        return true;
+    }
+
+    /**
+     * Adds armor, clamped to [0, maxArmor]. A destroyed walker cannot be
+     * repaired back to life. Used by armor repairer equipment after its energy
+     * cost has been paid.
+     *
+     * @return true if the armor value changed
+     */
+    public boolean addArmor(double amount) {
+        if (destroyed || !Double.isFinite(amount) || amount <= 0.0D) {
+            return false;
+        }
+        double updated = Math.min(maxArmor, armor + amount);
+        if (maxArmor - updated < EPSILON) {
+            updated = maxArmor;
+        }
+        if (Double.compare(armor, updated) == 0) {
+            return false;
+        }
+        armor = updated;
         return true;
     }
 

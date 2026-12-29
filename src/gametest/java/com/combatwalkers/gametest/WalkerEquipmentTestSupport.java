@@ -29,6 +29,12 @@ public final class WalkerEquipmentTestSupport {
         return switch (slot) {
             case RADAR_CONTROLLER -> ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER.get();
             case AUXILIARY_LOCK_CONTROLLER -> ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get();
+            case SMALL_SHIELD_RECHARGER -> ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER.get();
+            case MEDIUM_SHIELD_RECHARGER -> ModRegistry.COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER.get();
+            case LARGE_SHIELD_RECHARGER -> ModRegistry.COMBAT_WALKER_LARGE_SHIELD_RECHARGER.get();
+            case SMALL_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_SMALL_ARMOR_REPAIRER.get();
+            case MEDIUM_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER.get();
+            case LARGE_ARMOR_REPAIRER -> ModRegistry.COMBAT_WALKER_LARGE_ARMOR_REPAIRER.get();
         };
     }
 
@@ -39,9 +45,16 @@ public final class WalkerEquipmentTestSupport {
     /** Installs at a deterministic free cell near the synthetic core. */
     public static boolean install(ServerLevel level, WalkerCoreBlockEntity core,
                                   CombatWalkerAccess access, WalkerEquipmentSlot slot) {
-        BlockPos pos = core.getBlockPos().offset(
-                slot == WalkerEquipmentSlot.RADAR_CONTROLLER ? 2 : 0, 0,
-                slot == WalkerEquipmentSlot.RADAR_CONTROLLER ? 0 : 2);
+        BlockPos pos = switch (slot) {
+            case RADAR_CONTROLLER -> core.getBlockPos().offset(2, 0, 0);
+            case AUXILIARY_LOCK_CONTROLLER -> core.getBlockPos().offset(0, 0, 2);
+            case SMALL_SHIELD_RECHARGER -> core.getBlockPos().offset(2, 0, 2);
+            case MEDIUM_SHIELD_RECHARGER -> core.getBlockPos().offset(-2, 0, 0);
+            case LARGE_SHIELD_RECHARGER -> core.getBlockPos().offset(-2, 0, 2);
+            case SMALL_ARMOR_REPAIRER -> core.getBlockPos().offset(0, 0, -2);
+            case MEDIUM_ARMOR_REPAIRER -> core.getBlockPos().offset(2, 0, -2);
+            case LARGE_ARMOR_REPAIRER -> core.getBlockPos().offset(-2, 0, -2);
+        };
         return installAt(level, core, access, slot, pos);
     }
 

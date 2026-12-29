@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " K ",
+    "RCR",
+    " P "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "R": {
+      "item": "minecraft:redstone_block"
+    },
+    "C": {
+      "item": "minecraft:heart_of_the_sea"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:combat_walker_large_shield_recharger",
+    "count": 1
+  }
+}

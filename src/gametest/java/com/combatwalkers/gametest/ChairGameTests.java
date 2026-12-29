@@ -180,15 +180,18 @@ public final class ChairGameTests {
             return;
         }
 
-        FakePlayer fakePilot = FakePlayerFactory.getMinecraft(level);
-        fakePilot.setPos(seatPos.getX() + 0.5, seatPos.getY() + 0.5, seatPos.getZ() + 0.5);
-        WalkerControlPayload.apply(new WalkerControlPayload(seatPos, 1, (byte) 0, (byte) 0), fakePilot);
+        // Walkers now accept stock control payloads only from the seated driver
+        // of a linked walker. This unseated caller must be rejected before the
+        // chair block entity receives the keys.
+        FakePlayer unseatedPilot = FakePlayerFactory.getMinecraft(level);
+        unseatedPilot.setPos(seatPos.getX() + 0.5, seatPos.getY() + 0.5, seatPos.getZ() + 0.5);
+        WalkerControlPayload.apply(new WalkerControlPayload(seatPos, 1, (byte) 0, (byte) 0), unseatedPilot);
         if (!(level.getBlockEntity(seatPos) instanceof ControlChairBlockEntity piloted)) {
             h.fail("chair block entity missing during pilot payload");
             return;
         }
-        if (piloted.keys != 1) {
-            h.fail("stock WalkerControlPayload did not reach ControlChairBlockEntity.receive, keys=" + piloted.keys);
+        if (piloted.keys != 0) {
+            h.fail("unseated stock WalkerControlPayload bypassed chair driver authority, keys=" + piloted.keys);
             return;
         }
 

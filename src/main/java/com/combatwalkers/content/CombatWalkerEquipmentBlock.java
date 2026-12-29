@@ -13,9 +13,10 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 
 /**
- * Controller block mounted on a combat walker structure. Radar and auxiliary
- * lock controllers share this block class; each only fits its own slot and
- * provides one capability while physically present on the walker.
+ * Equipment block mounted on a combat walker structure. Radar controllers,
+ * auxiliary-lock controllers and the six redstone-driven health equipment
+ * blocks share this class; each only fits its own slot while physically
+ * present on the walker.
  */
 public class CombatWalkerEquipmentBlock extends Block {
     public static final DirectionProperty FACING = HorizontalDirectionalBlock.FACING;

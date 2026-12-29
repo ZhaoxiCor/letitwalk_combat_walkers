@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.55 — 红石驱动的护盾回充与装甲维修方块装备（候选版）
+
+- **六种方块装备**：新增 `combat_walker_small_shield_recharger`（小型护盾回充增量器）、`combat_walker_medium_shield_recharger`（中型护盾回充增量器）、`combat_walker_large_shield_recharger`（大型护盾回充增量器）、`combat_walker_small_armor_repairer`（小型装甲维修器）、`combat_walker_medium_armor_repairer`（中型装甲维修器）、`combat_walker_large_armor_repairer`（大型装甲维修器）。六件都是独立的 `WalkerEquipmentSlot`，只能安装在已转换的战斗步行机结构上，每台每种最多一个；重复放置被拒绝且不叠加负载；均为完整方块物品，带独立 16×16 像素贴图、模型/方块状态、掉落表、镐标签、创造标签与中英文名称/悬浮提示。
+- **数值表**：
+
+  | 装备 | CPU | PG | 每轮耗电 | 每轮回复 | 冷却 |
+  |---|---:|---:|---:|---:|---:|
+  | 小型护盾回充增量器 | 5 | 2 | 2 | 护盾 +2 | 40 tick（2 秒） |
+  | 中型护盾回充增量器 | 10 | 4 | 4 | 护盾 +5 | 40 tick（2 秒） |
+  | 大型护盾回充增量器 | 15 | 6 | 7 | 护盾 +10 | 40 tick（2 秒） |
+  | 小型装甲维修器 | 2 | 5 | 2 | 装甲 +2 | 40 tick（2 秒） |
+  | 中型装甲维修器 | 4 | 10 | 4 | 装甲 +5 | 40 tick（2 秒） |
+  | 大型装甲维修器 | 6 | 15 | 7 | 装甲 +10 | 40 tick（2 秒） |
+
+- **红石与循环规则**：`WalkerHealthEquipmentRuntime` 每服务端 tick 对已安装且位置有效的六种方块读取 `level.hasNeighborSignal(pos)`。护盾回充增量器在通电时立即尝试消耗电量并回复护盾，然后进入 40 tick 冷却；装甲维修器在通电时先进入 40 tick 冷却，冷却结束的那一 tick 才尝试消耗电量并回复装甲，随后开始下一轮冷却。持续通电时两者均以 2 秒为周期循环；断电立即清零冷却并取消尚未完成的装甲维修，恢复供电从头开始。目标已满时不耗电（护盾不进入冷却，装甲按周期等待）；电量不足时不回复、不扣电；装甲/护盾回复均裁剪到上限；已损毁步行机不会复活或恢复。耗电使用既有 `CombatWalkerState.capacitance`，回复/耗电只在同一次结算中同时发生。
+- **负载与持久化**：`WalkerEquipmentSlot` 现在按槽位保存 CPU、PG、耗电、回复量和效果类型，`loadRequirement()` 为唯一来源；`WalkerEquipmentRules.Snapshot` 改为覆盖全部八个装备槽位的不可变位置映射并按已解析槽位求和，`ArmamentCoordinator` 继续先预约装备负载再准入武器站（六种全装为 42 CPU / 42 PG；仅装备无武器时也会创建空武器状态占位）。`WalkerEquipmentState` 以各槽位稳定的位置键/冷却键保存到核心 `cbwEquipmentState`，旧雷达与辅锁位置键不变；拆除或替换某方块只清除该槽位位置与冷却并释放其负载。`WalkerCoreBlockEntityMixin` 在协调器 tick 后调用装备运行器，并在属性同步判断中加入装甲变化。
+- **测试与夹具**：新增 `WalkerHealthEquipmentTest` 8 项 JUnit，覆盖六件数值、护盾/装甲各自周期与精确 40 tick 间隔、满值、电量不足、裁剪、损毁、断电取消、八槽位位置+冷却 NBT 往返与移除清理；JUnit 总计 `23/23`。新增 `WalkerHealthEquipmentGameTests` 3 项 GameTest，覆盖六种方块绑定/重复/非步行机放置拒绝/总负载 42+42/核心 NBT 往返/逐件释放，真实红石方块驱动护盾立即回充、断电停止与重新通电，小型装甲维修器 40 tick 蓄力后结算及断电取消；真实 Sable 船体测试追加小型护盾回充方块的 `onPlace/onRemove` 与 5/2 负载释放。完整 GameTest `151/151`（40.36 s）。
+- **测试夹具修正**：`main` 新增的 `WalkerControlPayloadMixin` 要求只有已就座驾驶员可驱动控制椅，但 `ChairGameTests` 仍用未就座的 `FakePlayer` 断言载荷到达椅子；测试改为断言未就座载荷被拒绝（`keys == 0`），未放宽生产权限门禁。
+- **边界**：本次“开启”采用通电期间周期循环工作、断电停止的语义；未实现上升沿单次触发、装备专用 GUI/音效或无线频道直连逻辑。方块贴图与游戏内观感、真实客户端按键/同步仍待实机确认。
+
 ## 0.0.54 — 火控控制器改为步行机安装方块（候选版）
 
 - **改为方块**：`雷达控制器` 与 `辅助锁定控制器` 从 0.0.53 的控制器界面装备物品改为可安装在战斗步行机结构上的功能方块：`combat_walker_radar_controller`、`combat_walker_auxiliary_lock_controller`。新增 `CombatWalkerEquipmentBlock`、`CombatWalkerEquipmentBlockItem`，方块带 `FACING`、完整方块模型/方块状态、物品模型、掉落表、镐挖掘标签与两套有序合成配方（雷达：薄板 + 红石块 + 侦测器 + 驾驶控制件；辅控：薄板 + 标靶 + 望远镜 + 驾驶控制件）；方块物品仅可放置在已转换的战斗步行机结构上，每台步行机每种只能安装一个。

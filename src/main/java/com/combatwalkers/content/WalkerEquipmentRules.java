@@ -8,11 +8,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+
 /**
- * Resolves the controller blocks physically installed on a combat walker and
+ * Resolves the equipment blocks physically installed on a combat walker and
  * exposes their capability gates and CPU / power-grid reservation. Placement
  * and removal hooks cache/clear the positions on the walker core; every read
- * re-validates that the cached position still holds the matching controller
+ * re-validates that each cached position still holds the matching equipment
  * block belonging to this walker, so breaking or replacing a block disables
  * its capability immediately without a hull scan.
  */
@@ -20,37 +24,44 @@ public final class WalkerEquipmentRules {
     private WalkerEquipmentRules() {
     }
 
-    /** Immutable snapshot of the controllers currently installed on one walker. */
-    public record Snapshot(@Nullable BlockPos radarPos, @Nullable BlockPos auxiliaryLockPos) {
-        public static final Snapshot EMPTY = new Snapshot(null, null);
+    /** Immutable snapshot of the equipment slots currently installed on one walker. */
+    public record Snapshot(Map<WalkerEquipmentSlot, BlockPos> positions) {
+        public static final Snapshot EMPTY = new Snapshot(Map.of());
+
+        public Snapshot {
+            EnumMap<WalkerEquipmentSlot, BlockPos> copy = new EnumMap<>(WalkerEquipmentSlot.class);
+            if (positions != null) {
+                copy.putAll(positions);
+            }
+            positions = Collections.unmodifiableMap(copy);
+        }
+
+        public boolean has(WalkerEquipmentSlot slot) {
+            return positions.containsKey(slot);
+        }
 
         public boolean hasRadar() {
-            return radarPos != null;
+            return has(WalkerEquipmentSlot.RADAR_CONTROLLER);
         }
 
         public boolean hasAuxiliaryLock() {
-            return auxiliaryLockPos != null;
+            return has(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
         }
 
         public boolean isEmpty() {
-            return radarPos == null && auxiliaryLockPos == null;
+            return positions.isEmpty();
         }
 
         @Nullable
         public BlockPos position(WalkerEquipmentSlot slot) {
-            return slot == WalkerEquipmentSlot.RADAR_CONTROLLER ? radarPos : auxiliaryLockPos;
+            return positions.get(slot);
         }
 
         public LoadRequirement load() {
             double cpu = 0.0D;
             double powerGrid = 0.0D;
-            if (radarPos != null) {
-                LoadRequirement need = WalkerEquipmentSlot.RADAR_CONTROLLER.loadRequirement();
-                cpu += need.cpu();
-                powerGrid += need.powerGrid();
-            }
-            if (auxiliaryLockPos != null) {
-                LoadRequirement need = WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER.loadRequirement();
+            for (WalkerEquipmentSlot slot : positions.keySet()) {
+                LoadRequirement need = slot.loadRequirement();
                 cpu += need.cpu();
                 powerGrid += need.powerGrid();
             }
@@ -58,17 +69,21 @@ public final class WalkerEquipmentRules {
         }
     }
 
-    /** Resolves both controller slots for one walker against the live world. */
+    /** Resolves every equipment slot for one walker against the live world. */
     public static Snapshot resolve(@Nullable WalkerCoreBlockEntity core) {
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()
                 || !(core.getLevel() instanceof ServerLevel level)) {
             return Snapshot.EMPTY;
         }
         WalkerEquipmentState equipment = access.getEquipmentState();
-        BlockPos radar = resolveSlot(level, core, equipment, WalkerEquipmentSlot.RADAR_CONTROLLER);
-        BlockPos auxiliary = resolveSlot(level, core, equipment,
-                WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
-        return radar == null && auxiliary == null ? Snapshot.EMPTY : new Snapshot(radar, auxiliary);
+        EnumMap<WalkerEquipmentSlot, BlockPos> positions = new EnumMap<>(WalkerEquipmentSlot.class);
+        for (WalkerEquipmentSlot slot : WalkerEquipmentSlot.values()) {
+            BlockPos pos = resolveSlot(level, core, equipment, slot);
+            if (pos != null) {
+                positions.put(slot, pos);
+            }
+        }
+        return positions.isEmpty() ? Snapshot.EMPTY : new Snapshot(positions);
     }
 
     public static boolean has(@Nullable WalkerCoreBlockEntity core, WalkerEquipmentSlot slot) {

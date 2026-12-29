@@ -19,8 +19,9 @@ import net.minecraft.world.level.block.Block;
 import java.util.List;
 
 /**
- * Block item for a combat walker controller. Refuses placement off a converted
- * combat walker and allows at most one matching controller block per walker.
+ * Block item for installed combat-walker equipment. Refuses placement off a
+ * converted combat walker and allows at most one matching equipment block per
+ * walker.
  */
 public class CombatWalkerEquipmentBlockItem extends BlockItem {
     public static final String TOOLTIP_PREFIX = "tooltip.letitwalk_combat_walkers.";
@@ -57,7 +58,7 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
         }
         if (level instanceof ServerLevel && WalkerEquipmentRules.slotOccupied(core, slot)) {
             if (player != null) {
-                sendMessage(player, Component.translatable(alreadyInstalledKey()), true);
+                sendMessage(player, alreadyInstalledMessage(), true);
             }
             return InteractionResult.FAIL;
         }
@@ -67,7 +68,7 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
             if (level.getBlockState(placedPos).getBlock() == this.getBlock()) {
                 WalkerEquipmentRules.bindPlaced(level, placedPos, slot);
                 if (player != null) {
-                    sendMessage(player, Component.translatable(installedKey()), true);
+                    sendMessage(player, installedMessage(), true);
                 }
             }
         }
@@ -78,25 +79,70 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
     public void appendHoverText(ItemStack stack, Item.TooltipContext context, List<Component> tooltip,
                                 TooltipFlag flag) {
         super.appendHoverText(stack, context, tooltip, flag);
+        if (slot.isHealthEquipment()) {
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.summary").withStyle(ChatFormatting.GRAY));
+            if (slot.isShieldRecharger()) {
+                tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.shield",
+                                CombatWalkerCoreItem.fmt(slot.energyCost()),
+                                CombatWalkerCoreItem.fmt(slot.restoreAmount()),
+                                CombatWalkerCoreItem.fmt(WalkerHealthEquipment.COOLDOWN_SECONDS))
+                        .withStyle(ChatFormatting.AQUA));
+            } else {
+                tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.armor",
+                                CombatWalkerCoreItem.fmt(WalkerHealthEquipment.COOLDOWN_SECONDS),
+                                CombatWalkerCoreItem.fmt(slot.energyCost()),
+                                CombatWalkerCoreItem.fmt(slot.restoreAmount()))
+                        .withStyle(ChatFormatting.AQUA));
+            }
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.load",
+                            CombatWalkerCoreItem.fmt(slot.cpuLoad()),
+                            CombatWalkerCoreItem.fmt(slot.powerGridLoad()))
+                    .withStyle(ChatFormatting.GOLD));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.standby").withStyle(ChatFormatting.DARK_GRAY));
+            tooltip.add(Component.translatable(TOOLTIP_PREFIX + "health.placement").withStyle(ChatFormatting.DARK_GRAY));
+            return;
+        }
         String base = TOOLTIP_PREFIX + slot.serializedName() + ".";
         tooltip.add(Component.translatable(base + "summary").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable(base + "function").withStyle(ChatFormatting.AQUA));
         tooltip.add(Component.translatable(base + "load",
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.CPU_LOAD),
-                        CombatWalkerCoreItem.fmt(WalkerEquipmentSlot.POWER_GRID_LOAD))
+                        CombatWalkerCoreItem.fmt(slot.cpuLoad()),
+                        CombatWalkerCoreItem.fmt(slot.powerGridLoad()))
                 .withStyle(ChatFormatting.GOLD));
         tooltip.add(Component.translatable(base + "missing").withStyle(ChatFormatting.RED));
         tooltip.add(Component.translatable(base + "placement").withStyle(ChatFormatting.DARK_GRAY));
     }
 
     private String installedKey() {
-        return "message.letitwalk_combat_walkers." + (slot == WalkerEquipmentSlot.RADAR_CONTROLLER
-                ? "radar_controller_installed" : "auxiliary_lock_controller_installed");
+        if (slot == WalkerEquipmentSlot.RADAR_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.radar_controller_installed";
+        }
+        if (slot == WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.auxiliary_lock_controller_installed";
+        }
+        return "message.letitwalk_combat_walkers.health_equipment_installed";
     }
 
     private String alreadyInstalledKey() {
-        return "message.letitwalk_combat_walkers." + (slot == WalkerEquipmentSlot.RADAR_CONTROLLER
-                ? "radar_controller_already_installed" : "auxiliary_lock_controller_already_installed");
+        if (slot == WalkerEquipmentSlot.RADAR_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.radar_controller_already_installed";
+        }
+        if (slot == WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.auxiliary_lock_controller_already_installed";
+        }
+        return "message.letitwalk_combat_walkers.health_equipment_already_installed";
+    }
+
+    private Component installedMessage() {
+        return slot.isHealthEquipment()
+                ? Component.translatable(installedKey(), Component.translatable(this.getDescriptionId()))
+                : Component.translatable(installedKey());
+    }
+
+    private Component alreadyInstalledMessage() {
+        return slot.isHealthEquipment()
+                ? Component.translatable(alreadyInstalledKey(), Component.translatable(this.getDescriptionId()))
+                : Component.translatable(alreadyInstalledKey());
     }
 
     private static void sendMessage(Player player, Component message, boolean actionBar) {

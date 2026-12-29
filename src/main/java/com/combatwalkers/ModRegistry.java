@@ -184,6 +184,62 @@ public final class ModRegistry {
                     () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get(),
                             new Item.Properties(), WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
 
+    // Redstone-driven health equipment. Each block occupies its own slot and
+    // reserves the CPU / power-grid load declared by WalkerEquipmentSlot.
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_SMALL_SHIELD_RECHARGER =
+            BLOCKS.register("combat_walker_small_shield_recharger",
+                    () -> healthEquipment(WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_SMALL_SHIELD_RECHARGER_ITEM =
+            ITEMS.register("combat_walker_small_shield_recharger",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_SMALL_SHIELD_RECHARGER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.SMALL_SHIELD_RECHARGER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER =
+            BLOCKS.register("combat_walker_medium_shield_recharger",
+                    () -> healthEquipment(WalkerEquipmentSlot.MEDIUM_SHIELD_RECHARGER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER_ITEM =
+            ITEMS.register("combat_walker_medium_shield_recharger",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.MEDIUM_SHIELD_RECHARGER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_LARGE_SHIELD_RECHARGER =
+            BLOCKS.register("combat_walker_large_shield_recharger",
+                    () -> healthEquipment(WalkerEquipmentSlot.LARGE_SHIELD_RECHARGER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_LARGE_SHIELD_RECHARGER_ITEM =
+            ITEMS.register("combat_walker_large_shield_recharger",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_LARGE_SHIELD_RECHARGER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.LARGE_SHIELD_RECHARGER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_SMALL_ARMOR_REPAIRER =
+            BLOCKS.register("combat_walker_small_armor_repairer",
+                    () -> healthEquipment(WalkerEquipmentSlot.SMALL_ARMOR_REPAIRER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_SMALL_ARMOR_REPAIRER_ITEM =
+            ITEMS.register("combat_walker_small_armor_repairer",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_SMALL_ARMOR_REPAIRER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.SMALL_ARMOR_REPAIRER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER =
+            BLOCKS.register("combat_walker_medium_armor_repairer",
+                    () -> healthEquipment(WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER_ITEM =
+            ITEMS.register("combat_walker_medium_armor_repairer",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.MEDIUM_ARMOR_REPAIRER));
+
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_LARGE_ARMOR_REPAIRER =
+            BLOCKS.register("combat_walker_large_armor_repairer",
+                    () -> healthEquipment(WalkerEquipmentSlot.LARGE_ARMOR_REPAIRER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_LARGE_ARMOR_REPAIRER_ITEM =
+            ITEMS.register("combat_walker_large_armor_repairer",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_LARGE_ARMOR_REPAIRER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.LARGE_ARMOR_REPAIRER));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<WalkerHandBlockEntity>> WALKER_HAND_BE =
             BLOCK_ENTITIES.register(
                     "walker_hand",
@@ -255,6 +311,15 @@ public final class ModRegistry {
 
     public static ResourceLocation id(String path) {
         return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    private static CombatWalkerEquipmentBlock healthEquipment(WalkerEquipmentSlot slot) {
+        return new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
+                .mapColor(MapColor.METAL)
+                .strength(2.0F)
+                .sound(SoundType.METAL)
+                .requiresCorrectToolForDrops(),
+                slot);
     }
 
     public static void register(IEventBus modBus) {

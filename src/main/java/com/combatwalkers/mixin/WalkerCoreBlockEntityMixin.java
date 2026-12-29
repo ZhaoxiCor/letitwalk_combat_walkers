@@ -11,6 +11,7 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ChairInputAccess;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
+import com.combatwalkers.content.WalkerHealthEquipmentRuntime;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.firecontrol.model.AssistAimState;
 import com.combatwalkers.firecontrol.model.PilotAimInput;
@@ -718,6 +719,7 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
         double beforeShield = cbw$combatState.shield();
+        double beforeArmor = cbw$combatState.armor();
         double beforeHeat = cbw$combatState.heat();
         double beforeCapacitance = cbw$combatState.capacitance();
         cbw$combatState.tickRegen();
@@ -741,8 +743,10 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
         }
 
         ArmamentCoordinator.tick(self);
+        WalkerHealthEquipmentRuntime.tick(self);
 
-        if (cbw$combatState.shield() != beforeShield || cbw$combatState.heat() != beforeHeat
+        if (cbw$combatState.shield() != beforeShield || cbw$combatState.armor() != beforeArmor
+                || cbw$combatState.heat() != beforeHeat
                 || cbw$combatState.capacitance() != beforeCapacitance) {
             self.setChanged();
             if (++cbw$combatSyncTicks >= 20) {
