@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 /** Server-side target binding and steering for guided CBC HE shells. */
 public final class MissileGuidance {
     private static final String TARGET_KEY = "combatwalkers_missile_target";
+    private static final String LAUNCH_TICK_KEY = "combatwalkers_missile_launch_tick";
     private static final ThreadLocal<LaunchContext> ACTIVE_LAUNCH = new ThreadLocal<>();
 
     private MissileGuidance() {
@@ -52,6 +53,17 @@ public final class MissileGuidance {
             shell.setDeltaMovement(velocity.normalize().scale(MissileSettings.speed(shell.level())));
             shell.hasImpulse = true;
         }
+    }
+
+    /** Keep the clock independent of target binding, including after a lost track or chunk reload. */
+    public static boolean expired(HEShellProjectile shell, ServerLevel level) {
+        CompoundTag data = shell.getPersistentData();
+        long now = level.getGameTime();
+        if (!data.contains(LAUNCH_TICK_KEY, Tag.TAG_LONG)) {
+            data.putLong(LAUNCH_TICK_KEY, now);
+            return false;
+        }
+        return now - data.getLong(LAUNCH_TICK_KEY) >= MissileSettings.lifetimeTicks(level);
     }
 
     /** Only guided HE needs persistent data or server-side steering. */
