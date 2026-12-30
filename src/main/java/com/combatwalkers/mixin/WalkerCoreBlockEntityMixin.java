@@ -6,6 +6,7 @@ import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerCoreItem;
 import com.combatwalkers.content.CombatWalkerGear;
+import com.combatwalkers.content.CombatWalkerHitboxManager;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ChairInputAccess;
@@ -746,17 +747,20 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     private void cbw$releaseArmamentOnRemoval(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
         WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
+        CombatWalkerHitboxManager.remove((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "invalidate", at = @At("HEAD"))
     private void cbw$releaseArmamentOnInvalidate(CallbackInfo ci) {
         ArmamentCoordinator.release((WalkerCoreBlockEntity) (Object) this);
         WalkerMinerRuntime.release((WalkerCoreBlockEntity) (Object) this);
+        CombatWalkerHitboxManager.remove((WalkerCoreBlockEntity) (Object) this);
     }
 
     @Inject(method = "sable$tick", at = @At("RETURN"))
     private void cbw$tickCombatWalker(ServerSubLevel subLevel, CallbackInfo ci) {
         if (cbw$combatState == null || cbw$combatState.isDestroyed()) {
+            CombatWalkerHitboxManager.remove((WalkerCoreBlockEntity) (Object) this);
             return;
         }
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
@@ -797,12 +801,14 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
                 self.syncToClients();
             }
         }
+        CombatWalkerHitboxManager.track(subLevel, self, cbw$combatState);
     }
 
     @Unique
     private void cbw$destroyCombatWalker(WalkerCoreBlockEntity self) {
         // Destruction removes the physical Sable bodies immediately; release
         // mounted leases before their ticks can disappear with the structure.
+        CombatWalkerHitboxManager.remove(self);
         ArmamentCoordinator.release(self);
         WalkerMinerRuntime.release(self);
         self.syncToClients();

@@ -53,6 +53,9 @@ public final class CombatWalkerCombatEvents {
     private static final String HIT_WALKERS_TAG = "cbwHitWalkers";
     private static final Map<ServerPlayer, Long> LAST_MELEE_TICK = new WeakHashMap<>();
 
+    private record ExplosionContact(double distance, Vec3 worldPos, BlockPos blockPos) {
+    }
+
     private CombatWalkerCombatEvents() {
     }
 
@@ -115,7 +118,8 @@ public final class CombatWalkerCombatEvents {
         if (!Float.isFinite(damage) || damage <= 0.0F) {
             return;
         }
-        if (CombatWalkerDamage.hurt(core, damage, source)) {
+        CombatWalkerHit hit = CombatWalkerHit.melee(player, Vec3.atCenterOf(pos), pos, null);
+        if (CombatWalkerDamage.hurt(core, damage, source, hit)) {
             LAST_MELEE_TICK.put(player, now);
             player.resetAttackStrengthTicker();
             level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
@@ -167,7 +171,9 @@ public final class CombatWalkerCombatEvents {
             return;
         }
         DamageSource source = projectileDamageSource(level, projectile);
-        if (CombatWalkerDamage.hurt(core, damage, source)) {
+        CombatWalkerHit walkerHit = CombatWalkerHit.projectile(projectile, projectile.getOwner(),
+                hit.getLocation(), pos, hit.getDirection());
+        if (CombatWalkerDamage.hurt(core, damage, source, walkerHit)) {
             hitWalkers.putBoolean(walkerKey, true);
             data.put(HIT_WALKERS_TAG, hitWalkers);
         }
@@ -220,7 +226,7 @@ public final class CombatWalkerCombatEvents {
         double range = radius * 2.0D;
 
         Map<UUID, WalkerCoreBlockEntity> cores = new HashMap<>();
-        Map<UUID, Double> nearest = new HashMap<>();
+        Map<UUID, ExplosionContact> nearest = new HashMap<>();
         Map<UUID, WalkerCoreBlockEntity> subLevelCores = new HashMap<>();
 
         Iterator<BlockPos> iterator = affected.iterator();
@@ -244,9 +250,9 @@ public final class CombatWalkerCombatEvents {
             cores.putIfAbsent(walkerId, core);
             Vec3 worldPos = sub.logicalPose().transformPosition(Vec3.atCenterOf(pos));
             double distance = worldPos.distanceTo(center);
-            Double previous = nearest.get(walkerId);
-            if (previous == null || distance < previous) {
-                nearest.put(walkerId, distance);
+            ExplosionContact previous = nearest.get(walkerId);
+            if (previous == null || distance < previous.distance()) {
+                nearest.put(walkerId, new ExplosionContact(distance, worldPos, pos.immutable()));
             }
         }
 
@@ -255,11 +261,17 @@ public final class CombatWalkerCombatEvents {
         }
         DamageSource source = level.damageSources().explosion(explosion);
         for (Map.Entry<UUID, WalkerCoreBlockEntity> entry : cores.entrySet()) {
-            double distance = nearest.getOrDefault(entry.getKey(), 0.0D);
+            ExplosionContact contact = nearest.get(entry.getKey());
+            if (contact == null) {
+                continue;
+            }
+            double distance = contact.distance();
             double impact = Math.max(0.0D, 1.0D - distance / range);
             double raw = (impact * impact + impact) * 0.5D * 7.0D * range + 1.0D;
             float damage = (float) Math.min(raw, 1000000.0D);
-            CombatWalkerDamage.hurt(entry.getValue(), damage, source);
+            CombatWalkerHit hit = CombatWalkerHit.explosion(explosion.getIndirectSourceEntity(),
+                    explosion.getDirectSourceEntity(), contact.worldPos(), contact.blockPos(), explosion);
+            CombatWalkerDamage.hurt(entry.getValue(), damage, source, hit);
         }
     }
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.68 — 步行机受击框代理、方块改动兜底与破片命中修复（候选版）
+
+- **通用命中上下文与伤害事件**：新增 `CombatWalkerHit` / `CombatWalkerHitType`（MELEE / PROJECTILE / EXPLOSION / BLOCK / OTHER）、`CombatWalkerDamageEvent.Pre`（可取消、可改伤害）与 `Post`（实际伤害、护盾/装甲损失、是否损毁），伤害入口统一走 `CombatWalkerDamage.hurt(...)`；`CombatWalkerHitDedup` 按类型去重：投射物按直接实体、近战按攻击者、爆炸与方块兜底每步行机每 tick 一次、OTHER 仅显式 token 去重，上限 256 条/步行机/tick 失败开放。
+- **纯服务端隐形受击框代理**：每台实战状态的战斗步行机对应一个 `letitwalk_combat_walkers:combat_walker_hitbox` 代理实体（`broadcastToPlayer=false`、`clientTrackingRange(0)`、不存档、空 `tick()`、无 AI/物理/药水/推挤/击退），由核心 tick 驱动位置与整机包围盒（核心船体 + 全部加载依赖刚体）；`hurt` 全额转发核心，建造模式/销毁/卸载/停服时移除。新增最低优先级目标 goal 使空闲敌对生物锁定代理（每 20 tick 错峰扫描），代理视线改为指向包围盒最近表面；新增通用配置 `hostileMobs.targetWalkers`（默认 true）。
+- **方块改动兜底**：`Level.setBlock`、`Level.destroyBlock`、`onExplosionHit` 统一接入 `CombatWalkerBlockGuard`——存活且非建造模式步行机的结构方块被外部替换/破坏时拒绝改动并结算 `BLOCK` 保底伤害（配置 `blockChanges.fallbackDamage`，默认 8.0，0 为仅保护不造伤）；同一方块属性变化放行，玩家手动挖掘只拒绝不造伤，内部编辑走 `exempt`，爆炸毁块不重复计费也不掉落方块战利品。
+- **高速弹射物扫掠层**：`CombatWalkerProjectileSweep` 记录每个弹射物 tick 起点，在 `LevelTickEvent.Post` 用 tick 内线段对步行机各刚体包围盒做真实"单 tick 隧穿"检测（起点终点均在盒外且穿过盒体），命中按弹射物自身伤害（`getBaseDamage()`/`getDamage()`/`damage` 等反射读取，否则用 `projectileSweep.fallbackDamage`，默认 6.0）结算为 `PROJECTILE`；每个（弹射物, 步行机）只计一次，若当 tick 已有同一弹射物/爆炸/方块兜底命中则跳过。
+- **破片命中修复（CBC 破片榴弹 / 葡萄弹 / 机炮高爆破片共用 Ritchies ProjectileBurst）**：
+  - `ProjectileBurstSableEntityQueryMixin` 在实体查询前把 Sable 地块坐标的方块命中点投回世界坐标，原方块命中结果保持不变，CBC 方块伤害与方块守卫继续工作；
+  - `ProjectileUtilHitMixin` 在 `ProjectileUtil.getEntityHitResult` 返回时显式检查该等级的活动步行机代理（原版按实体所在 section 查询会漏掉跨越整个机体的代理包围盒），沿用相同谓词与扫掠裁剪并取最近命中；
+  - `CombatWalkerHitbox.noPhysics` 改为 false（Ritchies `canHitEntity` 拒绝 `noPhysics` 实体；代理仍无任何物理/AI tick，尺寸刷新时临时置回避免位置修正）。
+  结果：破片按 CBC 原版实体通道逐发命中代理并读取真实伤害（`shrapnel_burst` 8.0、`grapeshot_burst` 15.0、`flak_burst` 6.0；每发计时忽略无敌帧）。
+- **验证**：完整真实 Sable GameTest `188/188` 通过（含 HE 爆炸、AP 直击 4 格/tick 与 1 格/tick、破片/葡萄弹/机炮破片逐发伤害断言、代理生命周期与 Zombie/Pillager 仇恨及配置开关、方块兜底与爆炸不重复计费、扫掠自身伤害/保底/去重/不重复计费）。JUnit 75 项中新增去重与扫掠几何用例全部通过，仅剩既有 10 项 `WalkerDamageAmplifierTest` / `WalkerHealthEquipmentTest` 基线失败；`build -x test` 通过。
+
 ## 0.0.67 — 战斗步行机通用伤害入口（候选版）
 
 - **任意伤害类型默认放行**：新增 `CombatWalkerDamage.hurt(ServerLevel, BlockPos, float, DamageSource)` 与 `hurt(WalkerCoreBlockEntity, float, DamageSource)`。前者从被命中的步行机结构方块解析所属核心（沿用 Sable 子层归属规则），后者用于已有核心的调用方；任意原版或模组 `DamageSource` 均可传入，包括魔法、凋灵、冰冻、音波、闪电与自定义伤害类型。模组自身的玩家近战、弹射物与爆炸监听统一改走该入口。

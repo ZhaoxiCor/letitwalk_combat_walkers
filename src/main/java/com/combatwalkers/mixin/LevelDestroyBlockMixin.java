@@ -1,6 +1,6 @@
 package com.combatwalkers.mixin;
 
-import com.combatwalkers.content.CombatWalkerProtection;
+import com.combatwalkers.content.CombatWalkerBlockGuard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -17,7 +17,8 @@ public abstract class LevelDestroyBlockMixin {
             at = @At("HEAD"), cancellable = true)
     private void cbw$protectCombatWalker(BlockPos pos, boolean dropBlock, @Nullable Entity entity,
                                          int recursionLeft, CallbackInfoReturnable<Boolean> cir) {
-        if ((Object) this instanceof ServerLevel level && CombatWalkerProtection.isProtected(level, pos)) {
+        if ((Object) this instanceof ServerLevel level
+                && CombatWalkerBlockGuard.denyDestroyBlock(level, pos, entity)) {
             cir.setReturnValue(false);
         }
     }

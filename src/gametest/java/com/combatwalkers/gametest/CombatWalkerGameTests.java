@@ -810,7 +810,10 @@ public final class CombatWalkerGameTests {
                 return;
             }
             BlockPos protectedPos = core.getBlockPos();
-            if (level.destroyBlock(protectedPos, false)) {
+            // Manual player mining: protection denies the break without turning
+            // the probe into a damage channel (the block-change fallback only
+            // charges non-player attack sources).
+            if (level.destroyBlock(protectedPos, false, player, 512)) {
                 h.fail("protected walker block was destroyed");
                 return;
             }
@@ -830,7 +833,7 @@ public final class CombatWalkerGameTests {
                         return;
                     }
                     if (!CombatWalkerProtection.isProtected(level, legPos)
-                            || level.destroyBlock(legPos, false)) {
+                            || level.destroyBlock(legPos, false, player, 512)) {
                         h.fail("leg block was not protected by construction mode OFF");
                         return;
                     }

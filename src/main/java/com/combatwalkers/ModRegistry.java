@@ -10,6 +10,7 @@ import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
 import com.combatwalkers.content.CombatWalkerEquipmentBlock;
 import com.combatwalkers.content.CombatWalkerEquipmentBlockItem;
+import com.combatwalkers.content.CombatWalkerHitbox;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlock;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
@@ -373,6 +374,23 @@ public final class ModRegistry {
                             .clientTrackingRange(10)
                             .updateInterval(10)
                             .build(id("control_chair_seat").toString()));
+
+    /**
+     * Server-only invisible damage receiver for a live combat walker. Zero
+     * client tracking range plus {@code broadcastToPlayer=false} in the entity
+     * keeps it out of every client's world; it is never summoned or saved.
+     */
+    public static final DeferredHolder<EntityType<?>, EntityType<CombatWalkerHitbox>> COMBAT_WALKER_HITBOX =
+            ENTITY_TYPES.register(
+                    "combat_walker_hitbox",
+                    () -> EntityType.Builder.of(CombatWalkerHitbox::new, MobCategory.MISC)
+                            .sized(1.0F, 1.0F)
+                            .clientTrackingRange(0)
+                            .updateInterval(200)
+                            .noSummon()
+                            .noSave()
+                            .fireImmune()
+                            .build(id("combat_walker_hitbox").toString()));
 
     public static final DeferredHolder<EntityType<?>, EntityType<TrainingMachineGunProjectile>>
             TRAINING_MACHINE_GUN_PROJECTILE = ENTITY_TYPES.register(
