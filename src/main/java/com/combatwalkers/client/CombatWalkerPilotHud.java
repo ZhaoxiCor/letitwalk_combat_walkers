@@ -33,6 +33,10 @@ import java.util.Locale;
  *
  * Also draws jet-assist toggle indicators on the left edge and a fighter-style
  * instrument cluster in the screen center (altitude, foot clearance, attitude).
+ * Anchored panels are laid out on a virtual canvas of at least
+ * {@value PilotHudLayout#DESIGN_WIDTH}x{@value PilotHudLayout#DESIGN_HEIGHT}
+ * GUI pixels and uniformly scaled down when the window or GUI scale leaves
+ * less room; world-projected aim/missile markers stay in real GUI pixels.
  */
 public final class CombatWalkerPilotHud {
     private static boolean active;
@@ -131,11 +135,7 @@ public final class CombatWalkerPilotHud {
     private static final int FOLLOW_CENTER_CLEARANCE = 20;
     // Fire-control status panel (top-right): one station name row plus one
     // state/target row. Text is read from the server's enum/key snapshot.
-    private static final int FC_PANEL_W = 236;
-    private static final int FC_MARGIN = 6;
-    private static final int FC_PADDING = 5;
-    private static final int FC_TITLE_H = 10;
-    private static final int FC_ROW_H = 10;
+    // Geometry and the row budget live in PilotHudLayout.
     private static final float FC_TITLE_SCALE = 0.72F;
     private static final float FC_TEXT_SCALE = 0.66F;
     private static final int FC_TITLE_COLOR = 0xFF8FA9C4;
@@ -350,8 +350,32 @@ public final class CombatWalkerPilotHud {
         if (!active || mc.options.hideGui) {
             return;
         }
-        int width = graphics.guiWidth();
-        int height = graphics.guiHeight();
+        int screenWidth = graphics.guiWidth();
+        int screenHeight = graphics.guiHeight();
+        // Every anchored panel is laid out on a virtual canvas of at least
+        // 640x360 GUI pixels and scaled down uniformly when the real canvas is
+        // smaller (shrunken window or larger GUI scale). This keeps gaps
+        // proportional instead of letting fixed-size clusters collide.
+        PilotHudLayout.Viewport viewport = PilotHudLayout.fit(screenWidth, screenHeight);
+        var pose = graphics.pose();
+        pose.pushPose();
+        if (viewport.scale() != 1.0F) {
+            pose.scale(viewport.scale(), viewport.scale(), 1.0F);
+        }
+        renderAnchoredHud(graphics, mc, viewport.width(), viewport.height(), partialTick);
+        pose.popPose();
+        // World-projected overlays stay in real GUI pixels: they must track
+        // the world view and keep their on-screen size regardless of HUD scale.
+        renderAimAssistOverlay(graphics, mc, screenWidth, screenHeight);
+        MissileThreatHud.render(graphics, partialTick);
+    }
+
+    /**
+     * Draws every screen-anchored pilot HUD element. Coordinates are virtual
+     * GUI pixels; the caller applies the viewport scale around this call.
+     */
+    private static void renderAnchoredHud(GuiGraphics graphics, Minecraft mc,
+                                          int width, int height, float partialTick) {
         Font font = mc.font;
 
         int x = width / 2 - 91;
@@ -383,8 +407,6 @@ public final class CombatWalkerPilotHud {
         renderJetAssistIndicators(graphics, font, height);
         renderCenterInstrumentHud(graphics, font, width, height);
         renderHandWeaponIndicators(graphics, font, width, height);
-        renderAimAssistOverlay(graphics, mc, width, height);
-        MissileThreatHud.render(graphics, partialTick);
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
@@ -476,22 +498,22 @@ public final class CombatWalkerPilotHud {
      * the generic second line with its structured server reason and pending
      * round id, so the explanation is not clipped behind track/target text.
      * The client only selects translation keys and never parses localized
-     * strings or guesses fire-control state.
+     * strings or guesses fire-control state. Stations beyond the panel's row
+     * budget collapse into the trailing "+N" row, so the panel always stops
+     * above the screen-centre instrument band.
      */
     private static void renderFireControlPanel(GuiGraphics graphics, Font font, int width, int height) {
         if (fireControl.isEmpty()) {
             return;
         }
-        int panelW = Math.max(120, Math.min(FC_PANEL_W, width / 2 - 8));
-        int x = width - FC_MARGIN - panelW;
-        int top = FC_MARGIN;
-        int maxStations = Math.max(1,
-                (height - 2 * FC_MARGIN - 2 * FC_PADDING - FC_TITLE_H) / (2 * FC_ROW_H));
         int total = fireControl.size();
-        boolean more = total > maxStations;
-        int shown = more ? maxStations - 1 : total;
-        int rows = shown * 2 + (more ? 1 : 0);
-        int panelH = 2 * FC_PADDING + FC_TITLE_H + rows * FC_ROW_H;
+        var panel = PilotHudLayout.fireControlPanel(width, height, total);
+        int panelW = panel.width();
+        int x = panel.x();
+        int top = panel.top();
+        int panelH = panel.height();
+        boolean more = panel.more();
+        int shown = panel.shown();
 
         graphics.fill(x, top, x + panelW, top + panelH, 0xA610151C);
         int border = 0xCC6B7C93;
@@ -502,10 +524,12 @@ public final class CombatWalkerPilotHud {
 
         String title = Component.translatable("hud.letitwalk_combat_walkers.fire_control.panel")
                 .getString();
-        drawScaledClipped(graphics, font, title, x + FC_PADDING, top + FC_PADDING, FC_TITLE_SCALE,
-                panelW - 2 * FC_PADDING, FC_TITLE_COLOR, ELLIPSIS);
-        int y = top + FC_PADDING + FC_TITLE_H;
-        int textW = panelW - 2 * FC_PADDING;
+        int padding = PilotHudLayout.FC_PADDING;
+        int rowH = PilotHudLayout.FC_ROW_H;
+        drawScaledClipped(graphics, font, title, x + padding, top + padding, FC_TITLE_SCALE,
+                panelW - 2 * padding, FC_TITLE_COLOR, ELLIPSIS);
+        int y = top + padding + PilotHudLayout.FC_TITLE_H;
+        int textW = panelW - 2 * padding;
         for (int i = 0; i < shown; i++) {
             StationFireControlReadout station = fireControl.get(i);
             String name = CombatWalkerArmamentHudPayload.fireControlDisplayName(station).getString();
@@ -514,7 +538,7 @@ public final class CombatWalkerPilotHud {
             String trigger = Component.translatable(
                     CombatWalkerArmamentHudPayload.fireControlTriggerLabelKey(station.triggerGroup())).getString();
             String line1 = "▸ " + name + " · " + aim + " · " + trigger;
-            drawScaledClipped(graphics, font, line1, x + FC_PADDING, y, FC_TEXT_SCALE, textW,
+            drawScaledClipped(graphics, font, line1, x + padding, y, FC_TEXT_SCALE, textW,
                     FC_NAME_COLOR, ELLIPSIS);
 
             Component ballisticDetail = CombatWalkerArmamentHudPayload.fireControlBallisticDetail(station);
@@ -538,14 +562,14 @@ public final class CombatWalkerPilotHud {
                 }
                 line2 = "  " + status + " · " + track + " · " + target;
             }
-            drawScaledClipped(graphics, font, line2, x + FC_PADDING, y + FC_ROW_H, FC_TEXT_SCALE, textW,
+            drawScaledClipped(graphics, font, line2, x + padding, y + rowH, FC_TEXT_SCALE, textW,
                     fireControlStatusColor(station), ELLIPSIS);
-            y += 2 * FC_ROW_H;
+            y += 2 * rowH;
         }
         if (more) {
             String moreText = Component.translatable("hud.letitwalk_combat_walkers.follow.more",
                     total - shown).getString();
-            drawScaledClipped(graphics, font, moreText, x + FC_PADDING, y, FC_TEXT_SCALE, textW,
+            drawScaledClipped(graphics, font, moreText, x + padding, y, FC_TEXT_SCALE, textW,
                     FC_IDLE_COLOR, ELLIPSIS);
         }
     }

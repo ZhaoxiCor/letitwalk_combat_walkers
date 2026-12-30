@@ -833,6 +833,9 @@ public final class ChairPilotControl {
                     CombatWalkerPilotHud.render(graphics, partialTick);
                     // Keep let_it_walk's gear / charge bar, placed above the vanilla
                     // armor row so health, hunger and armor stay legible.
+                    // It stays in real GUI pixels on purpose: the vanilla health,
+                    // hunger and armor rows do not follow the pilot HUD's responsive
+                    // down-scale, so this bar keeps its fixed slot above them.
                     renderHud(graphics, partialTick, graphics.guiHeight() - 67);
                 }
             }
