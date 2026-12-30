@@ -44,13 +44,69 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
             ownedSubLevels.add(sub.getUniqueId());
         }
         List<BlockPos> positions = new ArrayList<>();
-        for (CbcCannonMountRegistry.Entry entry : CbcCannonMountRegistry.snapshot(context.level()).entries()) {
+        // Production discovery is proxy-driven: only mounts bound to a live
+        // proxy on this walker's hull/limbs become walker-controlled stations.
+        // An unbound CBC mount is never discovered and stays fully native.
+        for (CbcMountProxyRegistry.Entry entry : CbcMountProxyRegistry.snapshot(context.level()).entries()) {
             if (ownedSubLevels.contains(entry.subLevelId())) {
-                positions.add(entry.mountPos());
+                positions.add(entry.proxyPos());
             }
         }
         // The coordinator already requires a non-null weapon state to tick.
-        return createStations(context.level(), positions, context.access().getWeaponState());
+        return createBoundStations(context.level(), positions, context.access().getWeaponState());
+    }
+
+    /**
+     * Production path: one station per bound proxy whose target is a live
+     * assembled CBC mount. Stations keep the historical mount-keyed id and
+     * are ordered by the mount's position (the order used by the saved
+     * per-mount configuration); the station remembers its controlling proxy.
+     */
+    public List<WeaponStation> createBoundStations(ServerLevel level, Iterable<BlockPos> proxyCandidates,
+                                                   @Nullable WalkerWeaponState state) {
+        List<BoundMount> mounts = boundMounts(level, proxyCandidates);
+        List<WeaponStation> result = new ArrayList<>(mounts.size());
+        for (int order = 0; order < mounts.size(); order++) {
+            BoundMount mount = mounts.get(order);
+            BlockPos pos = mount.block().getBlockPos();
+            CannonMountInfo.Family family = infoFamily(mount.head().family());
+            FireAssignment assignment = effectiveAssignment(state, pos, family, order);
+            AimSource aimSource = mount.fixed() ? AimSource.FOLLOW_MOUSE : effectiveAimSource(state, pos, family);
+            // Keep the historical mount-keyed station id: HUD/proxy readouts
+            // and saved diagnostics address a CBC station by its mount position.
+            StationId id = new StationId("cbc_mount:" + pos.asLong());
+            result.add(new CbcCannonMountStation(id, assignment, mount.proxyPos(), mount.block(), mount.head(),
+                    aimSource));
+        }
+        return List.copyOf(result);
+    }
+
+    /** Resolves proxy positions to live, assembled, bound CBC mounts, sorted by mount position. */
+    static List<BoundMount> boundMounts(ServerLevel level, Iterable<BlockPos> proxyCandidates) {
+        List<BoundMount> result = new ArrayList<>();
+        Set<BlockPos> seenMounts = new HashSet<>();
+        for (BlockPos proxyPos : proxyCandidates) {
+            if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)
+                    || proxy.isRemoved() || !proxy.isAcceptingControl()) {
+                continue;
+            }
+            BlockPos mountPos = proxy.boundMountPos();
+            if (mountPos == null || !seenMounts.add(mountPos)) {
+                continue;
+            }
+            BlockEntity block = level.getBlockEntity(mountPos);
+            if (!(block instanceof CbcFireControlMount control) || block.isRemoved()) {
+                continue;
+            }
+            CbcCannonHeadClassifier.Head head = mountedHead(control);
+            if (head == null) {
+                continue;
+            }
+            result.add(new BoundMount(proxyPos.immutable(), block, head, control.cbw$isFixed()));
+        }
+        result.sort(Comparator.comparingLong((BoundMount mount) -> mount.block().getBlockPos().asLong())
+                .thenComparingLong(mount -> mount.proxyPos().asLong()));
+        return result;
     }
 
     /**
@@ -131,6 +187,9 @@ public final class CbcCannonMountStationFactory implements MountedStationFactory
 
     /** Runtime and proxy must classify the same mounts in the same trigger-binding order. */
     record LiveMount(BlockEntity block, CbcCannonHeadClassifier.Head head, boolean fixed) {}
+
+    /** A live assembled mount plus the proxy position that controls it. */
+    record BoundMount(BlockPos proxyPos, BlockEntity block, CbcCannonHeadClassifier.Head head, boolean fixed) {}
 
     static List<LiveMount> liveMounts(ServerLevel level, Iterable<BlockPos> candidates) {
         List<LiveMount> result = new ArrayList<>();

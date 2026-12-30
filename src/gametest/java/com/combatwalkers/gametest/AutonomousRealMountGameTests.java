@@ -5,6 +5,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlockEntity;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
 import com.combatwalkers.armament.compat.createbigcannons.CbcSelfOcclusion;
@@ -145,6 +146,10 @@ public final class AutonomousRealMountGameTests {
                 h.fail("native CBC assembly failed inside Sable hull: "
                         + (mount.getLastAssemblyException() == null ? "no exception"
                         : mount.getLastAssemblyException().component.getString()));
+                return;
+            }
+            if (!placeAndBindMountProxy(level, mountPos)) {
+                h.fail("could not place and bind the CBC mount proxy beside " + mountPos);
                 return;
             }
             if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
@@ -1578,6 +1583,10 @@ public final class AutonomousRealMountGameTests {
                     : mount.getLastAssemblyException().component.getString()));
             return null;
         }
+        if (!placeAndBindMountProxy(level, mountPos)) {
+            h.fail("could not place and bind the CBC mount proxy beside " + mountPos);
+            return null;
+        }
         if (!access.isCombatWalker() && !access.convertToCombatWalker()) {
             h.fail("could not convert assembled walker to combat walker");
             return null;
@@ -1816,6 +1825,20 @@ public final class AutonomousRealMountGameTests {
         return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity;
     }
 
+    /**
+     * Places a CBC mount proxy directly above the rig (kept free by
+     * {@link #isFreeRigVolume}) and binds it to the mount. Walker control now
+     * exists only through a bound proxy.
+     */
+    private static boolean placeAndBindMountProxy(ServerLevel level, BlockPos mountPos) {
+        BlockPos proxyPos = mountPos.above();
+        level.setBlock(proxyPos, ModRegistry.CBC_MOUNT_PROXY.get().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)) {
+            return false;
+        }
+        return proxy.bindTo(mountPos) && proxy.isBoundTo(mountPos);
+    }
+
     @Nullable
     private static BlockPos findRigOrigin(ServerLevel level, SubLevel hull, BlockPos core) {
         for (int dy = 8; dy >= -4; dy--) {
@@ -1834,6 +1857,7 @@ public final class AutonomousRealMountGameTests {
     private static boolean isFreeRigVolume(ServerLevel level, SubLevel hull, BlockPos mountPos) {
         BlockPos[] rig = {
                 mountPos,
+                mountPos.above(),
                 mountPos.offset(-2, 2, 0), mountPos.offset(-1, 2, 0),
                 mountPos.offset(0, 2, 0), mountPos.offset(1, 2, 0)
         };

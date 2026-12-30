@@ -108,6 +108,13 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     private final AimSource aimSource;
     private final boolean fixedMount;
     private final BlockPos mountPos;
+    /**
+     * Position of the controlling proxy. Production stations always carry one;
+     * {@code null} is the legacy direct-construction harness used by focused
+     * tests without a proxy block.
+     */
+    @Nullable
+    private final BlockPos proxyPos;
     private final CbcCannonHeadClassifier.Head head;
     private final StationDescriptor descriptor;
     private final StationReadout readout;
@@ -152,11 +159,21 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      */
     public CbcCannonMountStation(StationId id, FireAssignment assignment, BlockEntity mount,
                                  CbcCannonHeadClassifier.Head head, AimSource aimSource) {
+        this(id, assignment, null, mount, head, aimSource);
+    }
+
+    /**
+     * Production constructor: the station is owned by {@code proxyPos} and may
+     * only operate while that proxy still holds the binding to this mount.
+     */
+    public CbcCannonMountStation(StationId id, FireAssignment assignment, @Nullable BlockPos proxyPos,
+                                 BlockEntity mount, CbcCannonHeadClassifier.Head head, AimSource aimSource) {
         this.id = Objects.requireNonNull(id, "id");
         this.assignment = Objects.requireNonNull(assignment, "assignment");
         this.fixedMount = mount instanceof CbcFireControlMount control && control.cbw$isFixed();
         this.aimSource = fixedMount ? AimSource.FOLLOW_MOUSE : Objects.requireNonNull(aimSource, "aimSource");
         this.mountPos = Objects.requireNonNull(mount, "mount").getBlockPos().immutable();
+        this.proxyPos = proxyPos == null ? null : proxyPos.immutable();
         this.head = Objects.requireNonNull(head, "head");
         CannonMountInfo.Family family = CbcCannonMountStationFactory.infoFamily(head.family());
         if (!assignment.isAllowedFor(family)) {
@@ -220,7 +237,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         return other instanceof CbcCannonMountStation candidate
                 && descriptor.equals(candidate.descriptor)
                 && loadRequirement().equals(candidate.loadRequirement())
-                && head.equals(candidate.head);
+                && head.equals(candidate.head)
+                && Objects.equals(proxyPos, candidate.proxyPos);
     }
 
     /** Current autonomous fire-rate coefficient (base 0.25, no boosters this phase). */
@@ -294,8 +312,32 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     @Nullable
     private CbcFireControlMount liveMount(ServerLevel level) {
         BlockEntity be = level.getBlockEntity(mountPos);
-        return be instanceof CbcFireControlMount mount && !be.isRemoved()
-                && mount.cbw$isFixed() == fixedMount ? mount : null;
+        if (!(be instanceof CbcFireControlMount mount) || be.isRemoved()
+                || mount.cbw$isFixed() != fixedMount) {
+            return null;
+        }
+        if (proxyPos != null && liveProxy(level) == null) {
+            return null;
+        }
+        return mount;
+    }
+
+    /**
+     * The controlling proxy, only while it is still bound to this station's
+     * mount and accepting walker control. After an unbind or proxy removal
+     * this returns null immediately, so the station can no longer aim, feed
+     * or fire and ignores the mount while it parks back to its default pose.
+     */
+    @Nullable
+    private CbcMountProxyBlockEntity liveProxy(ServerLevel level) {
+        if (proxyPos == null) {
+            return null;
+        }
+        if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)
+                || proxy.isRemoved() || !proxy.isBoundTo(mountPos) || !proxy.isAcceptingControl()) {
+            return null;
+        }
+        return proxy;
     }
 
     @Override
@@ -327,7 +369,15 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
         if (!control.cbw$isFireControlTakeover()) {
-            control.cbw$setFireControlTakeover(true);
+            if (proxyPos != null) {
+                CbcMountProxyBlockEntity proxy = liveProxy(context.level());
+                if (proxy == null || !proxy.acquireLease()) {
+                    return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
+                }
+            } else {
+                // Legacy direct harness (no proxy block).
+                control.cbw$setFireControlTakeover(true);
+            }
             changed = true;
         }
         // Native autocannons require a positive breech firing-rate even though
@@ -960,11 +1010,27 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         if (core.getLevel() == null || core.getLevel().isClientSide) {
             return;
         }
-        if (core.getLevel().getBlockEntity(mountPos) instanceof CbcFireControlMount control) {
+        if (!(core.getLevel() instanceof ServerLevel server)) {
+            return;
+        }
+        if (server.getBlockEntity(mountPos) instanceof CbcFireControlMount control) {
             control.cbw$armShellRecovery(null);
-            AbstractMountedCannonContraption cannon = control.cbw$liveCannon();
-            if (cannon != null) silenceAutocannon(control, cannon);
-            control.cbw$setFireControlTakeover(false);
+            CbcMountProxyBlockEntity proxy = liveProxy(server);
+            if (proxy != null) {
+                // The binding is still valid (for example the walker released
+                // its core or lost the sub-level): end walker control now. The
+                // proxy stays bound, so a later station may acquire again.
+                AbstractMountedCannonContraption cannon = control.cbw$liveCannon();
+                if (cannon != null) silenceAutocannon(control, cannon);
+                proxy.releaseLease(false);
+            } else if (proxyPos == null) {
+                AbstractMountedCannonContraption cannon = control.cbw$liveCannon();
+                if (cannon != null) silenceAutocannon(control, cannon);
+                control.cbw$setFireControlTakeover(false);
+            }
+            // proxyPos != null and no live proxy: an unbind/proxy removal or a
+            // mount removal already ended or parked the lease. The mount's own
+            // return-to-default tick clears takeover; never cut that short.
         }
     }
 }

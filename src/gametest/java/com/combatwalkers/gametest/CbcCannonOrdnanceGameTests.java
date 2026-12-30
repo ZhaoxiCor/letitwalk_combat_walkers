@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlockEntity;
 import com.combatwalkers.armament.compat.createbigcannons.CbcOrdnanceSupply;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
 import com.combatwalkers.armament.contract.StationId;
@@ -666,6 +667,15 @@ public final class CbcCannonOrdnanceGameTests {
             h.fail("real autocannon breech/classification missing for the CBC ordnance test");
             return null;
         }
+        // Walker control exists only through a bound CBC mount proxy: place it
+        // directly above the mount (kept free by isFreeRigVolume) and bind it.
+        BlockPos mountProxyPos = mountPos.above();
+        level.setBlock(mountProxyPos, ModRegistry.CBC_MOUNT_PROXY.get().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(mountProxyPos) instanceof CbcMountProxyBlockEntity mountProxy)
+                || !mountProxy.bindTo(mountPos) || !mountProxy.isBoundTo(mountPos)) {
+            h.fail("could not place and bind the CBC mount proxy beside " + mountPos);
+            return null;
+        }
         BlockPos proxyPos = findProxySite(level, hull, core.getBlockPos());
         if (proxyPos == null) {
             h.fail("no free hull volume for a weapon proxy next to containers around " + core.getBlockPos());
@@ -810,6 +820,7 @@ public final class CbcCannonOrdnanceGameTests {
     private static boolean isFreeRigVolume(ServerLevel level, SubLevel hull, BlockPos mountPos) {
         BlockPos[] rig = {
                 mountPos,
+                mountPos.above(),
                 mountPos.offset(-2, 2, 0), mountPos.offset(-1, 2, 0),
                 mountPos.offset(0, 2, 0), mountPos.offset(1, 2, 0)
         };

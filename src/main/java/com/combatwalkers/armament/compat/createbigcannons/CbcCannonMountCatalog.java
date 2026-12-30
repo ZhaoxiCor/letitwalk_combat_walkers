@@ -26,10 +26,11 @@ import java.util.UUID;
  * Read-only view of the walker's currently assembled CBC cannon mounts as
  * vendor-neutral {@link CannonMountInfo} projections (PLAN 4.2 / S2).
  *
- * <p>Sources are the same live facts the mounted stations use: CBC's
- * event-fed {@link CbcCannonMountRegistry}, filtered to the sub-levels owned
- * by this walker, with each mount re-checked as a live assembled cannon and
- * classified through {@link CbcCannonHeadClassifier}. Binding resolution is
+ * <p>Sources are the same live facts the mounted stations use:
+ * {@link CbcMountProxyRegistry} entries on sub-levels owned by this walker,
+ * with each bound mount re-checked as a live assembled cannon and classified
+ * through {@link CbcCannonHeadClassifier}. Unbound CBC mounts stay native and
+ * are not listed. Binding resolution is
  * delegated to {@link CbcCannonMountStationFactory#effectiveAssignment} so the
  * proxy page's cycle buttons always start from exactly the binding the runtime
  * is using. Entries are sorted by {@link BlockPos#asLong()} of the mount;
@@ -55,9 +56,10 @@ public final class CbcCannonMountCatalog {
     }
 
     /**
-     * Lists every live assembled cannon mount owned by the walker, sorted by
-     * mount position. {@code state} may be null for a walker without saved
-     * configuration, which yields default bindings and empty filters.
+     * Lists every live assembled cannon mount bound to a proxy on the walker,
+     * sorted by mount position. Unbound mounts stay native and are not part of
+     * the walker's armament. {@code state} may be null for a walker without
+     * saved configuration, which yields default bindings and empty filters.
      */
     public static List<CannonMountInfo> list(@Nullable ServerLevel level, @Nullable WalkerCoreBlockEntity core,
                                              @Nullable WalkerWeaponState state) {
@@ -72,12 +74,12 @@ public final class CbcCannonMountCatalog {
             return List.of();
         }
         List<BlockPos> positions = new ArrayList<>();
-        for (CbcCannonMountRegistry.Entry entry : CbcCannonMountRegistry.snapshot(level).entries()) {
-            if (ownedSubLevels.contains(entry.subLevelId()) && !positions.contains(entry.mountPos())) {
-                positions.add(entry.mountPos());
+        for (CbcMountProxyRegistry.Entry entry : CbcMountProxyRegistry.snapshot(level).entries()) {
+            if (ownedSubLevels.contains(entry.subLevelId()) && !positions.contains(entry.proxyPos())) {
+                positions.add(entry.proxyPos());
             }
         }
-        var mounts = CbcCannonMountStationFactory.liveMounts(level, positions);
+        var mounts = CbcCannonMountStationFactory.boundMounts(level, positions);
         List<CannonMountInfo> result = new ArrayList<>(mounts.size());
         for (int order = 0; order < mounts.size(); order++) {
             var mount = mounts.get(order);

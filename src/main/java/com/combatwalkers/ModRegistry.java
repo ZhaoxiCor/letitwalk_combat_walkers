@@ -15,6 +15,9 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyBlock;
 import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerWeaponProxyItem;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlock;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlockEntity;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyItem;
 import com.combatwalkers.content.ControlChairBlock;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.ControlChairItem;
@@ -122,6 +125,19 @@ public final class ModRegistry {
     public static final DeferredItem<CombatWalkerEnergyProxyItem> COMBAT_WALKER_ENERGY_PROXY_ITEM = ITEMS.register(
             "combat_walker_energy_proxy",
             () -> new CombatWalkerEnergyProxyItem(COMBAT_WALKER_ENERGY_PROXY.get(), new Item.Properties()));
+
+    public static final DeferredBlock<CbcMountProxyBlock> CBC_MOUNT_PROXY = BLOCKS.register(
+            "cbc_mount_proxy",
+            () -> new CbcMountProxyBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops()
+                    .noOcclusion()));
+
+    public static final DeferredItem<CbcMountProxyItem> CBC_MOUNT_PROXY_ITEM = ITEMS.register(
+            "cbc_mount_proxy",
+            () -> new CbcMountProxyItem(CBC_MOUNT_PROXY.get(), new Item.Properties()));
 
     public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
             "walker_hand",
@@ -365,6 +381,12 @@ public final class ModRegistry {
             "combat_walker_energy_proxy",
             () -> BlockEntityType.Builder.of(CombatWalkerEnergyProxyBlockEntity::new,
                     COMBAT_WALKER_ENERGY_PROXY.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CbcMountProxyBlockEntity>>
+            CBC_MOUNT_PROXY_BE = BLOCK_ENTITIES.register(
+            "cbc_mount_proxy",
+            () -> BlockEntityType.Builder.of(CbcMountProxyBlockEntity::new,
+                    CBC_MOUNT_PROXY.get()).build(null));
 
     public static final DeferredHolder<EntityType<?>, EntityType<ControlChairSeatEntity>> CONTROL_CHAIR_SEAT =
             ENTITY_TYPES.register(
