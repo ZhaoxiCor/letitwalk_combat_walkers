@@ -20,6 +20,9 @@ public final class CombatWalkersConfig {
     public static final ModConfigSpec.BooleanValue LOCK_NEUTRAL_MOBS;
     public static final ModConfigSpec.BooleanValue LOCK_FRIENDLY_MOBS;
     public static final ModConfigSpec.BooleanValue LOCK_COMBAT_WALKERS;
+    public static final ModConfigSpec.BooleanValue HOSTILE_MOBS_TARGET_WALKERS;
+    public static final ModConfigSpec.DoubleValue BLOCK_CHANGE_FALLBACK_DAMAGE;
+    public static final ModConfigSpec.DoubleValue PROJECTILE_SWEEP_FALLBACK_DAMAGE;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -47,6 +50,32 @@ public final class CombatWalkersConfig {
                         "the firing pilot's scoreboard team.",
                         "Default: false.")
                 .define("lockCombatWalkers", false);
+        builder.pop();
+        builder.push("hostileMobs");
+        HOSTILE_MOBS_TARGET_WALKERS = builder
+                .comment("Allow idle hostile mobs (and mobs with a hurt-by-target goal) to pick a nearby",
+                        "live combat walker's hitbox as their attack target.",
+                        "When false, mobs never acquire a walker target and drop an existing walker target.",
+                        "Default: true.")
+                .define("targetWalkers", true);
+        builder.pop();
+        builder.push("blockChanges");
+        BLOCK_CHANGE_FALLBACK_DAMAGE = builder
+                .comment("Damage applied to a live combat walker (in construction mode OFF) when an external",
+                        "feature tries to replace or break one of its structure blocks. The change is denied",
+                        "and the walker settles one fallback hit per tick; the deny itself is unaffected by",
+                        "this value. Set to 0 to keep protecting structure blocks without dealing damage.",
+                        "Default: 8.0.")
+                .defineInRange("fallbackDamage", 8.0D, 0.0D, 100000.0D);
+        builder.pop();
+        builder.push("projectileSweep");
+        PROJECTILE_SWEEP_FALLBACK_DAMAGE = builder
+                .comment("Damage used by the fast-projectile sweep layer when a projectile's own damage",
+                        "value cannot be read (for example a snowball or an unknown modded projectile).",
+                        "Projectiles whose damage is readable (arrows, CBC shells, ...) use their own value.",
+                        "Set to 0 to only sweep-hit projectiles whose damage value is readable.",
+                        "Default: 6.0.")
+                .defineInRange("fallbackDamage", 6.0D, 0.0D, 100000.0D);
         builder.pop();
         SPEC = builder.build();
     }

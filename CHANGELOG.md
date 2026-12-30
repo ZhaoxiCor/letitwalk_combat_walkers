@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.0.68 — 步行机受击框代理、方块改动兜底与破片命中修复（候选版）
+
+- **通用命中上下文与伤害事件**：新增 `CombatWalkerHit` / `CombatWalkerHitType`（MELEE / PROJECTILE / EXPLOSION / BLOCK / OTHER）、`CombatWalkerDamageEvent.Pre`（可取消、可改伤害）与 `Post`（实际伤害、护盾/装甲损失、是否损毁），伤害入口统一走 `CombatWalkerDamage.hurt(...)`；`CombatWalkerHitDedup` 按类型去重：投射物按直接实体、近战按攻击者、爆炸与方块兜底每步行机每 tick 一次、OTHER 仅显式 token 去重，上限 256 条/步行机/tick 失败开放。
+- **纯服务端隐形受击框代理**：每台实战状态的战斗步行机对应一个 `letitwalk_combat_walkers:combat_walker_hitbox` 代理实体（`broadcastToPlayer=false`、`clientTrackingRange(0)`、不存档、空 `tick()`、无 AI/物理/药水/推挤/击退），由核心 tick 驱动位置与整机包围盒（核心船体 + 全部加载依赖刚体）；`hurt` 全额转发核心，建造模式/销毁/卸载/停服时移除。新增最低优先级目标 goal 使空闲敌对生物锁定代理（每 20 tick 错峰扫描），代理视线改为指向包围盒最近表面；新增通用配置 `hostileMobs.targetWalkers`（默认 true）。
+- **方块改动兜底**：`Level.setBlock`、`Level.destroyBlock`、`onExplosionHit` 统一接入 `CombatWalkerBlockGuard`——存活且非建造模式步行机的结构方块被外部替换/破坏时拒绝改动并结算 `BLOCK` 保底伤害（配置 `blockChanges.fallbackDamage`，默认 8.0，0 为仅保护不造伤）；同一方块属性变化放行，玩家手动挖掘只拒绝不造伤，内部编辑走 `exempt`，爆炸毁块不重复计费也不掉落方块战利品。
+- **高速弹射物扫掠层**：`CombatWalkerProjectileSweep` 记录每个弹射物 tick 起点，在 `LevelTickEvent.Post` 用 tick 内线段对步行机各刚体包围盒做真实"单 tick 隧穿"检测（起点终点均在盒外且穿过盒体），命中按弹射物自身伤害（`getBaseDamage()`/`getDamage()`/`damage` 等反射读取，否则用 `projectileSweep.fallbackDamage`，默认 6.0）结算为 `PROJECTILE`；每个（弹射物, 步行机）只计一次，若当 tick 已有同一弹射物/爆炸/方块兜底命中则跳过。
+- **破片命中修复（CBC 破片榴弹 / 葡萄弹 / 机炮高爆破片共用 Ritchies ProjectileBurst）**：
+  - `ProjectileBurstSableEntityQueryMixin` 在实体查询前把 Sable 地块坐标的方块命中点投回世界坐标，原方块命中结果保持不变，CBC 方块伤害与方块守卫继续工作；
+  - `ProjectileUtilHitMixin` 在 `ProjectileUtil.getEntityHitResult` 返回时显式检查该等级的活动步行机代理（原版按实体所在 section 查询会漏掉跨越整个机体的代理包围盒），沿用相同谓词与扫掠裁剪并取最近命中；
+  - `CombatWalkerHitbox.noPhysics` 改为 false（Ritchies `canHitEntity` 拒绝 `noPhysics` 实体；代理仍无任何物理/AI tick，尺寸刷新时临时置回避免位置修正）。
+  结果：破片按 CBC 原版实体通道逐发命中代理并读取真实伤害（`shrapnel_burst` 8.0、`grapeshot_burst` 15.0、`flak_burst` 6.0；每发计时忽略无敌帧）。
+- **验证**：完整真实 Sable GameTest `188/188` 通过（含 HE 爆炸、AP 直击 4 格/tick 与 1 格/tick、破片/葡萄弹/机炮破片逐发伤害断言、代理生命周期与 Zombie/Pillager 仇恨及配置开关、方块兜底与爆炸不重复计费、扫掠自身伤害/保底/去重/不重复计费）。JUnit 75 项中新增去重与扫掠几何用例全部通过，仅剩既有 10 项 `WalkerDamageAmplifierTest` / `WalkerHealthEquipmentTest` 基线失败；`build -x test` 通过。
+
+## 0.0.67 — 战斗步行机通用伤害入口（候选版）
+
+- **任意伤害类型默认放行**：新增 `CombatWalkerDamage.hurt(ServerLevel, BlockPos, float, DamageSource)` 与 `hurt(WalkerCoreBlockEntity, float, DamageSource)`。前者从被命中的步行机结构方块解析所属核心（沿用 Sable 子层归属规则），后者用于已有核心的调用方；任意原版或模组 `DamageSource` 均可传入，包括魔法、凋灵、冰冻、音波、闪电与自定义伤害类型。模组自身的玩家近战、弹射物与爆炸监听统一改走该入口。
+- **仅保留环境伤害黑名单**：`CombatWalkerProtection` 改为按完整伤害类型 ID 匹配 9 个环境类型（`minecraft:in_fire`、`on_fire`、`lava`、`hot_floor`、`fall`、`fly_into_wall`、`in_wall`、`cramming`、`drown`）；其他原版类型、任意命名空间的模组类型以及无法解析键的自定义 Holder 默认允许。`mymod:fall` 不会因路径重名被误判。
+- **保留既有约束**：仍要求已转换为战斗步行机、建造模式关闭且未损毁；进入伤害后继续按当前装备计算护盾/装甲减伤并走护盾优先、溢出到装甲、装甲归零摧毁的流程。未经过本模组监听且未调用通用入口的外部伤害不会自动作用于步行机。
+- **验证**：新增 JUnit `CombatWalkerProtectionTest` 两项（9 个环境类型精确命中黑名单；魔法/凋灵/冰冻/音波/闪电/模组伤害/异命名空间 `fall`/空值均默认放行）通过；完整 JUnit `45/55`，10 项旧装备数值断言失败与 `main` 基线一致。`build -x test` 通过；清空测试世界后完整真实 Sable GameTest `170/170`（23.48 s）通过。
+
+## 0.0.66 — 控制椅按键独占（候选版）
+
+- **按控制椅键位表独占物理键**：主动驾驶控制椅且没有打开任何界面时，仅在控制椅键盘界面分配了 `PilotFunction` 的物理键会被独占。该键的键盘事件不再进入原版 `KeyboardHandler` 的快捷键处理（ESC 暂停、F1/F2/F3/F11、调试组合键等），同时 `KeyMapping.set/click/setDown/isDown/consumeClick` 会屏蔽共享同一物理键的全部按键映射，因此原版 Q 丢弃物品、Shift 下座、E 打开背包、数字键切换物品栏、F 交换副手、Tab 玩家列表，以及其他模组通过 `KeyMapping` 绑定到该键的功能都不再触发；控制椅自身的驾驶功能仍通过原始 GLFW 键状态与 `InputEvent.Key` 正常工作。
+- **未绑定键与其他状态保持原样**：物理键在控制椅键盘界面没有分配功能时不做任何拦截，其原版/模组功能照常执行。左右 Shift 分别判断是否被绑定，不再因为一侧 Shift 已绑定而压制另一侧未绑定 Shift 的下座/潜行；排队等待的乘客、打开背包/聊天/键盘配置等界面时也不独占。左/右鼠标仍是控制椅的固定开火扳机，其原版攻击/交互映射继续被压制；若攻击/使用/选取映射被改到未绑定的键盘键，则按普通按键正常放行。
+- **边界**：独占只覆盖控制椅键盘界面可分配的键盘物理键；鼠标按键不参与该键位表。仅监听 `InputEvent.Key` 而不使用 `KeyMapping` 的原始输入处理不属于按键绑定，仍会收到该事件（本模组用它处理 Y 键切换导弹目标）。若把 Shift 与 ESC 都绑定为驾驶功能，二者均只触发驾驶功能，需先保留或腾出一个未绑定的下座键。
+- **验证**：`compileJava` 与新增 JUnit `ChairKeyCaptureTest`（绑定键仅在主动驾驶、无界面、坐在控制椅上时独占；未绑定键永不独占）通过；完整 JUnit 共 53 项，10 项旧装备数值断言失败与 `main` 基线一致。
+
 ## 0.0.65 — 采矿器与 CBC 炮台自机结构遮挡保护（候选版）
 
 - **两种红石采矿器**：`WalkerMinerRuntime` 的采矿激光器与露天采矿器共用新的 `WalkerSelfOcclusion` 自机 Sable 射线查询。目标筛选、扫描缓冲消费、已有目标复验和每 tick 挖掘进度前都检查“采矿器所在子层安装格之外”的线段是否先撞到本步行机的船体、手臂、手/腿或关节子层；被自身结构遮住的目标不进入活动目标、不累积进度、不耗电、不掉落，遮挡解除后按原规则重新选取并继续。查询只考虑本机所属 Sable 子层，不把普通世界地形或其他结构当作自机遮挡，也不加载区块。

@@ -7,6 +7,9 @@ import com.combatwalkers.content.ChairFaceSignals;
 import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.content.CombatWalkerCombatEvents;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
+import com.combatwalkers.content.CombatWalkerHitbox;
+import com.combatwalkers.content.CombatWalkerHitboxManager;
+import com.combatwalkers.content.CombatWalkerProjectileSweep;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.WalkerMinerRuntime;
 import com.combatwalkers.config.CombatWalkersConfig;
@@ -61,6 +64,8 @@ import net.neoforged.neoforge.event.AddReloadListenerEvent;
 public final class CombatWalkersMod {
     public CombatWalkersMod(IEventBus modBus, ModContainer container) {
         ModRegistry.register(modBus);
+        modBus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) ->
+                event.put(ModRegistry.COMBAT_WALKER_HITBOX.get(), CombatWalkerHitbox.createAttributes().build()));
         container.registerConfig(ModConfig.Type.COMMON, CombatWalkersConfig.SPEC);
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
@@ -92,6 +97,21 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(MissileSettings::registerCommands);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerStopped);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+                CombatWalkerHitboxManager.clearLevel(serverLevel);
+                CombatWalkerProjectileSweep.clearLevel(serverLevel);
+            }
+        });
+        NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
+            CombatWalkerHitboxManager.clearAll();
+            CombatWalkerProjectileSweep.clearAll();
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.LevelTickEvent.Post event) -> {
+            if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+                CombatWalkerProjectileSweep.resolveLevel(serverLevel);
+            }
+        });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Pre event) -> PilotQueue.tick());
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onServerTick);
         NeoForge.EVENT_BUS.addListener(CombatWalkersMod::onReload);

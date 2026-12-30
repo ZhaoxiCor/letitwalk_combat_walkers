@@ -6,10 +6,14 @@
   "mixins": [
     "AbstractCannonProjectileMixin",
     "BlockStateBaseMixin",
+    "BlockBehaviourExplosionHitMixin",
+    "CombatWalkerHitboxSightMixin",
+    "ExplosionBlockGuardMixin",
     "CannonMountBlockEntityMixin",
     "FixedCannonMountBlockEntityMixin",
     "JetMountBlockEntityMixin",
     "LevelDestroyBlockMixin",
+    "LevelSetBlockMixin",
     "LimbInertiaMixin",
     "MountedAutocannonContraptionMixin",
     "MountedAutocannonReceiptMixin",
@@ -19,6 +23,9 @@
     "MunitionFuzingDeployerRecipeMixin",
     "MunitionFuzingRecipeMixin",
     "PhysicalLinksMixin",
+    "ProjectileSweepStartMixin",
+    "ProjectileBurstSableEntityQueryMixin",
+    "ProjectileUtilHitMixin",
     "RapierConstraintHandleMixin",
     "PitchOrientedContraptionEntityMixin",
     "WalkerBrainMixin",
@@ -29,6 +36,8 @@
     "WalkerControlPayloadMixin"
   ],
   "client": [
+    "client.KeyMappingMixin",
+    "client.KeyboardHandlerMixin",
     "client.MinecraftMixin"
   ],
   "injectors": {
