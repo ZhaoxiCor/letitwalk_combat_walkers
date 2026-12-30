@@ -116,6 +116,11 @@ public final class WalkerRadarHud {
         return state.active() && state.scope();
     }
 
+    /** True while the missile radar controller is active for this cockpit. */
+    public static boolean missileRadarActive() {
+        return state.active() && state.missileRadar();
+    }
+
     public static double range() {
         return state.range();
     }

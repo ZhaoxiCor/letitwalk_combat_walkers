@@ -32,14 +32,20 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
 
     private static final int RESET = 1, CONFIG = 2, SWEEP = 4, PRIMARY = 8, HAS_ID = 16,
             LOCKS = 32, CHANGES = 64, FLAGS_KNOWN = RESET | CONFIG | SWEEP | PRIMARY | HAS_ID | LOCKS | CHANGES;
-    private static final int CONFIG_ALLOW_FRIENDLY = 1, CONFIG_SCOPE = 2, CONFIG_KNOWN = CONFIG_ALLOW_FRIENDLY | CONFIG_SCOPE;
+    private static final int CONFIG_ALLOW_FRIENDLY = 1, CONFIG_SCOPE = 2, CONFIG_MISSILE_RADAR = 4,
+            CONFIG_KNOWN = CONFIG_ALLOW_FRIENDLY | CONFIG_SCOPE | CONFIG_MISSILE_RADAR;
     private static final int REMOVE = 1, FRIENDLY = 2, MEMBER = 4, POINT = 8;
     private static final int OBSERVED = 128, LOADED = 128;
     private static final AssistTargetKind[] KINDS = AssistTargetKind.values();
 
-    public record Config(double range, float fovDegrees, boolean allowFriendlyTargets, boolean scope) {
+    public record Config(double range, float fovDegrees, boolean allowFriendlyTargets, boolean scope,
+                         boolean missileRadar) {
         public Config(double range, float fovDegrees, boolean allowFriendlyTargets) {
-            this(range, fovDegrees, allowFriendlyTargets, true);
+            this(range, fovDegrees, allowFriendlyTargets, true, false);
+        }
+
+        public Config(double range, float fovDegrees, boolean allowFriendlyTargets, boolean scope) {
+            this(range, fovDegrees, allowFriendlyTargets, scope, false);
         }
 
         public Config {
@@ -127,7 +133,8 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         if (config != null) {
             buf.writeDouble(config.range).writeFloat(config.fovDegrees);
             buf.writeByte((config.allowFriendlyTargets ? CONFIG_ALLOW_FRIENDLY : 0)
-                    | (config.scope ? CONFIG_SCOPE : 0));
+                    | (config.scope ? CONFIG_SCOPE : 0)
+                    | (config.missileRadar ? CONFIG_MISSILE_RADAR : 0));
         }
         if (sweep != null) {
             buf.writeFloat(sweep.frameYaw).writeByte(sweep.contacts.size());
@@ -177,7 +184,7 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
                     throw new DecoderException("Unknown radar HUD config flags");
                 }
                 config = new Config(range, fov, (configFlags & CONFIG_ALLOW_FRIENDLY) != 0,
-                        (configFlags & CONFIG_SCOPE) != 0);
+                        (configFlags & CONFIG_SCOPE) != 0, (configFlags & CONFIG_MISSILE_RADAR) != 0);
             }
             Sweep sweep = (flags & SWEEP) == 0 ? null : readSweep(buf);
             Integer primaryId = (flags & HAS_ID) == 0 ? null : readId(buf);

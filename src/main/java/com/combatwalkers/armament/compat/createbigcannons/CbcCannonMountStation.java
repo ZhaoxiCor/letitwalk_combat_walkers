@@ -18,6 +18,7 @@ import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.CombatWalkerShotOwnership;
 import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.firecontrol.ballistics.BallisticSolver;
@@ -434,9 +435,10 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             // shot. The finally block always clears it, so released, locked,
             // detached or native firing keeps CBC's unmodified ItemEntity drop.
             dispatch = dispatchAuthorizedShot(control,
-                    CbcShellRecovery.sink(context.level(), context.core(), weaponState));
+                    CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core());
         } else {
-            dispatch = MissileGuidance.withTarget(context.missileTarget(), () -> dispatchAuthorizedShot(control, null));
+            dispatch = MissileGuidance.withTarget(context.missileTarget(),
+                    () -> dispatchAuthorizedShot(control, null, context.core()));
         }
         reportDispatch(context.receipts(), dispatch);
         if (!dispatch.invoked()) {
@@ -675,7 +677,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
         control.cbw$armShellRecovery(CbcShellRecovery.sink(context.level(), context.core(), weaponState));
         CbcDispatch dispatch = dispatchAuthorizedShot(control,
-                CbcShellRecovery.sink(context.level(), context.core(), weaponState));
+                CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core());
         reportDispatch(context.receipts(), dispatch);
         if (!dispatch.invoked()) {
             return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
@@ -733,9 +735,11 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * Both transient scopes are always disarmed in {@code finally}.
      */
     private static CbcDispatch dispatchAuthorizedShot(CbcFireControlMount control,
-                                                       @Nullable CbcShellRecovery.CbcShellSink shellSink) {
+                                                       @Nullable CbcShellRecovery.CbcShellSink shellSink,
+                                                       WalkerCoreBlockEntity core) {
         long acceptedBefore = CbcNativeFireAttempt.acceptedProjectileAdds();
         control.cbw$armShellRecovery(shellSink);
+        CombatWalkerShotOwnership.pushContext(core.walkerId());
         try {
             boolean invoked = control.cbw$fireAuthorizedShot();
             long acceptedDelta = CbcNativeFireAttempt.acceptedProjectileAdds() - acceptedBefore;
@@ -744,6 +748,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             }
             return new CbcDispatch(true, (int) Math.min(Integer.MAX_VALUE, acceptedDelta));
         } finally {
+            CombatWalkerShotOwnership.popContext();
             control.cbw$armShellRecovery(null);
         }
     }

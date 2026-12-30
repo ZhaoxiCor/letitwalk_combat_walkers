@@ -49,6 +49,7 @@ public final class RadarHudPayloadGameTests {
         if (!decoded.subLevels().equals(groups) || !decoded.friendlyIds().equals(payload.friendlyIds())
                 || !decoded.locks().equals(payload.locks()) || !payload.primaryId().equals(decoded.primaryId())
                 || !decoded.allowFriendlyTargets() || decoded.frameYaw() != 90 || buf.readableBytes() != 0
+                || !decoded.missileRadar()
                 || decoded.contacts().size() != CombatWalkerRadarHudPayload.MAX_CONTACTS) {
             h.fail("radar HUD payload round-trip failed: " + decoded);
             return;
@@ -218,6 +219,7 @@ public final class RadarHudPayloadGameTests {
                     .apply(RadarHudUpdate.STREAM_CODEC.decode(buf));
             if (!decoded.active() || decoded.scope() || !decoded.contacts().isEmpty()
                     || !Integer.valueOf(-1).equals(decoded.primaryId()) || !decoded.allowFriendlyTargets()
+                    || !decoded.missileRadar()
                     || !decoded.locks().equals(locks) || !decoded.subLevels().equals(groups)
                     || buf.readableBytes() != 0) {
                 h.fail("missile-only payload round-trip lost data or enabled the optical scope: " + decoded);
@@ -227,13 +229,26 @@ public final class RadarHudPayloadGameTests {
             CombatWalkerRadarHudPayload optical = CombatWalkerRadarHudPayload.fromSnapshot(
                     new RadarHudSnapshot(RadarCapability.DEFAULT_RANGE, RadarCapability.DEFAULT_FOV_DEGREES,
                             45.0F, List.of()));
-            if (!optical.active() || !optical.scope()) {
-                h.fail("optical snapshot payload must keep the circular scope enabled: " + optical);
+            if (!optical.active() || !optical.scope() || optical.missileRadar()) {
+                h.fail("optical-only snapshot payload must keep the scope enabled without missile locks: " + optical);
                 return;
             }
             RadarHudUpdate opticalFull = CombatWalkerRadarHudPayload.next(player, 1, 1, null, optical);
-            if (opticalFull == null || opticalFull.config() == null || !opticalFull.config().scope()) {
-                h.fail("optical reset must transport scope=true: " + opticalFull);
+            if (opticalFull == null || opticalFull.config() == null || !opticalFull.config().scope()
+                    || opticalFull.config().missileRadar()) {
+                h.fail("optical reset must transport scope=true and missileRadar=false: " + opticalFull);
+                return;
+            }
+            CombatWalkerRadarHudPayload opticalState = CombatWalkerRadarHudPayload.INACTIVE.apply(opticalFull);
+            CombatWalkerRadarHudPayload both = new CombatWalkerRadarHudPayload(true,
+                    RadarCapability.DEFAULT_RANGE, RadarCapability.DEFAULT_FOV_DEGREES, 45.0F, List.of(),
+                    null, false, Set.of(), List.of(), List.of(), true, true);
+            RadarHudUpdate installMissileRadar = CombatWalkerRadarHudPayload.next(player, 1, 1, null, both);
+            if (installMissileRadar == null || installMissileRadar.config() == null
+                    || !installMissileRadar.config().scope() || !installMissileRadar.config().missileRadar()
+                    || !opticalState.apply(installMissileRadar).missileRadar()) {
+                h.fail("installing the missile radar must resend the config with missileRadar=true: "
+                        + installMissileRadar);
                 return;
             }
             h.succeed();

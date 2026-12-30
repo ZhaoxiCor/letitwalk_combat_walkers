@@ -95,6 +95,11 @@ public final class CombatWalkerDamage {
             return false;
         }
         CombatWalkerHit resolvedHit = hit != null ? hit : CombatWalkerHit.of(source);
+        if (CombatWalkerShotOwnership.isOwnedBy(core.walkerId(), resolvedHit, source)) {
+            // A walker's own cannon shells, autocannon rounds, fragment bursts
+            // and explosions never settle damage against the firing walker.
+            return false;
+        }
         long gameTime = core.getLevel() instanceof ServerLevel level ? level.getGameTime() : 0L;
         if (!CombatWalkerHitDedup.shared().accept(core.walkerId(), gameTime, resolvedHit)) {
             return false;

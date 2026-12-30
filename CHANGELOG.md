@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.70 — 自机炮弹/机炮免伤与无雷达控制器时隐藏绿色锁定框（候选版）
+
+- **自机炮弹/机炮免伤**：新增 `CombatWalkerShotOwnership`。CBC 炮座站开火时在同步原生 `fireShot` 周围压入开火步行机 UUID 上下文；新生成的炮弹写入持久归属标记并加入自机受击框的 `untouchableEntities`，`EntityJoinLevelEvent` 同时让爆炸生成的破片/霰弹/葡萄弹 `ProjectileBurst` 继承归属。CBC 弹丸碰撞（`AbstractCannonProjectile.clipAndDamage`）、弹丸爆炸（`Explosion.explode`，含 flak/榴霰弹/流体弹等无 vanilla source entity 的自定义爆炸）与破片飞行（`ProjectileBurst.tick`）都在归属上下文中执行；`CombatWalkerDamage.hurt` 在去重前统一拒绝归属等于受击步行机的伤害。炮弹/机炮对其他步行机、外部弹丸及玩家伤害保持不变。
+- **HUD 绿色锁定框门禁**：`CombatWalkerRadarHudPayload` / `RadarHudUpdate.Config` 新增 `missileRadar` 标志（协议版本升至 **7**），仅当雷达控制器（导弹雷达）已安装并由在座驾驶员激活时为真。`MissileTargetHud` 的绿色/红色目标框、锁定菱形与距离/方位提示改为仅在 `WalkerRadarHud.missileRadarActive()` 时绘制；未安装雷达控制器时即使光雷达开启也不再绘制绿色框。黄色准星辅助瞄准框由 `CombatWalkerPilotHud.renderAimAssistOverlay` 独立绘制，保持原样。
+- **测试**：新增 `CombatWalkerDamageSettlementGameTests.ownOrdnanceNeverDamagesFiringWalker`（自机归属弹丸/爆炸/开火上下文均不结算伤害，其他步行机归属弹丸仍正常结算；CBC 实体加入回调正确写入开火者归属），并扩展 `RadarHudPayloadGameTests` 验证 `missileRadar` 标志在仅光雷达、仅导弹雷达、两者同时安装时的往返与配置变更下发。完整干净世界 GameTest `190/190` 通过。
+
 ## 0.0.69 — 修复雷达与准星辅助瞄准锁定自机受击框代理（候选版）
 
 - **根因**：0.0.68 新增的服务端 `CombatWalkerHitbox` 是覆盖整台机甲的隐形 `Mob`（`LivingEntity`）伤害接收代理。雷达与准星辅助瞄准的通用生物扫描把它当作未标记的模组敌对生物，且交战策略未识别该内部代理，导致光雷达中央出现自机接触、开启辅助瞄准后始终锁定自机包围盒中心。

@@ -98,7 +98,7 @@ public final class MissileTargetHud {
     static void switchTarget(BlockPos chair) {
         var player = Minecraft.getInstance().player;
         if (player == null) return;
-        if (!WalkerRadarHud.isActive() || markedId == null || markedId.equals(WalkerRadarHud.primaryId())
+        if (!WalkerRadarHud.missileRadarActive() || markedId == null || markedId.equals(WalkerRadarHud.primaryId())
                 || WalkerRadarHud.isFriendly(markedId)
                 || WalkerRadarHud.missileLocks().stream().anyMatch(lock -> lock.entityId() == markedId && lock.locked())) {
             player.displayClientMessage(Component.translatable("message.letitwalk_combat_walkers.missile.no_target"), true);
@@ -110,7 +110,7 @@ public final class MissileTargetHud {
     static void render(GuiGraphics graphics, float partialTick) {
         markedId = null;
         Minecraft mc = Minecraft.getInstance();
-        if (!WalkerRadarHud.isActive() || mc.player == null || mc.level == null || mc.options.hideGui) return;
+        if (!WalkerRadarHud.missileRadarActive() || mc.player == null || mc.level == null || mc.options.hideGui) return;
         int width = graphics.guiWidth(), height = graphics.guiHeight();
         long now = mc.level.getGameTime();
         if (now < lastPruneTick) VISIBILITY.clear();

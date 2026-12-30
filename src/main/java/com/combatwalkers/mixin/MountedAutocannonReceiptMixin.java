@@ -8,7 +8,6 @@ import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
-import rbasamoyai.createbigcannons.munitions.autocannon.AbstractAutocannonProjectile;
 
 /**
  * CBC 5.11.7 {@code fireShot} is void. An accepted projectile entity added by
@@ -23,7 +22,7 @@ public abstract class MountedAutocannonReceiptMixin {
     private boolean combatwalkers$observeAuthorizedProjectile(ServerLevel level, Entity entity,
                                                                Operation<Boolean> original) {
         boolean accepted = original.call(level, entity);
-        CbcNativeFireAttempt.observeEntityAdd(entity instanceof AbstractAutocannonProjectile, accepted);
+        CbcNativeFireAttempt.observeEntityAdd(entity, accepted);
         return accepted;
     }
 }

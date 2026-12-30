@@ -10,6 +10,7 @@ import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerHitbox;
 import com.combatwalkers.content.CombatWalkerHitboxManager;
 import com.combatwalkers.content.CombatWalkerProjectileSweep;
+import com.combatwalkers.content.CombatWalkerShotOwnership;
 import com.combatwalkers.content.CombatWalkerWeaponProxyMenu;
 import com.combatwalkers.content.WalkerMinerRuntime;
 import com.combatwalkers.config.CombatWalkersConfig;
@@ -101,11 +102,13 @@ public final class CombatWalkersMod {
             if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                 CombatWalkerHitboxManager.clearLevel(serverLevel);
                 CombatWalkerProjectileSweep.clearLevel(serverLevel);
+                CombatWalkerShotOwnership.clearAll();
             }
         });
         NeoForge.EVENT_BUS.addListener((ServerStoppedEvent event) -> {
             CombatWalkerHitboxManager.clearAll();
             CombatWalkerProjectileSweep.clearAll();
+            CombatWalkerShotOwnership.clearAll();
         });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.LevelTickEvent.Post event) -> {
             if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
@@ -127,6 +130,7 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onLeftClickBlock);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onProjectileImpact);
         NeoForge.EVENT_BUS.addListener(CombatWalkerCombatEvents::onExplosionDetonate);
+        NeoForge.EVENT_BUS.addListener(CombatWalkerShotOwnership::onEntityJoin);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
         }
