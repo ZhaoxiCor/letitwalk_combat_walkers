@@ -6,6 +6,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStationFactory;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlockEntity;
 import com.combatwalkers.armament.contract.ActivationMode;
 import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.StationReadout;
@@ -915,8 +916,169 @@ public final class MountedStationRuntimeGameTests {
                 });
     }
 
+    /**
+     * Proxy authority test on a real CBC autocannon mount:
+     * unbound → no station, native redstone firing works;
+     * bound → walker lease, aiming, exclusive control of redstone;
+     * unbind → mount parks to its default pose while takeover persists and
+     * native firing stays suppressed, then takeover clears and native control
+     * (shaft input and redstone firing) resumes.
+     */
+    @GameTest(template = "chair_test", batch = "cbc_mount_turret", timeoutTicks = 500)
+    public static void mountProxyGatesWalkerControlAndParksBeforeNativeReturns(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos mountPos = h.absolutePos(new BlockPos(2, 1, 2));
+        Rig rig = placeAssembledAutocannon(h, mountPos);
+        if (rig == null) {
+            h.fail("real CBC autocannon rig failed to assemble for proxy test");
+            return;
+        }
+        TestWalkerCore core = combatCore(h, level);
+        if (core == null) {
+            h.fail("combat walker core setup failed for proxy test");
+            return;
+        }
+        CombatWalkerAccess access = (CombatWalkerAccess) core;
+        WalkerWeaponState weapon = access.getOrCreateWeaponState();
+        BlockPos proxyPos = mountPos.above();
+        level.setBlock(proxyPos, ModRegistry.CBC_MOUNT_PROXY.get().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)) {
+            h.fail("CBC mount proxy block entity missing at " + proxyPos);
+            return;
+        }
+        CbcCannonMountStationFactory factory = new CbcCannonMountStationFactory();
+        // 1. Unbound proxy/mount: no station, no takeover, CBC's native redstone firing works.
+        if (!factory.createBoundStations(level, List.of(proxyPos), weapon).isEmpty()
+                || rig.control().cbw$isFireControlTakeover()) {
+            h.fail("unbound mount must not produce a station or takeover");
+            return;
+        }
+        ItemStack ammo = autocannonCartridges(5);
+        ItemStack remainder = rig.auto().insertItemIntoCannon(ammo, false);
+        if (!remainder.isEmpty() || ammoCount(rig.auto()) != 5) {
+            h.fail("could not load real autocannon breech for proxy test: remainder=" + remainder
+                    + " count=" + ammoCount(rig.auto()));
+            return;
+        }
+        nativeRedstoneProbe(rig);
+        int afterNativeShot = ammoCount(rig.auto());
+        if (afterNativeShot >= 5) {
+            h.fail("unbound mount did not keep native redstone firing: ammo=" + afterNativeShot);
+            return;
+        }
+        // 2. Auto-bind beside a single free mount; a second adjacent proxy cannot steal it.
+        if (!proxy.autoBindOnPlacement() || !proxy.isBoundTo(mountPos)) {
+            h.fail("proxy did not auto-bind to the single adjacent free mount");
+            return;
+        }
+        BlockPos otherPos = mountPos.relative(Direction.EAST);
+        level.setBlock(otherPos, ModRegistry.CBC_MOUNT_PROXY.get().defaultBlockState(), 3);
+        if (level.getBlockEntity(otherPos) instanceof CbcMountProxyBlockEntity other) {
+            if (other.autoBindOnPlacement() || other.bindTo(mountPos) || other.isBoundTo(mountPos)) {
+                h.fail("second proxy bound to a mount already owned by another proxy");
+                return;
+            }
+        }
+        // 3. Bound: station acquires the proxy lease, takes over and follows the aim target.
+        long[] revision = {1L};
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(ignored -> revision[0],
+                context -> factory.createBoundStations(level, List.of(proxyPos), weapon));
+        if (factory.createBoundStations(level, List.of(proxyPos), weapon).size() != 1) {
+            h.fail("bound proxy did not produce exactly one station");
+            return;
+        }
+        Vec3 pivot = rig.mount().getContraption().position();
+        Vec3 target = pivot.add(-8.0D, 3.0D, 4.0D);
+        for (int i = 0; i < 40; i++) {
+            armamentTick(runtime, level, core, access, weapon, target, 0);
+            rig.mount().tick();
+        }
+        if (!rig.control().cbw$isFireControlTakeover() || !proxy.isLeaseActive()
+                || rig.control().cbw$controlledAimErrorDegrees(target) > 2.0F) {
+            h.fail("bound mount did not enter walker control and track the target: takeover="
+                    + rig.control().cbw$isFireControlTakeover() + " leased=" + proxy.isLeaseActive()
+                    + " error=" + rig.control().cbw$controlledAimErrorDegrees(target));
+            return;
+        }
+        // 4. While leased, external redstone cannot fire or disassemble the mount.
+        nativeRedstoneProbe(rig);
+        if (!rig.mount().isRunning() || !rig.control().cbw$isFireControlTakeover()
+                || ammoCount(rig.auto()) != afterNativeShot) {
+            h.fail("external redstone escaped proxy control: running=" + rig.mount().isRunning()
+                    + " takeover=" + rig.control().cbw$isFireControlTakeover()
+                    + " ammo=" + ammoCount(rig.auto()));
+            return;
+        }
+        // 5. Unbind: binding and lease drop at once, but takeover persists while the barrel parks.
+        if (!proxy.unbind() || proxy.boundMountPos() != null || proxy.isLeaseActive()) {
+            h.fail("unbind did not clear the binding and lease");
+            return;
+        }
+        revision[0]++;
+        if (!factory.createBoundStations(level, List.of(proxyPos), weapon).isEmpty()) {
+            h.fail("unbound proxy still produced a station");
+            return;
+        }
+        if (!rig.control().cbw$isFireControlTakeover()) {
+            h.fail("unbind cleared takeover immediately instead of returning to the default pose first");
+            return;
+        }
+        armamentTick(runtime, level, core, access, weapon, target, 0);
+        rig.mount().tick();
+        if (!rig.control().cbw$isFireControlTakeover()) {
+            h.fail("parking finished in a single tick from a non-default pose");
+            return;
+        }
+        nativeRedstoneProbe(rig);
+        if (ammoCount(rig.auto()) != afterNativeShot) {
+            h.fail("native firing escaped while the mount was still parking");
+            return;
+        }
+        int parkTicks = 0;
+        while (rig.control().cbw$isFireControlTakeover() && parkTicks < 160) {
+            armamentTick(runtime, level, core, access, weapon, target, 0);
+            rig.mount().tick();
+            parkTicks++;
+        }
+        if (rig.control().cbw$isFireControlTakeover() || !rig.control().cbw$isAtDefaultPose()) {
+            h.fail("park release did not finish at the default pose: takeover="
+                    + rig.control().cbw$isFireControlTakeover() + " atDefault="
+                    + rig.control().cbw$isAtDefaultPose() + " ticks=" + parkTicks);
+            return;
+        }
+        // 6. Native control is fully back: shaft input is visible and redstone fires again.
+        rig.mount().getYawInterface().setSpeed(32.0F);
+        if (rig.mount().getYawInterface().getSpeed() == 0.0F) {
+            h.fail("native shaft input stayed suppressed after park release");
+            return;
+        }
+        rig.mount().getPitchInterface().setSpeed(0.0F);
+        nativeRedstoneProbe(rig);
+        if (ammoCount(rig.auto()) >= afterNativeShot) {
+            h.fail("native redstone firing did not resume after park release: ammo=" + ammoCount(rig.auto()));
+            return;
+        }
+        h.succeed();
+    }
+
     private static int ammoCount(MountedAutocannonContraption auto) {
         return auto.presentBlockEntities.get(auto.getStartPos()) instanceof AbstractAutocannonBreechBlockEntity breech
                 ? breech.getInputBuffer().size() : -1;
+    }
+
+    /**
+     * Native redstone firing probe: power the firing input while keeping the
+     * assembly input unchanged, then tick the mount and its contraption entity
+     * so CBC's own autocannon tick fires. Never powers the assembly input off,
+     * which would disassemble the rig instead.
+     */
+    private static void nativeRedstoneProbe(Rig rig) {
+        rig.mount().onRedstoneUpdate(true, true, true, false, 15);
+        for (int i = 0; i < 8; i++) {
+            rig.mount().tick();
+            if (rig.mount().getContraption() != null && rig.mount().getContraption().isAlive()) {
+                rig.mount().getContraption().tick();
+            }
+        }
     }
 }

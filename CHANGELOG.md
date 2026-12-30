@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.71 — CBC炮座代理（候选版）
+
+- **新增方块与物品 `cbc_mount_proxy`（CBC炮座代理）**：注册方块、方块实体、物品、创造模式标签入口、方块状态/模型、掉落表、配方与中英文文本。代理方块实体持久化一个相邻炮座绑定（`BoundMount`），运行期租约（`leaseActive`）不写 NBT、不随同步包恢复。
+- **绑定规则**：紧邻唯一空闲 CBC 炮座（可转动 `cannon_mount` 与固定 `fixed_cannon_mount` 均支持）放置时自动绑定；空手右键在相邻空闲炮座间循环切换；空手潜行右键解绑；一个代理只绑定一个炮座、一个炮座同时只能被一个代理占用；代理与炮座必须位于同一 Sable 子层且曼哈顿相邻。代理/炮座移除、炮座破坏时绑定与注册表条目同步失效。
+- **控制权移至代理**：生产站点发现改为 `CbcMountProxyRegistry`（按代理位置登记、变更即递增修订号并并入 `ArmamentStations.mountedRevision`），只有绑定到有效代理且已装配的炮座才会生成站点；未绑定炮座不生成站点、不进入接管，CBC 原生轴输入、红石、装配/拆解与开火路径完全不变。绑定后的站点继续沿用既有炮塔逻辑（跟随鼠标瞄准、辅瞄/自律机炮、供弹与弹壳回收、安全锁与停火回正），站点 ID 仍为 `cbc_mount:<炮座位置>`。武器代理器火炮页与 `CbcCannonMountCatalog` 仅列出已绑定炮座。
+- **先回正再交还**：解绑、拆除代理时，可转动炮座先以 4°/tick 偏航、3°/tick 俯仰回正至装配默认姿态，回正期间保持接管并继续压制原生开火/红石，到位后才清除接管并恢复原生控制；固定炮座无执行机构立即交还。步行机主动脱离（核心释放/结构变化）时保留绑定并立即结束租约，沿用原行为。存档重载后代理在服务器 tick 中补登记绑定（相邻炮座尚未载入时持续重试）。
+- **旧存档不迁移**：升级后所有未绑定代理的 CBC 炮座均退回原生玩家控制，不自动生成代理或绑定。
+- **测试**：新增 `MountedStationRuntimeGameTests.mountProxyGatesWalkerControlAndParksBeforeNativeReturns`（真实 CBC 机炮：未绑定无站点且原生红石开火有效；自动绑定与一对一占用；绑定后取得租约并瞄准、压制外部红石；解绑后站点消失、炮座继续回正、回正期间原生开火仍被压制、到位后轴输入与红石开火恢复）；真实 Sable 船体相关既有用例补放并绑定炮座代理，并在挂载用例中断言未绑定时无站点、无接管。完整干净世界 GameTest **191/191 通过**。JUnit 75 项中 10 项既有失败（`WalkerDamageAmplifierTest` / `WalkerHealthEquipmentTest` 旧数值断言，与 `main` 基线一致）。
+
 ## 0.0.70 — 自机炮弹/机炮免伤与无雷达控制器时隐藏绿色锁定框（候选版）
 
 - **自机炮弹/机炮免伤**：新增 `CombatWalkerShotOwnership`。CBC 炮座站开火时在同步原生 `fireShot` 周围压入开火步行机 UUID 上下文；新生成的炮弹写入持久归属标记并加入自机受击框的 `untouchableEntities`，`EntityJoinLevelEvent` 同时让爆炸生成的破片/霰弹/葡萄弹 `ProjectileBurst` 继承归属。CBC 弹丸碰撞（`AbstractCannonProjectile.clipAndDamage`）、弹丸爆炸（`Explosion.explode`，含 flak/榴霰弹/流体弹等无 vanilla source entity 的自定义爆炸）与破片飞行（`ProjectileBurst.tick`）都在归属上下文中执行；`CombatWalkerDamage.hurt` 在去重前统一拒绝归属等于受击步行机的伤害。炮弹/机炮对其他步行机、外部弹丸及玩家伤害保持不变。

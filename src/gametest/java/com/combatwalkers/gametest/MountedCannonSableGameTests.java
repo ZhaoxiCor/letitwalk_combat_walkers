@@ -4,6 +4,7 @@ import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyBlockEntity;
 import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.station.ArmamentStations;
@@ -130,6 +131,17 @@ public final class MountedCannonSableGameTests {
                     || !Sable.HELPER.getContaining(level, mountPos).equals(hull)
                     || !Sable.HELPER.getContaining(mount.getContraption()).equals(hull)) {
                 h.fail("CBC mount/contraption is not owned by the walker hull sub-level");
+                return;
+            }
+            // Unbound: the mount is invisible to the walker and never taken over.
+            ArmamentCoordinator.tick(core);
+            if (control.cbw$isFireControlTakeover()
+                    || !ArmamentStations.listCannonMounts(level, core, weapon).isEmpty()) {
+                h.fail("unbound CBC mount was discovered or taken over by the walker");
+                return;
+            }
+            if (!placeBoundMountProxy(level, mountPos)) {
+                h.fail("could not place and bind the CBC mount proxy beside " + mountPos);
                 return;
             }
             // Production coordinator and registry: no injected discovery or scan.
@@ -283,6 +295,10 @@ public final class MountedCannonSableGameTests {
             }
             if (!WalkerWeaponSystem.walkerSubLevels(core, level).contains(hull)) {
                 h.fail("walker sub-level list does not contain the assembled hull");
+                return;
+            }
+            if (!placeBoundMountProxy(level, mountPos)) {
+                h.fail("could not place and bind the CBC mount proxy beside " + mountPos);
                 return;
             }
             // Catalog: event-fed registry filtered to the walker's hull, real classification and defaults.
@@ -493,6 +509,19 @@ public final class MountedCannonSableGameTests {
         return level.getBlockEntity(mountPos) instanceof CannonMountBlockEntity;
     }
 
+    /**
+     * Places a CBC mount proxy directly above the mount (the rig leaves that
+     * cell free) and binds it explicitly, since setBlock skips setPlacedBy.
+     */
+    private static boolean placeBoundMountProxy(ServerLevel level, BlockPos mountPos) {
+        BlockPos proxyPos = mountPos.above();
+        level.setBlock(proxyPos, ModRegistry.CBC_MOUNT_PROXY.get().defaultBlockState(), 3);
+        if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)) {
+            return false;
+        }
+        return proxy.bindTo(mountPos) && proxy.isBoundTo(mountPos);
+    }
+
     @Nullable
     private static BlockPos findRigOrigin(ServerLevel level, SubLevel hull, BlockPos core) {
         for (int dy = 8; dy >= -4; dy--) {
@@ -511,6 +540,7 @@ public final class MountedCannonSableGameTests {
     private static boolean isFreeRigVolume(ServerLevel level, SubLevel hull, BlockPos mountPos) {
         BlockPos[] rig = {
                 mountPos,
+                mountPos.above(),
                 mountPos.offset(-2, 2, 0), mountPos.offset(-1, 2, 0),
                 mountPos.offset(0, 2, 0), mountPos.offset(1, 2, 0)
         };

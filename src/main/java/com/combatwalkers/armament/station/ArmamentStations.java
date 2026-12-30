@@ -58,7 +58,10 @@ public final class ArmamentStations {
      * level. The coordinator only re-resolves mounted stations when it changes.
      */
     public static long mountedRevision(ServerLevel level) {
-        return CbcCannonMountRegistry.revision(level);
+        // Monotonic: both registries only ever increase their own revision, so
+        // the sum strictly increases on every mount or proxy-binding change.
+        return CbcCannonMountRegistry.revision(level)
+                + com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyRegistry.revision(level);
     }
 
     /** Whether a live CBC cannon mount block entity still exists at this plot-local position. */
@@ -69,6 +72,7 @@ public final class ArmamentStations {
     /** Drops cached mount lifecycle state when the server stops. */
     public static void clearMountedRegistry() {
         CbcCannonMountRegistry.clearAll();
+        com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyRegistry.clearAll();
     }
 
     /**

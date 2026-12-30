@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " K ",
+    "BSB",
+    " P "
+  ],
+  "key": {
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    },
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "S": {
+      "item": "create:brass_casing"
+    },
+    "P": {
+      "item": "let_it_walk:pilot_controls"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:cbc_mount_proxy",
+    "count": 1
+  }
+}

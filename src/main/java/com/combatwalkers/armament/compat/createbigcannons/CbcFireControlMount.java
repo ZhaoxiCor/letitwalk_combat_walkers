@@ -31,6 +31,14 @@ public interface CbcFireControlMount extends ControlPitchContraption.Block {
 
     boolean cbw$isFireControlTakeover();
 
+    /**
+     * Ends walker control gracefully: a movable mount first slews back to its
+     * assembly default pose and only then clears takeover, handing the mount
+     * back to CBC's native controls. Fixed mounts have no actuator and release
+     * immediately. Called when the owning proxy is unbound or removed.
+     */
+    void cbw$releaseWithReturnToDefaultPose();
+
     /** Aim toward a logical world-space target, converted into the mount's Sable plot frame. */
     void cbw$aimControlledCannon(Vec3 worldTarget, float maxYawStepDegrees, float maxPitchStepDegrees);
 

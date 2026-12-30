@@ -8,6 +8,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzleSampler;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyRegistry;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -18,6 +19,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -58,6 +60,13 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
 
     @Unique
     private boolean combatwalkers$takeover;
+    /**
+     * Graceful release in progress: the mount is still in takeover, slewing
+     * back toward its assembly default pose, and clears takeover itself once
+     * it arrives. Native control resumes only after that.
+     */
+    @Unique
+    private boolean combatwalkers$returningToDefault;
     @Unique
     private float combatwalkers$targetYaw;
     @Unique
@@ -83,19 +92,66 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     @Override
     public void cbw$setFireControlTakeover(boolean active) {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
-        if (!active) {
-            // Releasing control must never leave a shell sink armed.
-            combatwalkers$shellSink = null;
-        }
-        if (combatwalkers$takeover == active) {
+        if (active) {
+            // Re-acquiring during a graceful return cancels the return and
+            // keeps the same takeover; aim targets are re-seeded from the
+            // current pose if takeover was not active.
+            boolean wasReturning = combatwalkers$returningToDefault;
+            combatwalkers$returningToDefault = false;
+            if (combatwalkers$takeover && !wasReturning) {
+                return;
+            }
+            if (!combatwalkers$takeover) {
+                combatwalkers$takeover = true;
+                combatwalkers$targetYaw = cannonYaw;
+                combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
+            }
+            self.sendData();
             return;
         }
-        combatwalkers$takeover = active;
-        if (active) {
-            combatwalkers$targetYaw = cannonYaw;
-            combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
+        // A graceful return owns the end of takeover; destructive paths that
+        // force an immediate release (mount removed/disassembled/read) reset
+        // the returning flag themselves.
+        if (combatwalkers$returningToDefault) {
+            return;
         }
+        // Releasing control must never leave a shell sink armed.
+        combatwalkers$shellSink = null;
+        if (!combatwalkers$takeover) {
+            return;
+        }
+        combatwalkers$takeover = false;
         self.sendData();
+    }
+
+    @Override
+    public void cbw$releaseWithReturnToDefaultPose() {
+        CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
+        if (!combatwalkers$takeover) {
+            return;
+        }
+        combatwalkers$shellSink = null;
+        boolean canSlew = running && mountedContraption != null && mountedContraption.isAlive()
+                && mountedContraption.getInitialOrientation().getAxis().isHorizontal();
+        if (!canSlew) {
+            // No live horizontal actuator to slew: fixed/vertical mounts and
+            // mounts without a live cannon have no park pose to reach.
+            combatwalkers$returningToDefault = false;
+            combatwalkers$takeover = false;
+            self.sendData();
+            return;
+        }
+        // Same values CBC's own resetContraptionToOffset() writes.
+        combatwalkers$targetYaw = self.getContraptionDirection().toYRot();
+        combatwalkers$targetPitchEntity = 0.0F;
+        combatwalkers$maxYawStep = 4.0F;
+        combatwalkers$maxPitchStep = 3.0F;
+        combatwalkers$returningToDefault = true;
+        if (cbw$isAtDefaultPose()) {
+            combatwalkers$returningToDefault = false;
+            combatwalkers$takeover = false;
+            self.sendData();
+        }
     }
 
     @Override
@@ -277,6 +333,7 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private void combatwalkers$afterDisassemble(CallbackInfo ci) {
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
+        combatwalkers$returningToDefault = false;
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
         CbcCannonMountRegistry.refresh(self);
         // Disassembling (wrench or block removal) destroys the mounted cannon;
@@ -289,8 +346,10 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private void combatwalkers$afterRemove(CallbackInfo ci) {
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
+        combatwalkers$returningToDefault = false;
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
         CbcCannonMountRegistry.refresh(self);
+        CbcMountProxyRegistry.onMountRemoved(self);
         combatwalkers$clearCannonConfig(self);
     }
 
@@ -308,6 +367,7 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         // legacy CombatWalkersFireControl marker.
         combatwalkers$shellSink = null;
         combatwalkers$takeover = false;
+        combatwalkers$returningToDefault = false;
         combatwalkers$targetYaw = cannonYaw;
         combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
         CbcCannonMountRegistry.refresh((CannonMountBlockEntity) (Object) this);
@@ -329,6 +389,9 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     private void combatwalkers$applyPoweredAim(CallbackInfo ci) {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
         if (running && (mountedContraption == null || !mountedContraption.isAlive())) {
+            combatwalkers$takeover = false;
+            combatwalkers$returningToDefault = false;
+            combatwalkers$shellSink = null;
             CbcCannonMountRegistry.refresh(self);
             return;
         }
@@ -352,6 +415,14 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
                 -mountedContraption.maximumDepression(), mountedContraption.maximumElevation());
         applyRotation();
         if (Math.abs(oldYaw - cannonYaw) > 1.0E-5F || Math.abs(oldPitch - cannonPitch) > 1.0E-5F) {
+            self.sendData();
+        }
+        if (combatwalkers$returningToDefault && cbw$isAtDefaultPose()) {
+            // Parked at the assembly default pose: hand the mount back to
+            // CBC's native controls by clearing takeover.
+            combatwalkers$returningToDefault = false;
+            combatwalkers$takeover = false;
+            combatwalkers$shellSink = null;
             self.sendData();
         }
     }

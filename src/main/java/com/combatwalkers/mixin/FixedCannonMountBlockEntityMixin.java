@@ -7,6 +7,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzleSampler;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMountProxyRegistry;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -55,6 +56,13 @@ public abstract class FixedCannonMountBlockEntityMixin implements CbcFireControl
     @Override
     public boolean cbw$isFireControlTakeover() {
         return combatwalkers$takeover;
+    }
+
+    @Override
+    public void cbw$releaseWithReturnToDefaultPose() {
+        // A fixed mount has no actuator to slew: there is no park pose to
+        // reach, so hand back native control immediately.
+        cbw$setFireControlTakeover(false);
     }
 
     @Override
@@ -150,6 +158,12 @@ public abstract class FixedCannonMountBlockEntityMixin implements CbcFireControl
         BlockEntity mount = (BlockEntity) (Object) this;
         CbcCannonMountRegistry.refresh(mount);
         WalkerWeaponConfigCleanup.clearCannonAt(mount.getLevel(), mount.getBlockPos());
+    }
+
+    /** Only block-entity removal drops the proxy binding; a disassembled fixed mount keeps its block. */
+    @Inject(method = "remove", at = @At("RETURN"))
+    private void combatwalkers$afterRemove(CallbackInfo ci) {
+        CbcMountProxyRegistry.onMountRemoved((BlockEntity) (Object) this);
     }
 
     @Inject(method = "read", at = @At("RETURN"))
