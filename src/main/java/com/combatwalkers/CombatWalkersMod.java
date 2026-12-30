@@ -129,6 +129,7 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get());
             event.accept(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get());
             event.accept(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER_ITEM.get());
+            event.accept(ModRegistry.COMBAT_WALKER_MISSILE_RADAR_CONTROLLER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER_ITEM.get());

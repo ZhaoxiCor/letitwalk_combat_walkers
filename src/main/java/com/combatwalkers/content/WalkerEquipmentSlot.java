@@ -18,6 +18,8 @@ import org.jetbrains.annotations.Nullable;
 public enum WalkerEquipmentSlot {
     RADAR_CONTROLLER("combat_walker_radar_controller", "RadarControllerPos",
             5.0D, 2.0D, Effect.NONE, 0.0D, 0.0D, 0, 0.0D),
+    MISSILE_RADAR_CONTROLLER("combat_walker_missile_radar_controller", "MissileRadarControllerPos",
+            5.0D, 2.0D, Effect.NONE, 0.0D, 0.0D, 0, 0.0D),
     AUXILIARY_LOCK_CONTROLLER("combat_walker_auxiliary_lock_controller", "AuxiliaryLockControllerPos",
             5.0D, 2.0D, Effect.NONE, 0.0D, 0.0D, 0, 0.0D),
     SMALL_SHIELD_RECHARGER("combat_walker_small_shield_recharger", "SmallShieldRechargerPos",

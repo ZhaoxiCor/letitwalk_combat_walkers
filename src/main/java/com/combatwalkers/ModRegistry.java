@@ -195,6 +195,24 @@ public final class ModRegistry {
                     () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_RADAR_CONTROLLER.get(),
                             new Item.Properties(), WalkerEquipmentSlot.RADAR_CONTROLLER));
 
+    // Missile radar controller: same equipment-block binding as the optical
+    // radar controller, but its capability gates only the missile lock logic.
+    public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_MISSILE_RADAR_CONTROLLER =
+            BLOCKS.register(
+                    "combat_walker_missile_radar_controller",
+                    () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
+                            .mapColor(MapColor.METAL)
+                            .strength(2.0F)
+                            .sound(SoundType.METAL)
+                            .requiresCorrectToolForDrops(),
+                            WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER));
+
+    public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_MISSILE_RADAR_CONTROLLER_ITEM =
+            ITEMS.register(
+                    "combat_walker_missile_radar_controller",
+                    () -> new CombatWalkerEquipmentBlockItem(COMBAT_WALKER_MISSILE_RADAR_CONTROLLER.get(),
+                            new Item.Properties(), WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER));
+
     public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER =
             BLOCKS.register(
                     "combat_walker_auxiliary_lock_controller",

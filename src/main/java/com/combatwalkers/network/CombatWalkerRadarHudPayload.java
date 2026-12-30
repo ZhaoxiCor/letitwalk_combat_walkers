@@ -36,10 +36,19 @@ import java.util.UUID;
 public record CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
                                           List<RadarHudContact> contacts, @Nullable Integer primaryId,
                                           boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
-                                          List<SubLevelContact> subLevels) {
+                                          List<SubLevelContact> subLevels, boolean scope) {
     public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
                                        List<RadarHudContact> contacts) {
-        this(active, range, fovDegrees, frameYaw, contacts, null, false, Set.of(), List.of(), List.of());
+        this(active, range, fovDegrees, frameYaw, contacts, null, false, Set.of(), List.of(), List.of(), active);
+    }
+
+    /** Full cockpit snapshot with the circular optical radar scope enabled. */
+    public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
+                                       List<RadarHudContact> contacts, @Nullable Integer primaryId,
+                                       boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
+                                       List<SubLevelContact> subLevels) {
+        this(active, range, fovDegrees, frameYaw, contacts, primaryId, allowFriendlyTargets, friendlyIds, locks,
+                subLevels, active);
     }
     public static final int MAX_CONTACTS = RadarCapability.DEFAULT_MAX_TRACKS;
     public static final CombatWalkerRadarHudPayload INACTIVE =
@@ -56,6 +65,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             friendlyIds = Set.of();
             locks = List.of();
             subLevels = List.of();
+            scope = false;
         } else {
             if (locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS
                     || friendlyIds.size() > subLevels.size()) {
@@ -85,7 +95,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("5").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
+        event.registrar("6").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
             if (FMLEnvironment.dist.isClient()) context.enqueueWork(() -> WalkerRadarHud.apply(update));
         });
     }
@@ -152,8 +162,8 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         if (!active) return reset
                 ? new RadarHudUpdate(generation, sequence, true, null, null, false, null, null, List.of()) : null;
         var config = reset || range != old.range || fovDegrees != old.fovDegrees
-                || allowFriendlyTargets != old.allowFriendlyTargets
-                ? new RadarHudUpdate.Config(range, fovDegrees, allowFriendlyTargets) : null;
+                || allowFriendlyTargets != old.allowFriendlyTargets || scope != old.scope
+                ? new RadarHudUpdate.Config(range, fovDegrees, allowFriendlyTargets, scope) : null;
         var sweep = reset || frameYaw != old.frameYaw || !RadarHudUpdate.sameDots(contacts, old.contacts)
                 ? new RadarHudUpdate.Sweep(frameYaw, contacts) : null;
         boolean mark = reset || !Objects.equals(primaryId, old.primaryId);
@@ -223,7 +233,8 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
                 sweep == null ? frameYaw : sweep.frameYaw(), sweep == null ? contacts : sweep.contacts(),
                 update.primaryChanged() ? update.primaryId() : primaryId,
                 config == null ? allowFriendlyTargets : config.allowFriendlyTargets(), friendly,
-                update.locks() == null ? locks : update.locks(), bodies);
+                update.locks() == null ? locks : update.locks(), bodies,
+                config == null ? scope : config.scope());
     }
 
     public static void clearPlayer(UUID playerId) {
@@ -236,12 +247,24 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
 
     private static CombatWalkerRadarHudPayload forCore(WalkerCoreBlockEntity core) {
         RadarHudSnapshot snapshot = ArmamentCoordinator.radarSnapshot(core);
-        if (snapshot == null) return INACTIVE;
-        MissileTracker tracker = ArmamentCoordinator.missileTracker(core);
+        boolean missileActive = ArmamentCoordinator.missileRadarActive(core);
+        if (snapshot == null && !missileActive) return INACTIVE;
+        if (snapshot == null) {
+            // Missile-radar-only cockpit: carry the missile lock data without
+            // an optical scope. The default envelope is never drawn because
+            // scope is false; the dial, dots and shell trails stay off.
+            MissileTracker tracker = ArmamentCoordinator.missileTracker(core);
+            if (tracker == null) return INACTIVE;
+            return new CombatWalkerRadarHudPayload(true, RadarCapability.DEFAULT_RANGE,
+                    RadarCapability.DEFAULT_FOV_DEGREES, 0.0F, List.of(), tracker.primaryId(),
+                    CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(), tracker.friendlyIds(), tracker.locks(),
+                    tracker.subLevels(), false);
+        }
+        MissileTracker tracker = missileActive ? ArmamentCoordinator.missileTracker(core) : null;
         if (tracker == null) return fromSnapshot(snapshot);
         return new CombatWalkerRadarHudPayload(true, snapshot.range(), snapshot.fovDegrees(),
                 snapshot.frameYaw(), snapshot.contacts(), tracker.primaryId(), CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(),
-                tracker.friendlyIds(), tracker.locks(), tracker.subLevels());
+                tracker.friendlyIds(), tracker.locks(), tracker.subLevels(), true);
     }
 
     static CombatWalkerRadarHudPayload fromSnapshot(@Nullable RadarHudSnapshot snapshot) {

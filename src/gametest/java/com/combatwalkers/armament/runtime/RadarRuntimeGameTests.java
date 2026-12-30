@@ -16,6 +16,7 @@ import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
+import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.gametest.WalkerEquipmentTestSupport;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
@@ -378,6 +379,85 @@ public final class RadarRuntimeGameTests {
                     || access.getCombatWalkerState().powerGrid() != 0.0D) {
                 h.fail("removing radar controller must clear HUD, stop autonomous fire immediately, "
                         + "and release its load");
+                return;
+            }
+        } finally {
+            ArmamentCoordinator.release(core);
+            target.discard();
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
+    public static void missileRadarOnlyDoesNotFeedOpticalHudOrAutonomousFire(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos, Direction.SOUTH);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            h.fail("could not prepare combat walker core for missile radar gate test");
+            return;
+        }
+        WalkerWeaponState weapon = access.getWeaponState();
+        Pillager target = spawnPillager(level, Vec3.atCenterOf(corePos).add(0.0D, 0.0D, 2.0D));
+        if (target == null) {
+            h.fail("could not spawn missile-radar gate test target");
+            return;
+        }
+        RecordingAutonomousStation station = new RecordingAutonomousStation();
+        ArmamentCoordinator.Runtime runtime = new ArmamentCoordinator.Runtime(
+                ignored -> 1L, context -> List.of(station));
+        ArmamentCoordinator.installRuntimeForTest(core, runtime);
+        Runnable tick = () -> {
+            long now = level.getGameTime();
+            access.setFireControlArmed(true);
+            access.setPilotTriggerMask(MASK, now);
+            runtime.tick(level, core, access, weapon, access.getCombatWalkerState());
+        };
+        try {
+            if (!WalkerEquipmentTestSupport.install(level, core, access,
+                    WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER)) {
+                h.fail("could not install missile radar controller");
+                return;
+            }
+            tick.run();
+            CombatWalkerState combat = access.getCombatWalkerState();
+            if (WalkerEquipmentRules.hasRadar(core) || !WalkerEquipmentRules.hasMissileRadar(core)
+                    || ArmamentCoordinator.radarSnapshot(core) != null || runtime.scanCount() != 0
+                    || station.current != null || ArmamentCoordinator.missileRadarActive(core)
+                    || Math.abs(combat.cpu() - 5.0D) > 1.0E-9D
+                    || Math.abs(combat.powerGrid() - 2.0D) > 1.0E-9D) {
+                h.fail("missile radar alone must not enable the optical HUD, radar scan or autonomous fire; "
+                        + "it reserves 5 CPU / 2 PG and needs a seated pilot for missile activity: snap="
+                        + ArmamentCoordinator.radarSnapshot(core) + " scans=" + runtime.scanCount()
+                        + " target=" + station.current + " cpu=" + combat.cpu() + " pg=" + combat.powerGrid());
+                return;
+            }
+            if (!WalkerEquipmentTestSupport.install(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER)) {
+                h.fail("could not install optical radar controller");
+                return;
+            }
+            tick.run();
+            if (ArmamentCoordinator.radarSnapshot(core) == null || runtime.scanCount() != 1
+                    || station.current == null
+                    || Math.abs(combat.cpu() - 10.0D) > 1.0E-9D
+                    || Math.abs(combat.powerGrid() - 4.0D) > 1.0E-9D) {
+                h.fail("the optical radar controller must independently scan and enable autonomous fire "
+                        + "beside the missile radar: cpu=" + combat.cpu() + " pg=" + combat.powerGrid());
+                return;
+            }
+            WalkerEquipmentTestSupport.remove(level, core, access,
+                    WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER);
+            tick.run();
+            if (ArmamentCoordinator.radarSnapshot(core) == null || runtime.scanCount() != 1
+                    || station.current == null
+                    || Math.abs(combat.cpu() - 5.0D) > 1.0E-9D
+                    || Math.abs(combat.powerGrid() - 2.0D) > 1.0E-9D
+                    || WalkerEquipmentRules.hasMissileRadar(core)) {
+                h.fail("removing the missile radar must release 5 CPU / 2 PG and leave the optical radar running: "
+                        + "cpu=" + combat.cpu() + " pg=" + combat.powerGrid());
                 return;
             }
         } finally {

@@ -31,12 +31,17 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             StreamCodec.of(RadarHudUpdate::encode, RadarHudUpdate::decode);
 
     private static final int RESET = 1, CONFIG = 2, SWEEP = 4, PRIMARY = 8, HAS_ID = 16,
-            LOCKS = 32, CHANGES = 64, ALLOW_FRIENDLY = 128;
+            LOCKS = 32, CHANGES = 64, FLAGS_KNOWN = RESET | CONFIG | SWEEP | PRIMARY | HAS_ID | LOCKS | CHANGES;
+    private static final int CONFIG_ALLOW_FRIENDLY = 1, CONFIG_SCOPE = 2, CONFIG_KNOWN = CONFIG_ALLOW_FRIENDLY | CONFIG_SCOPE;
     private static final int REMOVE = 1, FRIENDLY = 2, MEMBER = 4, POINT = 8;
     private static final int OBSERVED = 128, LOADED = 128;
     private static final AssistTargetKind[] KINDS = AssistTargetKind.values();
 
-    public record Config(double range, float fovDegrees, boolean allowFriendlyTargets) {
+    public record Config(double range, float fovDegrees, boolean allowFriendlyTargets, boolean scope) {
+        public Config(double range, float fovDegrees, boolean allowFriendlyTargets) {
+            this(range, fovDegrees, allowFriendlyTargets, true);
+        }
+
         public Config {
             if (!Double.isFinite(range) || range <= 0 || !(fovDegrees > 0 && fovDegrees <= 360)) {
                 throw new IllegalArgumentException("Invalid radar range or field of view");
@@ -116,11 +121,14 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         Config config = update.config;
         Sweep sweep = update.sweep;
         buf.writeByte((update.reset ? RESET : 0) | (config != null ? CONFIG : 0)
-                | (config != null && config.allowFriendlyTargets ? ALLOW_FRIENDLY : 0)
                 | (sweep != null ? SWEEP : 0) | (update.primaryChanged ? PRIMARY : 0)
                 | (update.primaryId != null ? HAS_ID : 0) | (update.locks != null ? LOCKS : 0)
                 | (!update.changes.isEmpty() ? CHANGES : 0));
-        if (config != null) buf.writeDouble(config.range).writeFloat(config.fovDegrees);
+        if (config != null) {
+            buf.writeDouble(config.range).writeFloat(config.fovDegrees);
+            buf.writeByte((config.allowFriendlyTargets ? CONFIG_ALLOW_FRIENDLY : 0)
+                    | (config.scope ? CONFIG_SCOPE : 0));
+        }
         if (sweep != null) {
             buf.writeFloat(sweep.frameYaw).writeByte(sweep.contacts.size());
             for (RadarHudContact contact : sweep.contacts) {
@@ -157,11 +165,20 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             generation = VarInt.read(buf);
             sequence = VarInt.read(buf);
             int flags = buf.readUnsignedByte();
-            if ((flags & (CONFIG | ALLOW_FRIENDLY)) == ALLOW_FRIENDLY) {
-                throw new DecoderException("Missing radar config");
+            if ((flags & ~FLAGS_KNOWN) != 0) {
+                throw new DecoderException("Unknown radar HUD flags");
             }
-            Config config = (flags & CONFIG) == 0 ? null
-                    : new Config(buf.readDouble(), buf.readFloat(), (flags & ALLOW_FRIENDLY) != 0);
+            Config config = null;
+            if ((flags & CONFIG) != 0) {
+                double range = buf.readDouble();
+                float fov = buf.readFloat();
+                int configFlags = buf.readUnsignedByte();
+                if ((configFlags & ~CONFIG_KNOWN) != 0) {
+                    throw new DecoderException("Unknown radar HUD config flags");
+                }
+                config = new Config(range, fov, (configFlags & CONFIG_ALLOW_FRIENDLY) != 0,
+                        (configFlags & CONFIG_SCOPE) != 0);
+            }
             Sweep sweep = (flags & SWEEP) == 0 ? null : readSweep(buf);
             Integer primaryId = (flags & HAS_ID) == 0 ? null : readId(buf);
             List<MissileLock> locks = null;

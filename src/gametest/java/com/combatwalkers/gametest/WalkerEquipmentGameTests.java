@@ -207,6 +207,66 @@ public final class WalkerEquipmentGameTests {
         h.succeed();
     }
 
+    @GameTest(template = "chair_test", batch = "walker_equipment")
+    public static void missileRadarControllerIsSeparateFiveTwoEquipmentSlot(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos);
+        core.setLevel(level);
+        CombatWalkerAccess access = (CombatWalkerAccess) (Object) core;
+        if (!access.convertToCombatWalker() || access.getOrCreateWeaponState() == null
+                || access.getCombatWalkerState() == null) {
+            h.fail("could not prepare combat walker core for missile radar test");
+            return;
+        }
+        var load = WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER.loadRequirement();
+        ItemStack missileRadarStack = new ItemStack(
+                WalkerEquipmentTestSupport.blockFor(WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER));
+        if (load.cpu() != 5.0D || load.powerGrid() != 2.0D
+                || !ModRegistry.COMBAT_WALKER_MISSILE_RADAR_CONTROLLER.get()
+                .defaultBlockState().hasProperty(CombatWalkerEquipmentBlock.FACING)
+                || !(missileRadarStack.getItem() instanceof CombatWalkerEquipmentBlockItem item)
+                || item.slot() != WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER) {
+            h.fail("missile radar controller block/item registration or 5 CPU / 2 PG load mismatch");
+            return;
+        }
+        if (!WalkerEquipmentTestSupport.install(level, core, access,
+                WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER)) {
+            h.fail("could not install missile radar controller block");
+            return;
+        }
+        WalkerEquipmentRules.Snapshot snapshot = WalkerEquipmentRules.resolve(core);
+        if (!snapshot.hasMissileRadar() || snapshot.hasRadar() || snapshot.load().cpu() != 5.0D
+                || snapshot.load().powerGrid() != 2.0D) {
+            h.fail("missile radar must be its own 5/2 slot and must not enable the optical radar: " + snapshot);
+            return;
+        }
+        CompoundTag tag = new CompoundTag();
+        core.write(tag, level.registryAccess(), false);
+        CompoundTag equipmentTag = tag.getCompound("cbwEquipmentState");
+        if (!equipmentTag.contains("MissileRadarControllerPos", 4)) {
+            h.fail("missile radar installation was not persisted on the core: " + equipmentTag);
+            return;
+        }
+        TestWalkerCore restored = new TestWalkerCore(corePos);
+        restored.setLevel(level);
+        restored.read(tag, level.registryAccess(), false);
+        WalkerEquipmentRules.Snapshot restoredSnapshot = WalkerEquipmentRules.resolve(restored);
+        if (!restoredSnapshot.hasMissileRadar() || restoredSnapshot.hasRadar()
+                || restoredSnapshot.load().cpu() != 5.0D || restoredSnapshot.load().powerGrid() != 2.0D) {
+            h.fail("missile radar binding was not restored from core NBT: " + restoredSnapshot);
+            return;
+        }
+        WalkerEquipmentTestSupport.remove(level, core, access, WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER);
+        WalkerEquipmentRules.Snapshot after = WalkerEquipmentRules.resolve(core);
+        if (!after.isEmpty() || after.hasMissileRadar() || after.hasRadar()
+                || after.load().cpu() != 0.0D || after.load().powerGrid() != 0.0D) {
+            h.fail("removing the missile radar block must release its 5/2 load: " + after.load());
+            return;
+        }
+        h.succeed();
+    }
+
     @GameTest(template = "walker_arena", timeoutTicks = 400, batch = "walker_equipment")
     public static void controllerBlocksOnRealWalkerHullBindBreakAndReleaseLoad(GameTestHelper h) {
         ServerLevel level = h.getLevel();

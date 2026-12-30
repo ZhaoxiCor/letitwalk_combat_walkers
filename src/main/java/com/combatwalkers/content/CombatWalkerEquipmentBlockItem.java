@@ -166,6 +166,9 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
         if (slot == WalkerEquipmentSlot.RADAR_CONTROLLER) {
             return "message.letitwalk_combat_walkers.radar_controller_installed";
         }
+        if (slot == WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.missile_radar_controller_installed";
+        }
         if (slot == WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER) {
             return "message.letitwalk_combat_walkers.auxiliary_lock_controller_installed";
         }
@@ -175,6 +178,9 @@ public class CombatWalkerEquipmentBlockItem extends BlockItem {
     private String alreadyInstalledKey() {
         if (slot == WalkerEquipmentSlot.RADAR_CONTROLLER) {
             return "message.letitwalk_combat_walkers.radar_controller_already_installed";
+        }
+        if (slot == WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER) {
+            return "message.letitwalk_combat_walkers.missile_radar_controller_already_installed";
         }
         if (slot == WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER) {
             return "message.letitwalk_combat_walkers.auxiliary_lock_controller_already_installed";

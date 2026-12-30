@@ -28,6 +28,7 @@ public final class WalkerEquipmentTestSupport {
     public static Block blockFor(WalkerEquipmentSlot slot) {
         return switch (slot) {
             case RADAR_CONTROLLER -> ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER.get();
+            case MISSILE_RADAR_CONTROLLER -> ModRegistry.COMBAT_WALKER_MISSILE_RADAR_CONTROLLER.get();
             case AUXILIARY_LOCK_CONTROLLER -> ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER.get();
             case SMALL_SHIELD_RECHARGER -> ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER.get();
             case MEDIUM_SHIELD_RECHARGER -> ModRegistry.COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER.get();
@@ -53,6 +54,7 @@ public final class WalkerEquipmentTestSupport {
                                   CombatWalkerAccess access, WalkerEquipmentSlot slot) {
         BlockPos pos = switch (slot) {
             case RADAR_CONTROLLER -> core.getBlockPos().offset(2, 0, 0);
+            case MISSILE_RADAR_CONTROLLER -> core.getBlockPos().offset(0, 1, 0);
             case AUXILIARY_LOCK_CONTROLLER -> core.getBlockPos().offset(0, 0, 2);
             case SMALL_SHIELD_RECHARGER -> core.getBlockPos().offset(2, 0, 2);
             case MEDIUM_SHIELD_RECHARGER -> core.getBlockPos().offset(-2, 0, 0);

@@ -111,6 +111,11 @@ public final class WalkerRadarHud {
         return state.active();
     }
 
+    /** Circular optical radar scope; false for a missile-radar-only cockpit. */
+    public static boolean scopeActive() {
+        return state.active() && state.scope();
+    }
+
     public static double range() {
         return state.range();
     }
@@ -142,7 +147,7 @@ public final class WalkerRadarHud {
     public static List<SubLevelContact> subLevelContacts() { return state.subLevels(); }
 
     public static void render(GuiGraphics graphics, int capacityX, int verticalY, int verticalH, float partialTick) {
-        if (!state.active()) {
+        if (!scopeActive()) {
             return;
         }
         // Target 64 px, but never run off the left edge or overlap the

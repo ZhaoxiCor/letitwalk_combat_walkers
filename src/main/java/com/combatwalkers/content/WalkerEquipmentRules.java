@@ -44,6 +44,10 @@ public final class WalkerEquipmentRules {
             return has(WalkerEquipmentSlot.RADAR_CONTROLLER);
         }
 
+        public boolean hasMissileRadar() {
+            return has(WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER);
+        }
+
         public boolean hasAuxiliaryLock() {
             return has(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER);
         }
@@ -109,6 +113,10 @@ public final class WalkerEquipmentRules {
 
     public static boolean hasRadar(@Nullable WalkerCoreBlockEntity core) {
         return has(core, WalkerEquipmentSlot.RADAR_CONTROLLER);
+    }
+
+    public static boolean hasMissileRadar(@Nullable WalkerCoreBlockEntity core) {
+        return has(core, WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER);
     }
 
     /** An unloaded part on a known walker still occupies its slot, but supplies no capability. */

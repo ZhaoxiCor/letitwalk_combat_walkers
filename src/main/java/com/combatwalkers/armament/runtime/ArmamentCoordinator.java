@@ -246,6 +246,21 @@ public final class ArmamentCoordinator {
         return runtime == null ? null : runtime.missiles;
     }
 
+    /**
+     * True while this walker's own missile radar controller is gating the
+     * missile lock system (installed, seated pilot, server tick active).
+     */
+    public static boolean missileRadarActive(@Nullable WalkerCoreBlockEntity core) {
+        if (core == null) {
+            return false;
+        }
+        Runtime runtime;
+        synchronized (RUNTIMES) {
+            runtime = RUNTIMES.get(core);
+        }
+        return runtime != null && runtime.missileRadarActive;
+    }
+
     public static void switchMissileTarget(WalkerCoreBlockEntity core, ServerPlayer pilot, int entityId) {
         MissileTracker missiles = missileTracker(core);
         if (missiles != null) missiles.prefer(pilot, entityId);
@@ -282,6 +297,7 @@ public final class ArmamentCoordinator {
         private RadarScan radarScan;
         @Nullable
         private RadarHudSnapshot radarHud;
+        private boolean missileRadarActive;
         private final EngagementAllocator allocator = new EngagementAllocator();
         private final MissileTracker missiles = new MissileTracker();
         private final FireReceiptCollector fireReceipts = new FireReceiptCollector();
@@ -393,7 +409,11 @@ public final class ArmamentCoordinator {
                     equipmentLoad.cpu(), equipmentLoad.powerGrid(),
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
-            boolean radarController = equipment.hasRadar();
+            // The optical radar controller gates the circular radar HUD and the
+            // autonomous-fire radar system; the missile radar controller gates
+            // only the missile lock system. Both are separate equipment slots.
+            boolean opticalRadar = equipment.hasRadar();
+            boolean missileRadar = equipment.hasMissileRadar();
             boolean auxiliaryLockController = equipment.hasAuxiliaryLock();
             long gameTime = server.getGameTime();
             EngagementPolicy policy = EngagementPolicy.fromConfig();
@@ -441,9 +461,9 @@ public final class ArmamentCoordinator {
                     participants.add(autonomous);
                 }
             }
-            if (!radarController) {
-                // Autonomous and missile-lock stations require the
-                // radar controller. No scan, no target allocation and no fire.
+            if (!opticalRadar) {
+                // Autonomous stations require the optical radar controller.
+                // No radar scan, no target allocation and no fire.
                 participants.clear();
             }
             // One radar sensor per walker feeds the HUD even without weapons,
@@ -457,12 +477,15 @@ public final class ArmamentCoordinator {
                 clearRadarSweep();
             }
             RadarCapability radarCapability = radarMode.capability();
-            var seatedPilot = radarController ? ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId()) : null;
+            var seatedPilot = opticalRadar || missileRadar
+                    ? ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId()) : null;
             UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
             String ownTeam = EngagementPolicy.pilotTeam(server, iffPilotId);
-            boolean radarActive = radarController && (seatedPilot != null || !participants.isEmpty());
+            boolean radarActive = opticalRadar && (seatedPilot != null || !participants.isEmpty());
             boolean sweep = radarActive && (lastScanTick == Long.MIN_VALUE || gameTime < lastScanTick
                     || gameTime - lastScanTick >= radarCapability.scanIntervalTicks());
+            boolean missileRadarActive = missileRadar && seatedPilot instanceof ServerPlayer;
+            this.missileRadarActive = missileRadarActive;
             boolean assist = authorized && auxiliaryLockController && access.isAssistAimEnabled()
                     && pilotInput != null && pilotInput.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS);
 
@@ -472,7 +495,7 @@ public final class ArmamentCoordinator {
             if (assist) candidates.include(pilotInput.origin(), AssistAimTracker.MAX_RANGE);
             if (sweep) candidates.include(RadarGeometry.frame(server, core).origin(), radarCapability.range());
             Map<StationId, MissileTarget> missileAssignments;
-            if (radarActive && seatedPilot instanceof ServerPlayer driver) {
+            if (missileRadarActive && seatedPilot instanceof ServerPlayer driver) {
                 missileAssignments = missiles.update(server, core, driver, policy, state, stations.values(),
                         reservation, candidates);
             } else {
@@ -736,6 +759,7 @@ public final class ArmamentCoordinator {
         }
 
         private void clearRadar() {
+            missileRadarActive = false;
             missiles.clear();
             clearRadarSweep();
         }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.64 — 拆分光雷达控制器与雷达控制器（候选版）
+
+- **方块拆分**：旧 `combat_walker_radar_controller` 显示名改为 **光雷达控制器**（方块 ID 与核心 NBT `RadarControllerPos` 保持兼容），放在战斗步行机结构上后只激活圆形雷达 HUD 与自律开火雷达体系；新增 `combat_walker_missile_radar_controller`，显示名 **雷达控制器**（装备槽 `MISSILE_RADAR_CONTROLLER`，核心 NBT `MissileRadarControllerPos`），放在战斗步行机上后只激活导弹锁定体系。两件都是完整方块物品：创造标签、掉落表、镐挖掘标签、方块状态、方块/物品模型、合成配方、中英文名称与悬浮提示。新方块外观使用磁石纹理以便区分，配方中心为 `minecraft:target`（旧雷达为 `minecraft:observer`），避免配方冲突。
+- **门禁拆分**：新增 `WalkerEquipmentRules.hasMissileRadar()` / `ArmamentCoordinator.missileRadarActive()`。只装光雷达：圆形雷达 HUD 与自律开火雷达正常，`MissileTracker` 不搜敌不锁定；只装雷达控制器且有在座驾驶员：导弹搜敌、**Y** 标记、30 tick 锁定与制导弹分配正常，不进行雷达扫描、无圆形雷达盘、自律炮位无目标；两者都装：两套并行。**N** 键扫描档位切换仍要求光雷达控制器。`RadarSensor`、`SharedTrackTable`、`EngagementAllocator`、`MissileTracker`、`SubLevelRadar` 等两套体系内部实现未改动，只调整入口门禁与 HUD 传送标志。
+- **负载**：两种雷达在 `WalkerEquipmentSlot` 中各自占用 **5 CPU / 2 PG**，可同时安装（合计 10 CPU / 4 PG）；拆除方块立即关闭对应能力并释放其 5/2 负载。
+- **协议**：雷达 HUD 数据包升级为第 **6** 版；`RadarHudUpdate.Config` 新增 `scope` 标志并把配置位写入独立字节。仅导弹雷达时以空圆形接触与默认占位包络下发导弹数据，客户端 `WalkerRadarHud.scopeActive()` 为假，只保留目标框、锁定菱形、标记/距离与告警，不绘制圆形雷达盘、接触点与炮弹轨迹。服务端与客户端必须同时更新。
+- **验证**：GameTest `169/169`（19.89 s，含 3 项新增用例：新槽位绑定/持久化/5 CPU+2 PG、仅导弹雷达不喂光雷达 HUD/扫描/自律且与光雷达独立叠加、协议第 6 版 `scope=false` 导弹数据往返）；JUnit `25/35`，10 项失败与干净 `main` 基线完全一致（`WalkerHealthEquipmentTest` / `WalkerDamageAmplifierTest` 的旧默认装甲/护盾数值断言，与本次无关）。
+
 ## 0.0.63 — 控制椅标记面红石控制支持肢体子层（候选版）
 
 - **根因**：`FaceActivationPayload.isValidWalkerFace` 只允许船体子层或 `SubLevelHelper.getConnectedChain(hull)` 内的子层。手臂、手部与腿是 Let It Walk 通过运动学肢体链驱动的独立 Sable 子层，不在 Sable 的连接依赖链中，因此标记在手臂/腿部方块面上的红石输出请求在服务端被过滤，按住“标记面”键对肢体上的红石装置无效。
