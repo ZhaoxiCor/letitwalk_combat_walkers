@@ -73,10 +73,14 @@ public interface CombatWalkerAccess {
     void clearAimTarget();
 
     /**
-     * Applies damage to this combat walker. Damage is ignored while construction
-     * mode is ON and when the source is an environmental type the walker is
-     * immune to (suffocation, fall, lava/fire). When armor is depleted the walker
-     * is marked destroyed and its structure is removed.
+     * Applies damage to this combat walker. Any vanilla or modded damage type is
+     * accepted by default; only the environmental blacklist in
+     * {@link CombatWalkerProtection#isImmuneDamage(DamageSource)} is rejected.
+     * Damage is ignored while construction mode is ON. When armor is depleted the
+     * walker is marked destroyed and its structure is removed.
+     *
+     * <p>External integrations should prefer {@link CombatWalkerDamage#hurt}, which
+     * resolves the owning walker from a hit block position first.</p>
      *
      * @return true if damage was applied
      */

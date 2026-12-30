@@ -44,8 +44,9 @@ import java.util.WeakHashMap;
  * Sable Life's living-body rules:
  * - Construction mode ON: blocks break normally, armor/shield never decrease.
  * - Construction mode OFF: walker blocks cannot be broken; explosions,
- *   projectiles and melee attacks damage the walker; suffocation, fall and
- *   lava/fire damage are ignored.
+ *   projectiles and melee attacks damage the walker through
+ *   {@link CombatWalkerDamage}; other integrations may use the same entry point
+ *   with any DamageSource. Only the environmental blacklist is ignored.
  */
 public final class CombatWalkerCombatEvents {
     private static final int MELEE_COOLDOWN_TICKS = 4;
@@ -114,7 +115,7 @@ public final class CombatWalkerCombatEvents {
         if (!Float.isFinite(damage) || damage <= 0.0F) {
             return;
         }
-        if (access.damageCombatWalker(damage, source)) {
+        if (CombatWalkerDamage.hurt(core, damage, source)) {
             LAST_MELEE_TICK.put(player, now);
             player.resetAttackStrengthTicker();
             level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
@@ -166,7 +167,7 @@ public final class CombatWalkerCombatEvents {
             return;
         }
         DamageSource source = projectileDamageSource(level, projectile);
-        if (access.damageCombatWalker(damage, source)) {
+        if (CombatWalkerDamage.hurt(core, damage, source)) {
             hitWalkers.putBoolean(walkerKey, true);
             data.put(HIT_WALKERS_TAG, hitWalkers);
         }
@@ -258,9 +259,7 @@ public final class CombatWalkerCombatEvents {
             double impact = Math.max(0.0D, 1.0D - distance / range);
             double raw = (impact * impact + impact) * 0.5D * 7.0D * range + 1.0D;
             float damage = (float) Math.min(raw, 1000000.0D);
-            if (entry.getValue() instanceof CombatWalkerAccess access) {
-                access.damageCombatWalker(damage, source);
-            }
+            CombatWalkerDamage.hurt(entry.getValue(), damage, source);
         }
     }
 }

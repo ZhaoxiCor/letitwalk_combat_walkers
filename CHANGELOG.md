@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.67 — 战斗步行机通用伤害入口（候选版）
+
+- **任意伤害类型默认放行**：新增 `CombatWalkerDamage.hurt(ServerLevel, BlockPos, float, DamageSource)` 与 `hurt(WalkerCoreBlockEntity, float, DamageSource)`。前者从被命中的步行机结构方块解析所属核心（沿用 Sable 子层归属规则），后者用于已有核心的调用方；任意原版或模组 `DamageSource` 均可传入，包括魔法、凋灵、冰冻、音波、闪电与自定义伤害类型。模组自身的玩家近战、弹射物与爆炸监听统一改走该入口。
+- **仅保留环境伤害黑名单**：`CombatWalkerProtection` 改为按完整伤害类型 ID 匹配 9 个环境类型（`minecraft:in_fire`、`on_fire`、`lava`、`hot_floor`、`fall`、`fly_into_wall`、`in_wall`、`cramming`、`drown`）；其他原版类型、任意命名空间的模组类型以及无法解析键的自定义 Holder 默认允许。`mymod:fall` 不会因路径重名被误判。
+- **保留既有约束**：仍要求已转换为战斗步行机、建造模式关闭且未损毁；进入伤害后继续按当前装备计算护盾/装甲减伤并走护盾优先、溢出到装甲、装甲归零摧毁的流程。未经过本模组监听且未调用通用入口的外部伤害不会自动作用于步行机。
+- **验证**：新增 JUnit `CombatWalkerProtectionTest` 两项（9 个环境类型精确命中黑名单；魔法/凋灵/冰冻/音波/闪电/模组伤害/异命名空间 `fall`/空值均默认放行）通过；完整 JUnit `45/55`，10 项旧装备数值断言失败与 `main` 基线一致。`build -x test` 通过；清空测试世界后完整真实 Sable GameTest `170/170`（23.48 s）通过。
+
 ## 0.0.66 — 控制椅按键独占（候选版）
 
 - **按控制椅键位表独占物理键**：主动驾驶控制椅且没有打开任何界面时，仅在控制椅键盘界面分配了 `PilotFunction` 的物理键会被独占。该键的键盘事件不再进入原版 `KeyboardHandler` 的快捷键处理（ESC 暂停、F1/F2/F3/F11、调试组合键等），同时 `KeyMapping.set/click/setDown/isDown/consumeClick` 会屏蔽共享同一物理键的全部按键映射，因此原版 Q 丢弃物品、Shift 下座、E 打开背包、数字键切换物品栏、F 交换副手、Tab 玩家列表，以及其他模组通过 `KeyMapping` 绑定到该键的功能都不再触发；控制椅自身的驾驶功能仍通过原始 GLFW 键状态与 `InputEvent.Key` 正常工作。
