@@ -1,6 +1,7 @@
 package com.combatwalkers.firecontrol.policy;
 
 import com.combatwalkers.config.CombatWalkersConfig;
+import com.combatwalkers.content.CombatWalkerHitbox;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
@@ -131,7 +132,9 @@ public final class EngagementPolicy {
             return allowCombatWalkers;
         }
         Entity entity = level.getEntity(key.id());
-        if (!(entity instanceof LivingEntity living)) {
+        if (!(entity instanceof LivingEntity living) || entity instanceof CombatWalkerHitbox) {
+            // The server-only hitbox proxy is an internal damage receiver for a
+            // walker, never a target of its own or any other fire-control system.
             return false;
         }
         return allowsLivingTarget(level, living, pilotId, ownTeam);

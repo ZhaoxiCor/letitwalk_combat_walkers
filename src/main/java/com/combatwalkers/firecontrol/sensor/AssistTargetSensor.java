@@ -1,6 +1,7 @@
 package com.combatwalkers.firecontrol.sensor;
 
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerHitbox;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerBodyFilter;
 import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
@@ -61,6 +62,11 @@ public final class AssistTargetSensor {
                            EngagementPolicy policy) {
         // EngagementPolicy checks living eligibility (including seats and hitbox proxies) per pilot.
         for (Entity entity : entities) {
+            if (entity instanceof CombatWalkerHitbox) {
+                // Own damage receiver, not a creature. Other walkers are emitted
+                // below as COMBAT_WALKER cores only when the policy allows them.
+                continue;
+            }
             if (entity instanceof LivingEntity living && search.intersects(living.getBoundingBox())) {
                 AssistTargetKey key = new AssistTargetKey(kindFor(living), living.getUUID());
                 result.add(TargetObservation.of(key, living.getBoundingBox(), living.getType().getDescriptionId()));

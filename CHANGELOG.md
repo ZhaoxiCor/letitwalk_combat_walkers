@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.69 — 修复雷达与准星辅助瞄准锁定自机受击框代理（候选版）
+
+- **根因**：0.0.68 新增的服务端 `CombatWalkerHitbox` 是覆盖整台机甲的隐形 `Mob`（`LivingEntity`）伤害接收代理。雷达与准星辅助瞄准的通用生物扫描把它当作未标记的模组敌对生物，且交战策略未识别该内部代理，导致光雷达中央出现自机接触、开启辅助瞄准后始终锁定自机包围盒中心。
+- **修复**：`AssistTargetSensor.collectRaw` 在通用 `LivingEntity` 候选阶段直接跳过 `CombatWalkerHitbox`；其他战斗步行机仍仅通过 `COMBAT_WALKER` 来源按 `lockCombatWalkers` 开关参与。`EngagementPolicy.isEngageable` 同时拒绝解析到 `CombatWalkerHitbox` 的 `LIVING` / `PLAYER` 目标键，防止旧轨道或直接调用绕过传感器过滤；伤害路由与 `canDamage` 不变，受击框仍正常向所属步行机转发伤害。
+- **测试**：`RadarRuntimeGameTests.ownHitboxProxyIsNeverRadarOrAssistTarget` 构造绑定自机的受击框代理，验证即使四项锁定开关全开，交战策略、辅助传感器与雷达扫描均不接受该代理，辅助瞄准不会锁定自机，且仍能正常锁定代理后方的真实敌对目标。完整干净世界 GameTest `189/189` 通过；JUnit `65/75`，10 项既有失败仍为 `WalkerDamageAmplifierTest` / `WalkerHealthEquipmentTest` 的旧装备数值断言，与 `main` 基线一致。
+
 ## 0.0.68 — 步行机受击框代理、方块改动兜底与破片命中修复（候选版）
 
 - **通用命中上下文与伤害事件**：新增 `CombatWalkerHit` / `CombatWalkerHitType`（MELEE / PROJECTILE / EXPLOSION / BLOCK / OTHER）、`CombatWalkerDamageEvent.Pre`（可取消、可改伤害）与 `Post`（实际伤害、护盾/装甲损失、是否损毁），伤害入口统一走 `CombatWalkerDamage.hurt(...)`；`CombatWalkerHitDedup` 按类型去重：投射物按直接实体、近战按攻击者、爆炸与方块兜底每步行机每 tick 一次、OTHER 仅显式 token 去重，上限 256 条/步行机/tick 失败开放。

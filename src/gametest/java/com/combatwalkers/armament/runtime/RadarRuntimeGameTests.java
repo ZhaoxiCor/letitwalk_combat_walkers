@@ -13,6 +13,7 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.CombatWalkerHitbox;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
@@ -20,6 +21,8 @@ import com.combatwalkers.content.WalkerEquipmentRules;
 import com.combatwalkers.gametest.WalkerEquipmentTestSupport;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
+import com.combatwalkers.firecontrol.model.AssistAimState;
+import com.combatwalkers.firecontrol.model.PilotAimInput;
 import com.combatwalkers.firecontrol.policy.AutonomousStation;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.policy.EngagementScore;
@@ -30,6 +33,8 @@ import com.combatwalkers.firecontrol.sensor.RadarScan;
 import com.combatwalkers.firecontrol.sensor.RadarSensor;
 import com.combatwalkers.firecontrol.sensor.TargetObservation;
 import com.combatwalkers.firecontrol.track.SharedTrackTable;
+import com.combatwalkers.firecontrol.sensor.AssistTargetSensor;
+import com.combatwalkers.firecontrol.track.AssistAimTracker;
 import dev.letitwalk.content.SimpleFacingBlock;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
@@ -42,6 +47,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Pillager;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -153,6 +159,79 @@ public final class RadarRuntimeGameTests {
             side.discard();
         }
         h.succeed();
+    }
+
+    @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
+    public static void ownHitboxProxyIsNeverRadarOrAssistTarget(GameTestHelper h) {
+        clearTestVolume(h);
+        ServerLevel level = h.getLevel();
+        BlockPos corePos = h.absolutePos(new BlockPos(4, 2, 4));
+        TestWalkerCore core = new TestWalkerCore(corePos, Direction.SOUTH);
+        core.setLevel(level);
+        Vec3 origin = Vec3.atCenterOf(corePos);
+        CombatWalkerHitbox proxy = ModRegistry.COMBAT_WALKER_HITBOX.get().create(level);
+        if (proxy == null) {
+            h.fail("could not create walker hitbox proxy");
+            return;
+        }
+        UUID walkerId = core.walkerId();
+        proxy.bind(walkerId == null ? UUID.randomUUID() : walkerId, core);
+        proxy.setBox(origin.x, origin.y - 1.5D, origin.z, 3.0D, 3.0D, 3.0D);
+        if (!level.addFreshEntity(proxy)) {
+            proxy.discard();
+            h.fail("could not add walker hitbox proxy to level");
+            return;
+        }
+        Pillager target = null;
+        try {
+            AssistTargetKey proxyKey = new AssistTargetKey(AssistTargetKind.LIVING, proxy.getUUID());
+            EngagementPolicy permissive = new EngagementPolicy(true, true, true, true);
+            if (permissive.isEngageable(level, core, null, null, proxyKey)
+                    || permissive.isEngageableForAutonomous(level, core, null, null, proxyKey)) {
+                h.fail("internal walker hitbox proxy must never pass engagement policy");
+                return;
+            }
+            List<TargetObservation> observed = AssistTargetSensor.collect(
+                    level, core, origin, null, AssistAimTracker.MAX_RANGE, permissive);
+            if (observed.stream().anyMatch(o -> o.key().id().equals(proxy.getUUID()))) {
+                h.fail("assist sensor exposed own walker hitbox proxy as a living target");
+                return;
+            }
+            RadarScan scan = RadarSensor.scan(level, core, RadarCapability.DEFAULT, null, null,
+                    permissive, level.getGameTime());
+            if (scan.observes(proxyKey)
+                    || scan.observations().keySet().stream().anyMatch(key -> key.id().equals(proxy.getUUID()))) {
+                h.fail("radar scan observed own walker hitbox proxy: " + scan.observations().keySet());
+                return;
+            }
+            Vec3 aimOrigin = origin.add(0.0D, 0.0D, -3.0D);
+            Vec3 look = new Vec3(0.0D, 0.0D, 1.0D);
+            AssistAimTracker tracker = new AssistAimTracker();
+            AssistAimState empty = tracker.update(level, core,
+                    new PilotAimInput(aimOrigin, look, null, level.getGameTime()));
+            if (empty != null || tracker.lockedKey() != null) {
+                h.fail("crosshair assist locked own hitbox proxy: " + tracker.lockedKey());
+                return;
+            }
+            target = spawnPillager(level, origin.add(0.0D, 0.0D, 2.0D));
+            if (target == null) {
+                h.fail("could not spawn real assist target beside proxy");
+                return;
+            }
+            AssistAimState state = tracker.update(level, core,
+                    new PilotAimInput(aimOrigin, look, null, level.getGameTime() + 1L));
+            if (state == null || tracker.lockedKey() == null
+                    || !tracker.lockedKey().id().equals(target.getUUID())) {
+                h.fail("assist did not lock the real hostile beyond the excluded proxy: " + tracker.lockedKey());
+                return;
+            }
+            h.succeed();
+        } finally {
+            proxy.discard();
+            if (target != null) {
+                target.discard();
+            }
+        }
     }
 
     @GameTest(template = "chair_test", batch = "radar_runtime", timeoutTicks = 100)
@@ -532,6 +611,18 @@ public final class RadarRuntimeGameTests {
     private static boolean installRadarController(ServerLevel level, WalkerCoreBlockEntity core,
                                                   CombatWalkerAccess access) {
         return WalkerEquipmentTestSupport.install(level, core, access, WalkerEquipmentSlot.RADAR_CONTROLLER);
+    }
+
+    private static void clearTestVolume(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        for (int x = 0; x <= 8; x++) {
+            for (int y = 1; y <= 5; y++) {
+                for (int z = 0; z <= 8; z++) {
+                    level.setBlockAndUpdate(h.absolutePos(new BlockPos(x, y, z)),
+                            Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
     }
 
     @Nullable
