@@ -943,6 +943,51 @@ public final class WalkerMinerGameTests {
                     return;
                 }
             }
+            // Phase 3: place a real block inside each miner's own arm Sable
+            // plot on the line to its main-level target. The target itself is
+            // still in range and matches the filter, but own-body occlusion
+            // must keep both miners from selecting, progressing or spending.
+            BlockPos[] occluders = new BlockPos[2];
+            for (int i = 0; i < 2; i++) {
+                Vec3 origin = segments[i].logicalPose().transformPosition(Vec3.atCenterOf(miners[i]));
+                Vec3 targetCenter = Vec3.atCenterOf(targets[i]);
+                BlockPos local = findOwnArmRayCell(level, segments[i], origin,
+                        targetCenter.subtract(origin).normalize(), origin.distanceTo(targetCenter));
+                if (local == null) {
+                    h.fail("no free own-arm cell on the miner-to-target ray for " + slots[i]
+                            + ": origin=" + origin + " target=" + targetCenter);
+                    return;
+                }
+                level.setBlock(local, Blocks.STONE.defaultBlockState(), 3);
+                if (!level.getBlockState(local).is(Blocks.STONE)
+                        || !segments[i].equals(Sable.HELPER.getContaining(level, local))) {
+                    h.fail("could not place own-arm occluder for " + slots[i] + " at " + local);
+                    return;
+                }
+                occluders[i] = local;
+                refreshWalkerBounds(segments[i]);
+            }
+            for (int i = 0; i < 20; i++) {
+                WalkerMinerRuntime.tick(core);
+            }
+            for (int i = 0; i < 2; i++) {
+                if (level.getBlockState(targets[i]).isAir()
+                        || !WalkerMinerRuntime.activeTargets(core, slots[i]).isEmpty()) {
+                    h.fail(slots[i] + " selected or mined a target occluded by its own Sable arm: target="
+                            + targets[i] + " occluder=" + occluders[i]
+                            + " active=" + WalkerMinerRuntime.activeTargets(core, slots[i]));
+                    return;
+                }
+            }
+            if (Math.abs(startEnergy - combat.capacitance()) > 1.0E-6D) {
+                h.fail("occluded miner targets consumed energy: spent "
+                        + (startEnergy - combat.capacitance()));
+                return;
+            }
+            for (int i = 0; i < 2; i++) {
+                level.setBlock(occluders[i], Blocks.AIR.defaultBlockState(), 3);
+                refreshWalkerBounds(segments[i]);
+            }
             for (int i = 0; i < 160; i++) {
                 WalkerMinerRuntime.tick(core);
             }
@@ -964,6 +1009,31 @@ public final class WalkerMinerGameTests {
             WalkerMinerRuntime.release(core);
             h.succeed();
         });
+    }
+
+    /**
+     * Finds an air cell of {@code segment}'s own plot on the ray leaving the
+     * miner toward its target, starting just outside the miner's cell.
+     */
+    @org.jetbrains.annotations.Nullable
+    private static BlockPos findOwnArmRayCell(ServerLevel level, SubLevel segment, Vec3 origin,
+                                              Vec3 direction, double targetDistance) {
+        for (double d = 0.9D; d < targetDistance - 0.3D; d += 0.15D) {
+            Vec3 localPoint = segment.logicalPose().transformPositionInverse(origin.add(direction.scale(d)));
+            BlockPos pos = BlockPos.containing(localPoint);
+            if (!level.getBlockState(pos).isAir() || level.getBlockEntity(pos) != null
+                    || !segment.equals(Sable.HELPER.getContaining(level, pos))) {
+                continue;
+            }
+            return pos.immutable();
+        }
+        return null;
+    }
+
+    private static void refreshWalkerBounds(SubLevel segment) {
+        segment.onPlotBoundsChanged();
+        segment.updateBoundingBox();
+        segment.forceUpdateGlobalBounds();
     }
 
     @org.jetbrains.annotations.Nullable

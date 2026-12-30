@@ -364,20 +364,40 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         // A fixed barrel fires along CBC's configured axis. Guidance receives its
         // target at launch, independently of whether the mount has an actuator.
         boolean wantsFire = trigger.activeFor(descriptor.activationMode());
+        CbcMuzzlePose muzzle = control.cbw$muzzleWorldPose();
+        Vec3 target = null;
         if (!fixedMount) {
             AimIntent aim = context.aimIntent();
-            Vec3 target = context.missileTarget() != null && bigCannon != null
+            target = context.missileTarget() != null && bigCannon != null
                     && CbcOrdnanceSupply.hasGuidedShell(bigCannon)
                     ? context.missileTarget().center() : CbcAimLead.resolve(aim, head);
             if (target == null) {
                 control.cbw$armShellRecovery(null);
                 return ExecutionResult.idle(ExecutionReason.NO_AIM_TARGET, changed);
             }
+            // A follow station may slew only along a trajectory that does not
+            // enter its own hull/limbs. Check the requested direction before
+            // touching the actuator, and freeze the current pose when blocked
+            // so an old actuator target cannot keep sweeping through the body.
+            if (muzzle != null && followAimHitsOwnBody(context.level(), context.core(), control, head,
+                    muzzle, target)) {
+                holdCurrentPose(control);
+                control.cbw$armShellRecovery(null);
+                return ExecutionResult.blocked(ExecutionReason.OWN_BODY_BLOCKED, changed);
+            }
             control.cbw$aimControlledCannon(target, MAX_YAW_DEGREES_PER_TICK, MAX_PITCH_DEGREES_PER_TICK);
             if (wantsFire && control.cbw$controlledAimErrorDegrees(target) > FIRE_ALIGNMENT_DEGREES) {
                 control.cbw$armShellRecovery(null);
                 return ExecutionResult.blocked(ExecutionReason.NOT_ALIGNED, changed);
             }
+        }
+        if (wantsFire && muzzle != null && followFireHitsOwnBody(context.level(), context.core(), control, head,
+                muzzle, target)) {
+            if (!fixedMount) {
+                holdCurrentPose(control);
+            }
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.OWN_BODY_BLOCKED, changed);
         }
         if (!wantsFire) {
             // A pending reload can finish above, but releasing never fires it.
@@ -591,6 +611,20 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             control.cbw$armShellRecovery(null);
             return ExecutionResult.blocked(ExecutionReason.LINE_OF_SIGHT_BLOCKED, changed);
         }
+        // The straight muzzle ray above keeps the existing world/target
+        // visibility contract. Autocannon rounds additionally fall and lose
+        // speed each tick, so check the calibrated discrete trajectory at the
+        // commit window as well: its curved path can enter the walker below a
+        // clear straight line. Bounded by the live material lifetime and the
+        // solved flight time; never fires when this check fails.
+        if (firingWindow && profile != null && CbcSelfOcclusion.curvedTrajectoryHitsOwnBody(
+                context.level(), context.core(), muzzle, muzzle.axis(), speed, profile,
+                Math.min(lifetime, Math.max(1, (int) Math.ceil(solution.flightTicks()) + 1)),
+                Double.POSITIVE_INFINITY)) {
+            stableAlignedTicks = 0;
+            control.cbw$armShellRecovery(null);
+            return ExecutionResult.blocked(ExecutionReason.OWN_BODY_BLOCKED, changed);
+        }
         // Alignment against the solved expected barrel direction (virtual point).
         if (control.cbw$controlledAimErrorDegrees(solution.aimPoint()) > FIRE_ALIGNMENT_DEGREES) {
             stableAlignedTicks = 0;
@@ -741,6 +775,95 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return targetBounds.inflate(0.35D).contains(blockHit.getLocation());
         }
         return true;
+    }
+
+    private record AutocannonMotion(double speed, int lifetime) {
+    }
+
+    @Nullable
+    private static AutocannonMotion autocannonMotion(CbcCannonHeadClassifier.Head head) {
+        if (head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
+            return null;
+        }
+        AutocannonMaterial material = AutocannonMaterial.fromNameOrNull(head.materialId());
+        AutocannonMaterialProperties properties = material == null ? null : material.properties();
+        if (properties == null) {
+            return null;
+        }
+        double speed = CbcCannonHeadClassifier.autocannonLeadSpeed(head.autocannonBarrelTravelled(),
+                properties.baseSpeed(), properties.speedIncreasePerBarrel(), properties.maxSpeedIncreases());
+        int lifetime = properties.projectileLifetime();
+        if (!(speed > 0.0D) || lifetime <= 0) {
+            return null;
+        }
+        return new AutocannonMotion(speed, lifetime);
+    }
+
+    @Nullable
+    private static BallisticSolver.Profile liveRoundProfile(ServerLevel level, CbcFireControlMount control) {
+        CbcBreechState breech = control.cbw$breechState();
+        if (breech == null || !breech.hasRound()) {
+            return null;
+        }
+        return CbcBallisticsCache.resolve(level, breech.roundSample()).profile();
+    }
+
+    /**
+     * Whether slewing toward {@code target} would send the nominal projectile
+     * trajectory into this walker's own Sable body. Verified autocannon rounds
+     * use the curved CBC profile; big cannons and unverified rounds fall back
+     * to a straight muzzle ray.
+     */
+    private static boolean followAimHitsOwnBody(ServerLevel level, WalkerCoreBlockEntity core,
+                                                 CbcFireControlMount control, CbcCannonHeadClassifier.Head head,
+                                                 CbcMuzzlePose muzzle, Vec3 target) {
+        Vec3 delta = target.subtract(muzzle.referencePoint());
+        double distance = delta.length();
+        if (!(distance > 1.0E-8D)) {
+            return false;
+        }
+        Vec3 direction = delta.scale(1.0D / distance);
+        AutocannonMotion motion = autocannonMotion(head);
+        BallisticSolver.Profile profile = motion == null ? null : liveRoundProfile(level, control);
+        if (profile != null) {
+            CbcMuzzlePose desiredPose = new CbcMuzzlePose(muzzle.referencePoint(), direction, muzzle.spawnBackoff());
+            return CbcSelfOcclusion.curvedTrajectoryHitsOwnBody(level, core, desiredPose, direction,
+                    motion.speed(), profile, motion.lifetime(), distance);
+        }
+        return CbcSelfOcclusion.straightRayHitsOwnBody(level, core, muzzle, direction, distance);
+    }
+
+    /**
+     * Whether the shot CBC would fire now from the current pose enters this
+     * walker's own Sable body before reaching the requested target. Verified
+     * autocannon rounds use the curved CBC trajectory; big cannons and
+     * unverified rounds use the straight barrel ray.
+     */
+    private static boolean followFireHitsOwnBody(ServerLevel level, WalkerCoreBlockEntity core,
+                                                  CbcFireControlMount control, CbcCannonHeadClassifier.Head head,
+                                                  CbcMuzzlePose muzzle, @Nullable Vec3 target) {
+        double distance = target == null
+                ? MAX_AUTONOMOUS_ENGAGEMENT_RANGE
+                : target.distanceTo(muzzle.referencePoint());
+        if (!(distance > 1.0E-8D)) {
+            return false;
+        }
+        AutocannonMotion motion = autocannonMotion(head);
+        BallisticSolver.Profile profile = motion == null ? null : liveRoundProfile(level, control);
+        if (profile != null) {
+            return CbcSelfOcclusion.curvedTrajectoryHitsOwnBody(level, core, muzzle, muzzle.axis(),
+                    motion.speed(), profile, motion.lifetime(), distance);
+        }
+        return CbcSelfOcclusion.straightRayHitsOwnBody(level, core, muzzle, muzzle.axis(), distance);
+    }
+
+    /**
+     * Keeps the actuator target on the barrel's current axis so a blocked
+     * follow request cannot leave an older target sweeping the gun through
+     * the walker.
+     */
+    private static void holdCurrentPose(CbcFireControlMount control) {
+        control.cbw$holdCurrentAim();
     }
 
     /**

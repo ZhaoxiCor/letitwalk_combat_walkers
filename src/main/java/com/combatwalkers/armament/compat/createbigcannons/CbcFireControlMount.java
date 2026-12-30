@@ -60,12 +60,21 @@ public interface CbcFireControlMount extends ControlPitchContraption.Block {
      */
     void cbw$returnToDefaultPose(float maxYawStepDegrees, float maxPitchStepDegrees);
 
+    /**
+     * Freezes the actuator target at the barrel's current pose without
+     * clearing takeover or moving the gun. Fixed mounts have no actuator and
+     * treat this as a no-op.
+     */
+    void cbw$holdCurrentAim();
+
     /** True when the barrel is within a small epsilon of the assembly default pose. */
     boolean cbw$isAtDefaultPose();
 
     /**
-     * Read-only muzzle geometry of the live assembled autocannon, or null
-     * when no live autocannon is mounted. Never mutates CBC state.
+     * Read-only muzzle geometry of the live assembled autocannon or big
+     * cannon, or null when no live assembled cannon is mounted. Never mutates
+     * CBC state. Autocannon poses carry CBC's 1.5-block spawn backoff and big
+     * cannon poses its 2.0-block backoff.
      */
     @Nullable
     CbcMuzzlePose cbw$muzzleWorldPose();

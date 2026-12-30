@@ -4,6 +4,7 @@ import com.combatwalkers.content.WalkerWeaponConfigCleanup;
 import com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountRegistry;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzleSampler;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
 import net.minecraft.core.HolderLookup;
@@ -97,6 +98,11 @@ public abstract class FixedCannonMountBlockEntityMixin implements CbcFireControl
     }
 
     @Override
+    public void cbw$holdCurrentAim() {
+        // A fixed mount has no powered actuator; its pose is always held.
+    }
+
+    @Override
     public boolean cbw$isAtDefaultPose() {
         return true;
     }
@@ -104,7 +110,11 @@ public abstract class FixedCannonMountBlockEntityMixin implements CbcFireControl
     @Override
     @Nullable
     public CbcMuzzlePose cbw$muzzleWorldPose() {
-        return null;
+        if (!running || mountedContraption == null || !mountedContraption.isAlive()
+                || !(mountedContraption.getContraption() instanceof AbstractMountedCannonContraption cannon)) {
+            return null;
+        }
+        return CbcMuzzleSampler.sample(mountedContraption, cannon);
     }
 
     @Override

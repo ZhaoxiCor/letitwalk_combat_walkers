@@ -1,9 +1,13 @@
 package com.combatwalkers.gametest;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
+import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
+import com.combatwalkers.armament.compat.createbigcannons.CbcCannonHeadClassifier;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
+import com.combatwalkers.armament.compat.createbigcannons.CbcSelfOcclusion;
 import com.combatwalkers.armament.contract.BallisticResolution;
 import com.combatwalkers.armament.contract.ExecutionReason;
 import com.combatwalkers.armament.contract.ExecutionStatus;
@@ -513,6 +517,124 @@ public final class AutonomousRealMountGameTests {
                 return;
             }
             target.discard();
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "walker_arena", timeoutTicks = 500, batch = "autonomous_real_mount")
+    public static void realAutocannonFollowAimOwnBodyBlocksAndRecovers(GameTestHelper h) {
+        RigStart start = beginAutonomousRig(h, 138);
+        if (start == null) {
+            return;
+        }
+        h.startSequence().thenExecuteFor(80, () -> {
+        }).thenExecute(() -> {
+            Rig rig = assembleAutonomousRig(h, start, 5);
+            if (rig == null) {
+                return;
+            }
+            if (!rig.weapon().setCannonAssignment(rig.mountPos(), FireAssignment.FOLLOW_LEFT)
+                    || !rig.weapon().setCannonAimSource(rig.mountPos(), AimSource.FOLLOW_MOUSE)) {
+                h.fail("could not bind the real autocannon to FOLLOW_LEFT + FOLLOW_MOUSE");
+                return;
+            }
+            rig.access().setFireControlArmed(true);
+            Vec3 target = mountWorldPivot(rig.mount()).add(-16.0D, 2.0D, 2.0D);
+            CbcMuzzlePose muzzle = rig.control().cbw$muzzleWorldPose();
+            if (muzzle == null) {
+                h.fail("follow own-body test could not sample the initial muzzle pose");
+                return;
+            }
+            Vec3 desired = target.subtract(muzzle.referencePoint());
+            if (desired.lengthSqr() < 1.0E-6D) {
+                h.fail("follow own-body test target coincides with the muzzle");
+                return;
+            }
+            Vec3 direction = desired.normalize();
+            var plotAccess = rig.hull().getPlot().getEmbeddedLevelAccessor();
+            BlockPos blocker = findLocalHullBlocker(rig.hull(),
+                    muzzle.referencePoint().add(direction), direction);
+            if (blocker == null) {
+                h.fail("no free own-hull plot cell on the follow aim trajectory");
+                return;
+            }
+            if (!plotAccess.setBlock(blocker, Blocks.STONE.defaultBlockState(), 3, 512)) {
+                h.fail("could not place follow own-body blocker at local " + blocker);
+                return;
+            }
+            rig.hull().onPlotBoundsChanged();
+            rig.hull().updateBoundingBox();
+            rig.hull().forceUpdateGlobalBounds();
+            boolean straightHit = CbcSelfOcclusion.straightRayHitsOwnBody(
+                    rig.level(), rig.core(), muzzle, direction, desired.length());
+            CbcBreechState breech = rig.control().cbw$breechState();
+            BallisticSolver.Profile profile = breech == null || !breech.hasRound() ? null
+                    : CbcBallisticsCache.resolve(rig.level(), breech.roundSample()).profile();
+            boolean curvedHit = straightHit;
+            if (profile != null) {
+                double speed = CbcCannonHeadClassifier.classify(rig.auto()).autocannonLeadSpeed();
+                curvedHit = CbcSelfOcclusion.curvedTrajectoryHitsOwnBody(rig.level(), rig.core(),
+                        new CbcMuzzlePose(muzzle.referencePoint(), direction, muzzle.spawnBackoff()),
+                        direction, speed, profile, 25, desired.length());
+            }
+            if (!straightHit || !curvedHit) {
+                h.fail("follow own-body fixture did not place an intersected blocker: straightHit=" + straightHit
+                        + " curvedHit=" + curvedHit + " profile=" + profile + " blockerLocal=" + blocker
+                        + " localState=" + plotAccess.getBlockState(blocker) + " direction=" + direction
+                        + " reference=" + muzzle.referencePoint() + " target=" + target);
+                return;
+            }
+            int beforeBlocked = ammoCount(rig.auto());
+            float errorBefore = rig.control().cbw$controlledAimErrorDegrees(target);
+            tickFollow(rig, target, 0);
+            StationFireControlReadout firstBlocked = fireControl(rig);
+            if (firstBlocked == null || firstBlocked.status() != ExecutionStatus.BLOCKED
+                    || firstBlocked.reason() != ExecutionReason.OWN_BODY_BLOCKED) {
+                h.fail("first follow tick must already be blocked by the own-body trajectory: readout="
+                        + firstBlocked + " blocker=" + blocker + " localState="
+                        + plotAccess.getBlockState(blocker) + " errorBefore=" + errorBefore
+                        + " errorAfter=" + rig.control().cbw$controlledAimErrorDegrees(target));
+                return;
+            }
+            for (int i = 1; i < 20; i++) {
+                tickFollow(rig, target, 0);
+            }
+            StationFireControlReadout blocked = fireControl(rig);
+            float errorAfter = rig.control().cbw$controlledAimErrorDegrees(target);
+            if (ammoCount(rig.auto()) != beforeBlocked || blocked == null
+                    || blocked.status() != ExecutionStatus.BLOCKED
+                    || blocked.reason() != ExecutionReason.OWN_BODY_BLOCKED
+                    || blocked.aimSource() != AimSource.FOLLOW_MOUSE
+                    || errorAfter < errorBefore - 0.05F) {
+                h.fail("own Sable block on the follow trajectory must block aiming without moving the gun or"
+                        + " consuming ammo: blocker=" + blocker + " ammo=" + ammoCount(rig.auto())
+                        + " expected=" + beforeBlocked + " readout=" + blocked
+                        + " errorBefore=" + errorBefore + " errorAfter=" + errorAfter);
+                return;
+            }
+            plotAccess.setBlock(blocker, Blocks.AIR.defaultBlockState(), 3, 512);
+            rig.hull().onPlotBoundsChanged();
+            rig.hull().updateBoundingBox();
+            rig.hull().forceUpdateGlobalBounds();
+            for (int i = 0; i < 40; i++) {
+                tickFollow(rig, target, 0);
+            }
+            StationFireControlReadout clear = fireControl(rig);
+            if (clear == null || clear.reason() == ExecutionReason.OWN_BODY_BLOCKED
+                    || ammoCount(rig.auto()) != beforeBlocked) {
+                h.fail("removing the follow blocker must resume aiming without firing on a released trigger: "
+                        + "readout=" + clear + " ammo=" + ammoCount(rig.auto()));
+                return;
+            }
+            int heldMask = TriggerGroup.PRIMARY.bit();
+            for (int i = 0; i < 80 && ammoCount(rig.auto()) == beforeBlocked; i++) {
+                tickFollow(rig, target, heldMask);
+            }
+            if (ammoCount(rig.auto()) >= beforeBlocked) {
+                h.fail("cleared follow trajectory did not resume firing: ammo=" + ammoCount(rig.auto())
+                        + " readout=" + fireControl(rig));
+                return;
+            }
             h.succeed();
         });
     }
@@ -1504,6 +1626,17 @@ public final class AutonomousRealMountGameTests {
 
     private static void tickAutonomous(Rig rig, int mask) {
         long now = rig.level().getGameTime();
+        rig.access().setPilotTriggerMask(mask, now);
+        ArmamentCoordinator.tick(rig.core());
+        rig.mount().tick();
+        if (rig.mount().getContraption() != null && rig.mount().getContraption().isAlive()) {
+            rig.mount().getContraption().tick();
+        }
+    }
+
+    private static void tickFollow(Rig rig, Vec3 target, int mask) {
+        long now = rig.level().getGameTime();
+        rig.access().setAimTarget(target, now);
         rig.access().setPilotTriggerMask(mask, now);
         ArmamentCoordinator.tick(rig.core());
         rig.mount().tick();

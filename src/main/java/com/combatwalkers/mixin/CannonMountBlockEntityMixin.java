@@ -6,6 +6,7 @@ import com.combatwalkers.armament.compat.createbigcannons.CbcBreechState;
 import com.combatwalkers.armament.compat.createbigcannons.CbcRoundBallistics;
 import com.combatwalkers.armament.compat.createbigcannons.CbcFireControlMount;
 import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzlePose;
+import com.combatwalkers.armament.compat.createbigcannons.CbcMuzzleSampler;
 import com.combatwalkers.armament.compat.createbigcannons.CbcShellRecovery;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -33,7 +34,6 @@ import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCan
 import rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
 import rbasamoyai.createbigcannons.cannons.autocannon.breech.AbstractAutocannonBreechBlockEntity;
-import rbasamoyai.createbigcannons.cannons.autocannon.IAutocannonBlockEntity;
 
 import java.util.Deque;
 
@@ -184,6 +184,12 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
     }
 
     @Override
+    public void cbw$holdCurrentAim() {
+        combatwalkers$targetYaw = cannonYaw;
+        combatwalkers$targetPitchEntity = cannonPitch * combatwalkers$nativePitchSign();
+    }
+
+    @Override
     public boolean cbw$isAtDefaultPose() {
         CannonMountBlockEntity self = (CannonMountBlockEntity) (Object) this;
         float defaultYaw = self.getContraptionDirection().toYRot();
@@ -197,41 +203,10 @@ public abstract class CannonMountBlockEntityMixin implements CbcFireControlMount
         if (!running || mountedContraption == null || !mountedContraption.isAlive()) {
             return null;
         }
-        if (!(mountedContraption.getContraption() instanceof MountedAutocannonContraption cannon)) {
+        if (!(mountedContraption.getContraption() instanceof AbstractMountedCannonContraption cannon)) {
             return null;
         }
-        BlockPos startPos = cannon.getStartPos();
-        if (startPos == null) {
-            return null;
-        }
-        // Identical transforms to CBC 5.11.7 MountedAutocannonContraption.fireShot:
-        // the projectile direction is normalize(toGlobalVector(reference, 0)
-        // - toGlobalVector(atCenterOf(BlockPos.ZERO), 0)). CBC first advances
-        // a cursor from startPos.relative(orientation) while presentBlockEntities
-        // at the cursor is an IAutocannonBlockEntity; after that loop it takes
-        // atCenterOf(cursor.relative(initialOrientation)) as the reference.
-        // CBC then spawns at reference - axis * 1.5 and shoots along axis.
-        PitchOrientedContraptionEntity entity = mountedContraption;
-        var orientation = cannon.initialOrientation();
-        BlockPos cursor = startPos.relative(orientation);
-        while (cannon.presentBlockEntities.get(cursor) instanceof IAutocannonBlockEntity) {
-            cursor = cursor.relative(orientation);
-        }
-        BlockPos referenceCell = cursor.relative(orientation);
-        Vec3 reference = entity.toGlobalVector(Vec3.atCenterOf(referenceCell), 0.0F);
-        Vec3 origin = entity.toGlobalVector(Vec3.atCenterOf(BlockPos.ZERO), 0.0F);
-        // toGlobalVector works in the contraption's Sable plot frame; the
-        // station, tracks and projectiles all live in the logical world.
-        SubLevel sub = Sable.HELPER.getContaining(mountedContraption);
-        if (sub != null && !sub.isRemoved()) {
-            reference = sub.logicalPose().transformPosition(reference);
-            origin = sub.logicalPose().transformPosition(origin);
-        }
-        Vec3 delta = reference.subtract(origin);
-        if (!(delta.lengthSqr() > 1.0E-8D)) {
-            return null;
-        }
-        return new CbcMuzzlePose(reference, delta.normalize());
+        return CbcMuzzleSampler.sample(mountedContraption, cannon);
     }
 
     @Override

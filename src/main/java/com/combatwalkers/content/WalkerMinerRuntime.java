@@ -190,6 +190,7 @@ public final class WalkerMinerRuntime {
         state.level = server;
         state.minerPos = minerPos.immutable();
         Vec3 origin = logicalCenter(server, core, minerPos);
+        Set<UUID> ownBodyIds = WalkerBodyFilter.subLevelIds(core);
         SubLevel owner = Sable.HELPER.getContaining(server, minerPos);
         state.lastOrigin = origin;
         long filterRevision = weaponState.minerConfigRevision();
@@ -215,19 +216,19 @@ public final class WalkerMinerRuntime {
         while (targetIterator.hasNext()) {
             BlockPos target = targetIterator.next();
             if (!WalkerMinerRules.withinRange(origin, target, slot.minerRange())
-                    || !isValidTarget(server, core, target, filters)) {
+                    || !isValidTarget(server, core, minerPos, origin, target, filters, ownBodyIds)) {
                 targetIterator.remove();
                 state.progress.remove(target);
             }
         }
 
-        fillTargets(server, core, slot, filters, origin, state);
+        fillTargets(server, core, slot, minerPos, filters, origin, state, ownBodyIds);
         diagnose(server, slot, state, minerPos, owner, origin, powered, filters, true);
 
         List<BlockPos> processing = new ArrayList<>(state.targets);
         for (BlockPos target : processing) {
             BlockState blockState = server.getBlockState(target);
-            if (!isValidTarget(server, core, target, filters)) {
+            if (!isValidTarget(server, core, minerPos, origin, target, filters, ownBodyIds)) {
                 state.targets.remove(target);
                 state.progress.remove(target);
                 continue;
@@ -274,10 +275,10 @@ public final class WalkerMinerRuntime {
     }
 
     private static void fillTargets(ServerLevel server, WalkerCoreBlockEntity core,
-                                    WalkerEquipmentSlot slot, List<ItemStack> filters,
-                                    Vec3 origin, MinerState state) {
+                                    WalkerEquipmentSlot slot, BlockPos minerPos, List<ItemStack> filters,
+                                    Vec3 origin, MinerState state, Set<UUID> ownBodyIds) {
         int maximum = slot.maxConcurrentBlocks();
-        consumeScanBuffer(server, core, slot, filters, origin, state, maximum);
+        consumeScanBuffer(server, core, slot, minerPos, filters, origin, state, maximum, ownBodyIds);
         if (state.targets.size() >= maximum) {
             return;
         }
@@ -285,15 +286,15 @@ public final class WalkerMinerRuntime {
             state.scanCooldown--;
             return;
         }
-        List<BlockPos> found = scanNearest(server, core, slot, filters, origin,
-                maximum + WalkerMinerRules.SCAN_BUFFER_EXTRA, state.targets);
+        List<BlockPos> found = scanNearest(server, core, slot, minerPos, filters, origin,
+                maximum + WalkerMinerRules.SCAN_BUFFER_EXTRA, state.targets, ownBodyIds);
         state.scanBuffer.clear();
         state.scanBuffer.addAll(found);
         if (state.scanBuffer.isEmpty()) {
             state.scanCooldown = WalkerMinerRules.SCAN_INTERVAL_TICKS;
             return;
         }
-        consumeScanBuffer(server, core, slot, filters, origin, state, maximum);
+        consumeScanBuffer(server, core, slot, minerPos, filters, origin, state, maximum, ownBodyIds);
         if (state.scanBuffer.isEmpty() && state.targets.size() < maximum) {
             // Let the next tick verify whether any more candidates exist, then
             // throttle idle rescans if the scan really found nothing new.
@@ -302,8 +303,8 @@ public final class WalkerMinerRuntime {
     }
 
     private static void consumeScanBuffer(ServerLevel server, WalkerCoreBlockEntity core,
-                                          WalkerEquipmentSlot slot, List<ItemStack> filters,
-                                          Vec3 origin, MinerState state, int maximum) {
+                                          WalkerEquipmentSlot slot, BlockPos minerPos, List<ItemStack> filters,
+                                          Vec3 origin, MinerState state, int maximum, Set<UUID> ownBodyIds) {
         Iterator<BlockPos> iterator = state.scanBuffer.iterator();
         while (iterator.hasNext() && state.targets.size() < maximum) {
             BlockPos candidate = iterator.next();
@@ -312,7 +313,7 @@ public final class WalkerMinerRuntime {
                 continue;
             }
             if (!WalkerMinerRules.withinRange(origin, candidate, slot.minerRange())
-                    || !isValidTarget(server, core, candidate, filters)) {
+                    || !isValidTarget(server, core, minerPos, origin, candidate, filters, ownBodyIds)) {
                 continue;
             }
             state.targets.add(candidate);
@@ -321,8 +322,9 @@ public final class WalkerMinerRuntime {
     }
 
     private static List<BlockPos> scanNearest(ServerLevel server, WalkerCoreBlockEntity core,
-                                              WalkerEquipmentSlot slot, List<ItemStack> filters,
-                                              Vec3 origin, int limit, List<BlockPos> excluded) {
+                                              WalkerEquipmentSlot slot, BlockPos minerPos, List<ItemStack> filters,
+                                              Vec3 origin, int limit, List<BlockPos> excluded,
+                                              Set<UUID> ownBodyIds) {
         int minX = (int) Math.floor(origin.x - slot.minerRange());
         int maxX = (int) Math.floor(origin.x + slot.minerRange());
         int minY = Math.max(server.getMinBuildHeight(), (int) Math.floor(origin.y - slot.minerRange()));
@@ -335,10 +337,6 @@ public final class WalkerMinerRuntime {
         double rangeSq = slot.minerRange() * slot.minerRange() + 1.0E-9D;
         ItemStack tool = WalkerMinerRules.harvestTool();
         Map<Block, Boolean> dropCache = new HashMap<>();
-        Set<UUID> ownBodyIds = new HashSet<>();
-        for (SubLevel sub : WalkerWeaponSystem.walkerSubLevels(core, server)) {
-            ownBodyIds.add(sub.getUniqueId());
-        }
         Set<BlockPos> excludedSet = excluded.isEmpty() ? Set.of() : new HashSet<>(excluded);
         List<ScoredPos> best = new ArrayList<>(limit);
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -378,6 +376,9 @@ public final class WalkerMinerRuntime {
                         continue;
                     }
                     if (isOwnSubLevel(server, cursor, ownBodyIds)) {
+                        continue;
+                    }
+                    if (WalkerSelfOcclusion.miningTargetOccluded(server, ownBodyIds, minerPos, origin, cursor)) {
                         continue;
                     }
                     ScoredPos candidate = new ScoredPos(cursor.immutable(), distanceSq);
@@ -433,7 +434,8 @@ public final class WalkerMinerRuntime {
     }
 
     private static boolean isValidTarget(ServerLevel server, WalkerCoreBlockEntity core,
-                                         BlockPos pos, List<ItemStack> filters) {
+                                         BlockPos minerPos, Vec3 origin, BlockPos pos,
+                                         List<ItemStack> filters, Set<UUID> ownBodyIds) {
         if (!server.isLoaded(pos)) {
             return false;
         }
@@ -445,7 +447,11 @@ public final class WalkerMinerRuntime {
         if (!matchesBlock(server, pos, state, filters, tool, null)) {
             return false;
         }
-        return !WalkerWeaponSystem.isOwnWalkerBlock(core, server, pos);
+        if (WalkerWeaponSystem.isOwnWalkerBlock(core, server, pos)
+                || isOwnSubLevel(server, pos, ownBodyIds)) {
+            return false;
+        }
+        return !WalkerSelfOcclusion.miningTargetOccluded(server, ownBodyIds, minerPos, origin, pos);
     }
 
     private static boolean isOwnSubLevel(ServerLevel server, BlockPos pos, Set<UUID> ownBodyIds) {
