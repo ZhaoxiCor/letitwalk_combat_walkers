@@ -29,6 +29,8 @@
     "WalkerControlPayloadMixin"
   ],
   "client": [
+    "client.KeyMappingMixin",
+    "client.KeyboardHandlerMixin",
     "client.MinecraftMixin"
   ],
   "injectors": {

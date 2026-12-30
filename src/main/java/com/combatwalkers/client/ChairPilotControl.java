@@ -372,17 +372,17 @@ public final class ChairPilotControl {
         if (active == null) {
             return;
         }
+        // Keyboard keys bound in the chair keymap are captured centrally (ChairKeyCapture +
+        // KeyboardHandlerMixin/KeyMappingMixin), so Q, E, hotbar keys and modded binds only
+        // lose their normal meaning when that physical key has a chair function. The left and
+        // right mouse buttons are the chair's fixed fire triggers instead of keymap entries;
+        // keep suppressing their vanilla attack/use mappings while piloting.
         Options o = Minecraft.getInstance().options;
-        o.keyPlayerList.setDown(false);
-        while (o.keySwapOffhand.consumeClick()) {
-        }
-        for (int i = 0; i < 4; i++) {
-            KeyMapping key = o.keyHotbarSlots[i];
-            while (key.consumeClick()) {
-            }
-        }
-        KeyMapping[] suppressed = {o.keyUse, o.keyAttack, o.keyDrop, o.keyInventory};
+        KeyMapping[] suppressed = {o.keyUse, o.keyAttack};
         for (KeyMapping key : suppressed) {
+            if (key.getKey().getType() != InputConstants.Type.MOUSE) {
+                continue;
+            }
             while (key.consumeClick()) {
             }
             key.setDown(false);
@@ -778,7 +778,7 @@ public final class ChairPilotControl {
     }
 
     public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-        if (active != null) {
+        if (active != null && event.getKeyMapping().getKey().getType() == InputConstants.Type.MOUSE) {
             event.setSwingHand(false);
             event.setCanceled(true);
         }
@@ -791,10 +791,10 @@ public final class ChairPilotControl {
             in.leftImpulse = 0.0F;
             in.up = in.down = in.left = in.right = false;
             in.jumping = false;
-            if (ChairKeymap.getFunction(GLFW.GLFW_KEY_LEFT_SHIFT) != null
-                    || ChairKeymap.getFunction(GLFW.GLFW_KEY_RIGHT_SHIFT) != null) {
-                in.shiftKeyDown = false;
-            }
+            // Do not force shiftKeyDown here. A Shift key bound to a chair function is
+            // already hidden from its KeyMapping by the key capture, while an unbound
+            // Shift key keeps its normal sneak / dismount behaviour. The two physical
+            // Shift keys are handled independently.
         }
     }
 
