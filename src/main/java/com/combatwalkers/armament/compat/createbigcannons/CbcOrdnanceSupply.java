@@ -34,6 +34,7 @@ import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_bree
 import rbasamoyai.createbigcannons.cannons.big_cannons.breeches.quickfiring_breech.QuickfiringBreechBlockEntity;
 import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
 import rbasamoyai.createbigcannons.munitions.big_cannon.BigCannonMunitionBlock;
+import rbasamoyai.createbigcannons.munitions.big_cannon.FuzedProjectileBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.he_shell.HEShellBlock;
 import rbasamoyai.createbigcannons.munitions.big_cannon.propellant.BigCannonPropellantBlock;
@@ -44,16 +45,18 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
 /**
  * Ordnance logistics for walker-mounted CBC cannons (PLAN 6.4, slices S5/S6).
  *
- * <p>The single supply endpoint is the walker's current weapon proxy
+ * <p>For pilot-controlled stations the single supply endpoint is the walker's current weapon proxy
  * ({@link WalkerWeaponState#proxyPos()}), never a per-mount binding. Only the
  * six direct neighbours of that proxy, in {@link Direction#values()} order and
  * slot order, are ever consulted; handlers are fetched fresh for each
- * operation and never cached. No ammunition is stored in the walker: rounds
+ * operation and never cached. Computer-controlled stations use their own
+ * mount proxy with the same transactions. No ammunition is stored in the walker: rounds
  * move one at a time from a container directly into CBC's native autocannon
  * queue through the public {@link IItemHandler} API
  * ({@code MountedAutocannonContraption#getItemStorage()} slot 1).</p>
@@ -68,10 +71,11 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
  * which place the projectile in the chamber and then push it one block forward
  * with a positive propellant, exactly matching CBC's hand-loading block data.
  * Big cannons have two independent ghost filters: projectiles and propellant.
- * The propellant filter must be non-empty and match the exact item/components
+ * A configured propellant filter must match the exact item/components
  * of a positive {@link BigCannonPropellantBlock} candidate (a charged big
- * cartridge at the chosen power level, or a powder charge); an empty filter
- * disables automatic propellant loading. Quick-firing projectiles and big
+ * cartridge at the chosen power level, or a powder charge). An empty filter
+ * disables propellant loading on pilot-controlled stations. Computer-controlled
+ * stations accept the first positive propellant in that case. Quick-firing projectiles and big
  * cartridges keep CBC's native {@code bigCannonInsert}; powder and other
  * direct-only propellants use the validated public {@code loadCartridge} stage.
  * Both paths move at most one item per requested tick. This class never writes
@@ -564,36 +568,56 @@ public final class CbcOrdnanceSupply {
         return info != null && info.state().getBlock() instanceof QuickfiringBreechBlock;
     }
 
+    /** Autonomous mounts only accept HE shells fitted with the guidance fuze. */
+    public static boolean isGuidedShell(ItemStack stack) {
+        return !stack.isEmpty() && Block.byItem(stack.getItem()) instanceof HEShellBlock
+                && FuzedProjectileBlock.getFuzeFromItemStack(stack).getItem() instanceof GuidanceFuzeItem;
+    }
+
+    /** Standalone mounts draw one round or one loading stage from their own proxy's neighbours. */
+    static void supplyAutonomous(ServerLevel level, BlockPos proxyPos, AbstractMountedCannonContraption cannon,
+                                 PitchOrientedContraptionEntity entity, ItemStack ammoFilter, ItemStack propellantFilter) {
+        if (cannon instanceof MountedAutocannonContraption auto) {
+            IItemHandler target = auto.getItemStorage();
+            if (target != null) fillOneRound(level, proxyPos, target, ammoFilter);
+            return;
+        }
+        if (!(cannon instanceof MountedBigCannonContraption big) || !bigCannonTransactionAllowed(level, big, entity)
+                || bigCannonRoundLoaded(big)) return;
+        recoverSpentBigCartridge(level, proxyPos, big, entity);
+        boolean cartridge = awaitingPropellant(big);
+        if (cartridge && !hasGuidedShell(big)) return;
+        // Empty filters retain the computer's original automatic choice. Never relax the round-type checks.
+        Predicate<ItemStack> filter;
+        if (cartridge) {
+            filter = propellantFilter.isEmpty() ? CbcOrdnanceSupply::isPositiveBigCannonPropellant
+                    : stack -> matchesBigCannonPropellantFilter(stack, propellantFilter);
+        } else {
+            filter = stack -> matchesBigCannonProjectileFilter(stack, ammoFilter) && isGuidedShell(stack);
+        }
+        attemptBigCannonItem(level, proxyPos, big, entity, filter, null, cartridge);
+    }
+
     private static int attemptBigCannonLoad(ServerLevel level, BlockPos proxyPos, MountedBigCannonContraption big,
                                             PitchOrientedContraptionEntity entity, ItemStack projectileFilter,
                                             ItemStack propellantFilter,
                                             @Nullable IItemHandler singleSource) {
         // The first stage seats a projectile at startPos. Only the propellant
         // stage moves that projectile forward and takes its place in the chamber.
-        if (!awaitingPropellant(big)) {
-            int projectile = attemptBigCannonItem(level, proxyPos, big, entity, projectileFilter, propellantFilter,
-                    singleSource, false);
-            return projectile == BIG_LOADED ? 1 : 0;
-        }
-        if (propellantFilter.isEmpty()) return 0;
-        int cartridge = attemptBigCannonItem(level, proxyPos, big, entity, projectileFilter, propellantFilter,
-                singleSource, true);
-        return cartridge == BIG_LOADED ? 1 : 0;
+        boolean cartridge = awaitingPropellant(big);
+        if (cartridge && propellantFilter.isEmpty()) return 0;
+        Predicate<ItemStack> filter = cartridge
+                ? stack -> matchesBigCannonPropellantFilter(stack, propellantFilter)
+                : stack -> matchesBigCannonProjectileFilter(stack, projectileFilter);
+        return attemptBigCannonItem(level, proxyPos, big, entity, filter, singleSource, cartridge) == BIG_LOADED ? 1 : 0;
     }
 
-    /**
-     * Looks for the first eligible item of one stage. Projectile stage:
-     * {@link ProjectileBlock} items accepted by the projectile filter.
-     * Propellant stage: positive {@link BigCannonPropellantBlock} items whose
-     * item and components exactly match a non-empty propellant filter.
-     */
+    /** Looks for the first eligible item of the current loading stage. */
     private static int attemptBigCannonItem(ServerLevel level, BlockPos proxyPos, MountedBigCannonContraption big,
-                                            PitchOrientedContraptionEntity entity, ItemStack projectileFilter,
-                                            ItemStack propellantFilter,
+                                            PitchOrientedContraptionEntity entity, Predicate<ItemStack> filter,
                                             @Nullable IItemHandler singleSource, boolean cartridge) {
         if (singleSource != null) {
-            return attemptBigCannonItemFromHandler(level, proxyPos, big, entity, projectileFilter,
-                    propellantFilter, singleSource, cartridge);
+            return attemptBigCannonItemFromHandler(level, proxyPos, big, entity, filter, singleSource, cartridge);
         }
         for (Direction direction : Direction.values()) {
             IItemHandler source;
@@ -605,8 +629,7 @@ public final class CbcOrdnanceSupply {
             if (source == null) {
                 continue;
             }
-            int outcome = attemptBigCannonItemFromHandler(level, proxyPos, big, entity, projectileFilter,
-                    propellantFilter, source, cartridge);
+            int outcome = attemptBigCannonItemFromHandler(level, proxyPos, big, entity, filter, source, cartridge);
             if (outcome != BIG_NOT_LOADED) {
                 return outcome;
             }
@@ -645,7 +668,7 @@ public final class CbcOrdnanceSupply {
     private static int attemptBigCannonItemFromHandler(ServerLevel level, BlockPos proxyPos,
                                                        MountedBigCannonContraption big,
                                                        PitchOrientedContraptionEntity entity,
-                                                       ItemStack projectileFilter, ItemStack propellantFilter,
+                                                       Predicate<ItemStack> filter,
                                                        IItemHandler source, boolean cartridge) {
         int slots;
         try {
@@ -666,9 +689,7 @@ public final class CbcOrdnanceSupply {
             }
             boolean eligible;
             try {
-                eligible = cartridge
-                        ? matchesBigCannonPropellantFilter(candidate, propellantFilter)
-                        : matchesBigCannonProjectileFilter(candidate, projectileFilter);
+                eligible = filter.test(candidate);
             } catch (RuntimeException ex) {
                 continue;
             }

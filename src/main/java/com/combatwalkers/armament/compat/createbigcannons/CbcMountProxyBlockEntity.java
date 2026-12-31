@@ -33,11 +33,14 @@ import java.util.List;
  */
 public class CbcMountProxyBlockEntity extends BlockEntity {
     private static final String TAG_BOUND_MOUNT = "BoundMount";
+    private static final String TAG_MOUNT_OFFSET = "BoundMountOffset";
 
     @Nullable
     private BlockPos boundMountPos;
     /** Runtime-only walker lease; never written to NBT or synced. */
     private boolean leaseActive;
+    /** Identity token prevents a detached computer from releasing its successor's lease. */
+    @Nullable private AutonomousMount computerLease;
     /**
      * Runtime helper: a binding loaded from NBT may be evaluated before the
      * neighbouring mount block entity has been added to its chunk. The server
@@ -75,6 +78,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         if (boundMountPos != null) {
             tag.putLong(TAG_BOUND_MOUNT, boundMountPos.asLong());
+            if (isAdjacent(boundMountPos)) tag.putLong(TAG_MOUNT_OFFSET, boundMountPos.subtract(worldPosition).asLong());
         }
     }
 
@@ -82,6 +86,12 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         boundMountPos = tag.contains(TAG_BOUND_MOUNT) ? BlockPos.of(tag.getLong(TAG_BOUND_MOUNT)) : null;
+        // A translated copy has a different plot origin. Preserve old saves with only BoundMount.
+        if (tag.contains(TAG_MOUNT_OFFSET) && (boundMountPos == null || !isAdjacent(boundMountPos))) {
+            BlockPos translated = worldPosition.offset(BlockPos.of(tag.getLong(TAG_MOUNT_OFFSET)));
+            boundMountPos = isAdjacent(translated) ? translated : null;
+        }
+        computerLease = null;
         leaseActive = false;
         registrySettled = false;
         if (level instanceof ServerLevel) {
@@ -106,6 +116,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
             // Removing the proxy is an unbind: an actively controlled mount
             // returns to its default pose before CBC's native control resumes.
             releaseMount(true);
+            computerLease = null;
             leaseActive = false;
             CbcMountProxyRegistry.remove(this);
         }
@@ -195,6 +206,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
             return false;
         }
         releaseMount(true);
+        computerLease = null;
         leaseActive = false;
         boundMountPos = null;
         registrySettled = true;
@@ -212,6 +224,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
             return true;
         }
         releaseMount(true);
+        computerLease = null;
         leaseActive = false;
         boundMountPos = target.immutable();
         // Let the server tick confirm registration once the region (and its
@@ -227,6 +240,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
         if (boundMountPos == null) {
             return;
         }
+        computerLease = null;
         leaseActive = false;
         boundMountPos = null;
         registrySettled = true;
@@ -243,6 +257,19 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
      * Refused unless the binding still resolves to a valid adjacent mount.
      */
     public boolean acquireLease() {
+        return acquireLease(null);
+    }
+
+    boolean hasComputerLease() {
+        return computerLease != null;
+    }
+
+    boolean availableTo(@Nullable AutonomousMount requester) {
+        return computerLease == null || computerLease == requester;
+    }
+
+    boolean acquireLease(@Nullable AutonomousMount requester) {
+        if (!availableTo(requester)) return false;
         if (!(level instanceof ServerLevel)) {
             return false;
         }
@@ -256,7 +283,14 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
             leaseActive = false;
             return false;
         }
+        computerLease = requester;
         return true;
+    }
+
+    void releaseComputerLease(AutonomousMount requester) {
+        if (computerLease != requester) return;
+        computerLease = null;
+        releaseLease(false);
     }
 
     /**
@@ -265,7 +299,7 @@ public class CbcMountProxyBlockEntity extends BlockEntity {
      * while the binding itself stays intact).
      */
     public void releaseLease(boolean returnToDefaultPose) {
-        if (!(level instanceof ServerLevel)) {
+        if (computerLease != null || !(level instanceof ServerLevel)) {
             return;
         }
         leaseActive = false;

@@ -6,13 +6,8 @@ import net.neoforged.neoforge.common.ModConfigSpec;
  * Server-authoritative gameplay configuration, stored in
  * {@code config/letitwalk_combat_walkers-common.toml}.
  *
- * <p>All four switches apply to crosshair aim assist and autonomous turret
- * engagement. The player, neutral-mob and friendly-mob switches also form the
- * friendly-fire gate for hand-fired training weapons. Hostile and neutral mobs
- * may be acquired out of the box; players, friendly/passive mobs and other
- * combat walkers require an explicit switch. Unknown/modded living entities
- * default to the hostile side unless they identify themselves through a
- * vanilla marker.</p>
+ * The IFF section controls target acquisition. Legacy targeting values remain
+ * available to existing saves and to the hand-weapon damage policy.
  */
 public final class CombatWalkersConfig {
     public static final ModConfigSpec SPEC;
@@ -20,35 +15,48 @@ public final class CombatWalkersConfig {
     public static final ModConfigSpec.BooleanValue LOCK_NEUTRAL_MOBS;
     public static final ModConfigSpec.BooleanValue LOCK_FRIENDLY_MOBS;
     public static final ModConfigSpec.BooleanValue LOCK_COMBAT_WALKERS;
+    public static final ModConfigSpec.BooleanValue IFF_LOCK_PLAYERS;
+    public static final ModConfigSpec.BooleanValue IFF_LOCK_COMBAT_WALKERS;
+    public static final ModConfigSpec.BooleanValue IFF_LOCK_UNIDENTIFIED_STRUCTURES;
+    public static final ModConfigSpec.BooleanValue IFF_LOCK_MOBS;
+    public static final ModConfigSpec.IntValue IFF_PLAYER_CHANNEL;
+    public static final ModConfigSpec.IntValue IFF_FRIENDLY_MOB_CHANNEL;
+    public static final ModConfigSpec.IntValue IFF_NEUTRAL_MOB_CHANNEL;
+    public static final ModConfigSpec.IntValue IFF_HOSTILE_MOB_CHANNEL;
     public static final ModConfigSpec.BooleanValue HOSTILE_MOBS_TARGET_WALKERS;
     public static final ModConfigSpec.DoubleValue BLOCK_CHANGE_FALLBACK_DAMAGE;
     public static final ModConfigSpec.DoubleValue PROJECTILE_SWEEP_FALLBACK_DAMAGE;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
-        builder.push("targeting");
+        builder.comment("Server-side identification and lock permissions. Friendly channels cannot be locked.")
+                .push("iff");
+        IFF_LOCK_PLAYERS = builder.comment("Give players outside control chairs their own shared virtual channel.")
+                .define("lockPlayers", true);
+        IFF_LOCK_COMBAT_WALKERS = builder.comment("Allow combat walkers to be targeted. Unmarked walkers are neutral.")
+                .define("lockCombatWalkers", true);
+        IFF_LOCK_UNIDENTIFIED_STRUCTURES = builder
+                .comment("Include ordinary Sable structures and SableLife bodies without an IFF controller as neutral.")
+                .define("lockUnidentifiedStructures", false);
+        IFF_LOCK_MOBS = builder.comment("Give ordinary living mobs virtual channels based on their disposition.")
+                .define("lockMobs", false);
+        IFF_PLAYER_CHANNEL = builder.defineInRange("playerChannel", 65535, 1, 65535);
+        IFF_FRIENDLY_MOB_CHANNEL = builder.defineInRange("friendlyMobChannel", 65534, 1, 65535);
+        IFF_NEUTRAL_MOB_CHANNEL = builder.defineInRange("neutralMobChannel", 65533, 1, 65535);
+        IFF_HOSTILE_MOB_CHANNEL = builder.defineInRange("hostileMobChannel", 65532, 1, 65535);
+        builder.pop();
+        builder.comment("Legacy targeting settings. Use [iff] above to configure target acquisition.").push("targeting");
         LOCK_PLAYERS = builder
-                .comment("Allow crosshair aim assist and autonomous turrets to lock onto players,",
-                        "and hand-fired training weapons to damage them.",
-                        "Default: false. Server PvP must also be enabled.")
+                .comment("Allow training weapons to damage players when server PvP is enabled.")
                 .define("lockPlayers", false);
         LOCK_NEUTRAL_MOBS = builder
-                .comment("Allow crosshair aim assist and autonomous turrets to lock onto neutral mobs,",
-                        "such as endermen, zombified piglins, untamed wolves and wild bees.",
-                        "Hand-fired training weapons may also damage them.",
-                        "Default: true.")
+                .comment("Allow training weapons to damage neutral mobs.")
                 .define("lockNeutralMobs", true);
         LOCK_FRIENDLY_MOBS = builder
-                .comment("Allow crosshair aim assist and autonomous turrets to lock onto friendly/passive mobs,",
-                        "such as cows, villagers, golems and tamed pets.",
-                        "Hand-fired training weapons may also damage them.",
-                        "Default: false.")
+                .comment("Allow training weapons to damage friendly mobs.")
                 .define("lockFriendlyMobs", false);
         LOCK_COMBAT_WALKERS = builder
-                .comment("Allow crosshair aim assist, missiles and autonomous turrets to lock onto other combat walkers.",
-                        "When enabled, missiles and autonomous fire still exclude a walker whose seated pilot shares",
-                        "the firing pilot's scoreboard team.",
-                        "Default: false.")
+                .comment("Retained for old saves. The active switch is [iff].lockCombatWalkers.")
                 .define("lockCombatWalkers", false);
         builder.pop();
         builder.push("hostileMobs");

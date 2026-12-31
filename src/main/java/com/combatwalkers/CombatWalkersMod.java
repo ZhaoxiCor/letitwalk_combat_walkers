@@ -1,6 +1,10 @@
 package com.combatwalkers;
 
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
+import com.combatwalkers.iff.IffConfigPayload;
+import com.combatwalkers.iff.IffService;
+import com.combatwalkers.autonomy.AutonomousFireControl;
+import com.combatwalkers.autonomy.ComputerPayload;
 import com.combatwalkers.armament.compat.createbigcannons.CbcBallisticsCache;
 import com.combatwalkers.client.ClientSetup;
 import com.combatwalkers.content.ChairFaceSignals;
@@ -70,6 +74,8 @@ public final class CombatWalkersMod {
         container.registerConfig(ModConfig.Type.COMMON, CombatWalkersConfig.SPEC);
         modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
+        modBus.addListener(IffConfigPayload::register);
+        modBus.addListener(ComputerPayload::register);
         modBus.addListener(PilotSessionPayload::register);
         modBus.addListener(CombatWalkerAimPayload::register);
         modBus.addListener(CombatWalkerTriggerPayload::register);
@@ -113,6 +119,7 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.LevelTickEvent.Post event) -> {
             if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                 CombatWalkerProjectileSweep.resolveLevel(serverLevel);
+                AutonomousFireControl.finishTick(serverLevel);
             }
         });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Pre event) -> PilotQueue.tick());
@@ -143,6 +150,8 @@ public final class CombatWalkersMod {
             event.accept(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_ITEM.get());
             event.accept(ModRegistry.COMBAT_WALKER_ENERGY_PROXY_ITEM.get());
             event.accept(ModRegistry.CBC_MOUNT_PROXY_ITEM.get());
+            event.accept(ModRegistry.IFF_CONTROLLER_ITEM.get());
+            event.accept(ModRegistry.AUTONOMOUS_COMPUTER_ITEM.get());
             event.accept(ModRegistry.WALKER_HAND_ITEM.get());
             event.accept(ModRegistry.TRAINING_SMG.get());
             event.accept(ModRegistry.TRAINING_AUTOCANNON.get());
@@ -189,6 +198,8 @@ public final class CombatWalkersMod {
     private static void onServerStopped(ServerStoppedEvent event) {
         ChairFaceSignals.clearAll();
         ChairRedstoneChannels.clearAll();
+        AutonomousFireControl.clear();
+        IffService.clear();
         ArmamentCoordinator.clearAll();
         WalkerMinerRuntime.releaseAll();
         CbcBallisticsCache.invalidateAll();
@@ -205,6 +216,7 @@ public final class CombatWalkersMod {
     private static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
             PhysicalLinks.clear(level);
+            AutonomousFireControl.unload(level);
             PilotQueue.unload(level);
             ArmamentCoordinator.releaseLevel(level);
             WalkerMinerRuntime.releaseLevel(level);

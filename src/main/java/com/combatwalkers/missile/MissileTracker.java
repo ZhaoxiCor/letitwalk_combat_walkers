@@ -4,11 +4,13 @@ import com.combatwalkers.armament.contract.StationId;
 import com.combatwalkers.armament.contract.WeaponStation;
 import com.combatwalkers.armament.contract.WeaponStation.MissileReadiness;
 import com.combatwalkers.armament.runtime.LoadAdmission;
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.content.WalkerWeaponState;
-import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.TargetCandidates;
+import com.combatwalkers.iff.IffRelation;
+import com.combatwalkers.iff.IffService;
 import com.combatwalkers.missile.MissileTargets.LockCone;
 import com.combatwalkers.network.PilotAuthority;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
@@ -42,11 +44,11 @@ public final class MissileTracker {
     private long lastScan = Long.MIN_VALUE;
     private double range;
     private List<Integer> subLevelIds = List.of();
-    private Set<Integer> friendlyIds = Set.of();
+    private Map<Integer, IffRelation> relations = Map.of();
     private List<MissileLock> locks = List.of();
 
     public @Nullable Integer primaryId() { return primary; }
-    public Set<Integer> friendlyIds() { return friendlyIds; }
+    public Map<Integer, IffRelation> relations() { return relations; }
     public List<MissileLock> locks() { return locks; }
 
     public List<SubLevelContact> subLevels() { return radar.contacts(subLevelIds); }
@@ -59,13 +61,12 @@ public final class MissileTracker {
         primary = null;
         primaryStation = null;
         subLevelIds = List.of();
-        friendlyIds = Set.of();
+        relations = Map.of();
         locks = List.of();
         lastScan = Long.MIN_VALUE;
     }
 
     public void prefer(ServerPlayer pilot, int entityId) {
-        // The screen can show a new entity between scans or beyond the HUD packet limit.
         // Resolve the actual marked ID against the live world before allocating a station.
         if (!pilot.getUUID().equals(pilotId)) return;
         requested = entityId;
@@ -86,13 +87,14 @@ public final class MissileTracker {
             MissileReadiness readiness = station.missileReadiness(level, state);
             if (readiness != MissileReadiness.UNSUPPORTED) mounts.put(id, readiness);
         }
-        // Keep Sable contacts and the pilot identity available even with no lock slots.
+        // Keep contacts and the pilot identity available even with no lock slots.
         if (mounts.isEmpty()) tracks.clear();
         double configuredRange = MissileSettings.range(level);
         LockCone cone = LockCone.fromCore(level, core, configuredRange);
         boolean scan = lastScan == Long.MIN_VALUE || now - lastScan >= RadarCapability.DEFAULT_SCAN_INTERVAL_TICKS
                 || range != configuredRange;
         Map<Integer, Vec3> points = scan ? new LinkedHashMap<>() : Map.of();
+        Map<Integer, IffRelation> entities = scan ? new LinkedHashMap<>() : Map.of();
         Set<Integer> tracked = Set.of();
         if (scan) {
             lastScan = now;
@@ -100,12 +102,27 @@ public final class MissileTracker {
             tracked = tracks.entrySet().stream().filter(entry -> mounts.containsKey(entry.getKey()))
                     .map(entry -> entry.getValue().target()).collect(java.util.stream.Collectors.toSet());
             radar.scan(pilot, core, policy, cone, points, tracked, primary);
+            // The HUD needs server classifications even without a launcher or a free slot.
+            // Only send IDs the pilot already watches. Positions stay client-side.
+            Iterable<? extends Entity> nearby = level.players();
+            if (CombatWalkersConfig.IFF_LOCK_MOBS.get()) {
+                double watchRange = (level.getServer().getPlayerList().getViewDistance() + 1) * 16.0;
+                candidates.includeMissiles(pilot.getEyePosition(), watchRange);
+                candidates.includeMissiles(cone.origin(), cone.range());
+                nearby = candidates.missileEntities();
+            }
+            for (Entity entity : nearby) {
+                IffRelation relation = identify(core, pilot, entity);
+                if (relation == IffRelation.EXCLUDED || !watched(pilot, entity)) continue;
+                entities.put(entity.getId(), relation);
+                points.put(entity.getId(), entity.getBoundingBox().getCenter());
+            }
         }
 
-        if (primary != null && !markable(level, pilot, primary, policy)) primary = null;
+        if (primary != null && !markable(level, core, pilot, primary)) primary = null;
         if (requested != null) {
             Entity entity = requested < 0 ? null : level.getEntity(requested);
-            boolean excluded = entity != null && !allowed(pilot, entity, policy);
+            boolean excluded = entity != null && !allowed(core, pilot, entity);
             boolean selected = requested < 0
                     ? subLevelIds.contains(requested) && radar.mark(requested, pilot, core, policy)
                     : entity != null && !excluded && PilotAuthority.clearAimRay(level, core, pilot.getEyePosition(),
@@ -120,7 +137,7 @@ public final class MissileTracker {
             primaryStation = null;
             locks = List.of();
             radar.releaseExcept(primary, Set.of());
-            if (scan) updateDisplay(rank(pilot, points, false), Set.of());
+            if (scan) updateDisplay(rank(pilot, points, false), Set.of(), entities);
             return Map.of();
         }
 
@@ -165,17 +182,9 @@ public final class MissileTracker {
             }
             if (preferred != null) tracks.put(primaryStation, preferred);
         }
-        // A marked but off-axis target still owns the first slot. Only a genuinely free
-        // station needs an area query. Never retry a failed track in the same sweep.
+        // A marked but off-axis target still owns the first slot. Never retry a failed track in the same sweep.
         int occupied = tracks.size() + (primary != null && !tracks.containsKey(primaryStation) ? 1 : 0);
         boolean acquire = scan && occupied < Math.min(mounts.size(), MAX_TARGETS);
-        if (acquire) {
-            candidates.includeMissiles(cone.origin(), cone.range());
-            for (Entity entity : candidates.missileEntities()) {
-                Vec3 center = entity.getBoundingBox().getCenter();
-                if (cone.contains(center) && eligible(pilot, entity, policy)) points.put(entity.getId(), center);
-            }
-        }
         List<Integer> ranked = scan ? rank(pilot, points, acquire) : List.of();
         var remaining = acquire ? ranked.iterator() : Collections.<Integer>emptyIterator();
         int entityBudget = MAX_TARGETS;
@@ -193,10 +202,10 @@ public final class MissileTracker {
                     if (!radar.canAcquire(candidate)) continue;
                     target = radar.resolve(candidate, pilot, core, policy, cone);
                 } else {
-                    // NeoForge copies the watcher list. Check it only as a slot reaches this candidate.
-                    if (entityBudget <= 0) continue;
+                    if (entityBudget <= 0 || !entities.get(candidate).canLock()
+                            || !cone.contains(points.get(candidate))) continue;
                     Entity entity = level.getEntity(candidate);
-                    if (entity == null || !watched(pilot, entity)) continue;
+                    if (entity == null) continue;
                     entityBudget--;
                     target = PilotAuthority.clearAimRay(level, core, cone.origin(), points.get(candidate))
                             ? MissileTarget.entity(entity) : null;
@@ -216,7 +225,7 @@ public final class MissileTracker {
         }
         locks = List.copyOf(snapshot);
         radar.releaseExcept(primary, visible.keySet());
-        if (scan) updateDisplay(ranked, visible.keySet());
+        if (scan) updateDisplay(ranked, visible.keySet(), entities);
         return assignments;
     }
 
@@ -233,7 +242,7 @@ public final class MissileTracker {
     }
 
     /** Apply the HUD cap after acquisition. Hidden centers must not crowd out an actual lock. */
-    private void updateDisplay(List<Integer> ranked, Set<Integer> assigned) {
+    private void updateDisplay(List<Integer> ranked, Set<Integer> assigned, Map<Integer, IffRelation> entities) {
         var contacts = ranked.stream().filter(id -> id < 0);
         if (ranked.size() > MAX_TARGETS) {
             contacts = contacts.sorted(Comparator.comparingInt(id -> id.equals(primary) ? 0 : assigned.contains(id) ? 1
@@ -241,28 +250,36 @@ public final class MissileTracker {
         }
         // Keep packet order stable when only the pilot's reticle ranking changed.
         subLevelIds = contacts.sorted().toList();
-        friendlyIds = subLevelIds.stream().filter(radar.friendlyIds()::contains)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        Map<Integer, IffRelation> displayed = new LinkedHashMap<>();
+        for (int id : subLevelIds) displayed.put(id, radar.relation(id));
+        var entityIds = ranked.stream().filter(id -> id >= 0);
+        if (entities.size() > MAX_TARGETS) {
+            entityIds = entityIds.sorted(Comparator.comparingInt(id ->
+                    id.equals(primary) ? 0 : assigned.contains(id) ? 1 : 2)).limit(MAX_TARGETS);
+        }
+        entityIds.forEach(id -> displayed.put(id, entities.get(id)));
+        relations = Map.copyOf(displayed);
     }
 
     private static void notifyPilot(ServerPlayer pilot, String result) {
         pilot.displayClientMessage(Component.translatable("message.letitwalk_combat_walkers.missile." + result), true);
     }
 
-    private boolean markable(ServerLevel level, ServerPlayer pilot, int id, EngagementPolicy policy) {
-        if (id < 0) return radar.hasContact(id);
+    private boolean markable(ServerLevel level, WalkerCoreBlockEntity core, ServerPlayer pilot, int id) {
+        if (id < 0) return radar.stillLockable(id, level, core);
         Entity entity = level.getEntity(id);
-        return entity != null && allowed(pilot, entity, policy);
+        return entity != null && allowed(core, pilot, entity);
     }
 
-    private boolean allowed(ServerPlayer pilot, Entity e, EngagementPolicy policy) {
-        return eligible(pilot, e, policy) && watched(pilot, e);
+    private boolean allowed(WalkerCoreBlockEntity core, ServerPlayer pilot, Entity e) {
+        return identify(core, pilot, e).canLock() && watched(pilot, e);
     }
 
-    private boolean eligible(ServerPlayer pilot, Entity e, EngagementPolicy policy) {
-        if (!MissileTargets.isContact(pilot, e) || !e.isPickable() || e instanceof ControlChairSeatEntity
-                || MissileTargets.friendly(e, pilot, policy)) return false;
-        return !(e instanceof LivingEntity living) || policy.canDamage(pilot.serverLevel(), pilot, living);
+    private IffRelation identify(WalkerCoreBlockEntity core, ServerPlayer pilot, Entity e) {
+        if (!(e instanceof LivingEntity) || !MissileTargets.isContact(pilot, e) || !e.isPickable()) {
+            return IffRelation.EXCLUDED;
+        }
+        return IffService.relation(pilot.serverLevel(), core.getBlockPos(), e);
     }
 
     private boolean watched(ServerPlayer pilot, Entity e) {
@@ -275,7 +292,7 @@ public final class MissileTracker {
         if (id < 0) return radar.resolve(id, pilot, core, policy, cone);
         Entity target = level.getEntity(id);
         if (target == null || !cone.contains(target.getBoundingBox().getCenter())
-                || !allowed(pilot, target, policy)
+                || !allowed(core, pilot, target)
                 || !PilotAuthority.clearAimRay(level, core, cone.origin(), target.getBoundingBox().getCenter())) {
             return null;
         }

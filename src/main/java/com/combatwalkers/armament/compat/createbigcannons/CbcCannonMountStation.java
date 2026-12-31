@@ -15,6 +15,7 @@ import com.combatwalkers.armament.contract.StationTickContext;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.contract.TriggerIntent;
 import com.combatwalkers.armament.contract.WeaponStation;
+import com.combatwalkers.autonomy.AutonomousFireControl;
 import com.combatwalkers.content.CannonMountInfo;
 import com.combatwalkers.content.AimSource;
 import com.combatwalkers.content.FireAssignment;
@@ -50,6 +51,7 @@ import rbasamoyai.createbigcannons.cannons.autocannon.material.AutocannonMateria
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Walkers-powered exclusive controller for one native CBC cannon mount.
@@ -217,6 +219,11 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         return descriptor;
     }
 
+    @Nullable
+    public BlockPos proxyPos() {
+        return proxyPos;
+    }
+
     /** Effective legal binding driving this station. */
     public FireAssignment assignment() {
         return assignment;
@@ -316,7 +323,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
                 || mount.cbw$isFixed() != fixedMount) {
             return null;
         }
-        if (proxyPos != null && liveProxy(level) == null) {
+        if (proxyPos != null && (AutonomousFireControl.claims(level, proxyPos) || liveProxy(level) == null)) {
             return null;
         }
         return mount;
@@ -334,7 +341,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return null;
         }
         if (!(level.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity proxy)
-                || proxy.isRemoved() || !proxy.isBoundTo(mountPos) || !proxy.isAcceptingControl()) {
+                || proxy.isRemoved() || proxy.hasComputerLease() || !proxy.isBoundTo(mountPos) || !proxy.isAcceptingControl()) {
             return null;
         }
         return proxy;
@@ -355,6 +362,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         CbcFireControlMount control = liveMount(context.level());
         if (control == null) {
             autoReloadPending = false;
+            resetEngagement();
             return ExecutionResult.idle(ExecutionReason.NO_WEAPON);
         }
         boolean changed = false;
@@ -485,10 +493,10 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             // shot. The finally block always clears it, so released, locked,
             // detached or native firing keeps CBC's unmodified ItemEntity drop.
             dispatch = dispatchAuthorizedShot(control,
-                    CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core());
+                    CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core().walkerId());
         } else {
             dispatch = MissileGuidance.withTarget(context.missileTarget(),
-                    () -> dispatchAuthorizedShot(control, null, context.core()));
+                    () -> dispatchAuthorizedShot(control, null, context.core().walkerId()));
         }
         reportDispatch(context.receipts(), dispatch);
         if (!dispatch.invoked()) {
@@ -727,7 +735,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
         control.cbw$armShellRecovery(CbcShellRecovery.sink(context.level(), context.core(), weaponState));
         CbcDispatch dispatch = dispatchAuthorizedShot(control,
-                CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core());
+                CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core().walkerId());
         reportDispatch(context.receipts(), dispatch);
         if (!dispatch.invoked()) {
             return ExecutionResult.blocked(ExecutionReason.NO_AMMUNITION, changed);
@@ -776,7 +784,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
     }
 
     /** Result of one synchronous station-owned call into CBC's native fire path. */
-    private record CbcDispatch(boolean invoked, int spawnedProjectiles) {
+    record CbcDispatch(boolean invoked, int spawnedProjectiles) {
     }
 
     /**
@@ -784,12 +792,12 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
      * a scoped observer so normal return is not mistaken for a discharge.
      * Both transient scopes are always disarmed in {@code finally}.
      */
-    private static CbcDispatch dispatchAuthorizedShot(CbcFireControlMount control,
-                                                       @Nullable CbcShellRecovery.CbcShellSink shellSink,
-                                                       WalkerCoreBlockEntity core) {
+    static CbcDispatch dispatchAuthorizedShot(CbcFireControlMount control,
+                                             @Nullable CbcShellRecovery.CbcShellSink shellSink,
+                                             @Nullable UUID walkerId) {
         long acceptedBefore = CbcNativeFireAttempt.acceptedProjectileAdds();
         control.cbw$armShellRecovery(shellSink);
-        CombatWalkerShotOwnership.pushContext(core.walkerId());
+        CombatWalkerShotOwnership.pushContext(walkerId);
         try {
             boolean invoked = control.cbw$fireAuthorizedShot();
             long acceptedDelta = CbcNativeFireAttempt.acceptedProjectileAdds() - acceptedBefore;
@@ -815,7 +823,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         }
     }
 
-    private static boolean muzzleLineClear(ServerLevel level, Vec3 from, Vec3 to, net.minecraft.world.phys.AABB targetBounds) {
+    static boolean muzzleLineClear(ServerLevel level, Vec3 from, Vec3 to, net.minecraft.world.phys.AABB targetBounds) {
         Vec3 delta = to.subtract(from);
         if (delta.lengthSqr() < 1.0E-8D) {
             return true;
@@ -832,11 +840,11 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         return true;
     }
 
-    private record AutocannonMotion(double speed, int lifetime) {
+    record AutocannonMotion(double speed, int lifetime) {
     }
 
     @Nullable
-    private static AutocannonMotion autocannonMotion(CbcCannonHeadClassifier.Head head) {
+    static AutocannonMotion autocannonMotion(CbcCannonHeadClassifier.Head head) {
         if (head.family() != CbcCannonHeadClassifier.Family.AUTOCANNON) {
             return null;
         }
@@ -989,7 +997,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
         double flightTicks = distance / speed;
         int threat = switch (track.kind()) {
             case COMBAT_WALKER -> EngagementScore.THREAT_ARMED_WALKER;
-            case LIVING, SABLELIFE -> EngagementScore.THREAT_HOSTILE_LIVING;
+            case LIVING, SABLELIFE, SABLE -> EngagementScore.THREAT_HOSTILE_LIVING;
             case PLAYER -> EngagementScore.THREAT_OTHER;
         };
         return new EngagementScore(threat, responseTicks, flightTicks, 0.0D);
@@ -1014,6 +1022,8 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             return;
         }
         if (server.getBlockEntity(mountPos) instanceof CbcFireControlMount control) {
+            if (proxyPos != null && server.getBlockEntity(proxyPos) instanceof CbcMountProxyBlockEntity owner
+                    && owner.hasComputerLease()) return;
             control.cbw$armShellRecovery(null);
             CbcMountProxyBlockEntity proxy = liveProxy(server);
             if (proxy != null) {

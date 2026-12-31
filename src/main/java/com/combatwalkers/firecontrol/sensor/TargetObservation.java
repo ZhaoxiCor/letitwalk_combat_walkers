@@ -1,14 +1,23 @@
 package com.combatwalkers.firecontrol.sensor;
 
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
+import com.combatwalkers.iff.IffRelation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Objects;
-import java.util.UUID;
 
-public record TargetObservation(AssistTargetKey key, AABB bounds, String nameKey) {
+public record TargetObservation(AssistTargetKey key, AABB bounds, String nameKey, IffRelation relation) {
+    public TargetObservation(AssistTargetKey key, AABB bounds, String nameKey) {
+        this(key, bounds, nameKey, IffRelation.NEUTRAL);
+    }
+
+    public TargetObservation identifiedAs(IffRelation relation) {
+        return new TargetObservation(key, bounds, nameKey, relation);
+    }
+
     public TargetObservation {
+        Objects.requireNonNull(relation, "relation");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(bounds, "bounds");
         nameKey = nameKey == null ? "" : nameKey;

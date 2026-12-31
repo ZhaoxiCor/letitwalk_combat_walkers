@@ -1,6 +1,8 @@
 package com.combatwalkers.content;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.autonomy.ComputerPayload;
+import com.combatwalkers.iff.IffService;
 import com.combatwalkers.armament.station.ArmamentStations;
 import com.combatwalkers.network.CannonProxyLayoutPayload;
 import com.combatwalkers.network.MinerProxyLayoutPayload;
@@ -116,6 +118,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     public static final int BUTTON_AIM_FORWARD_BASE = 30;
     /** Buttons {@code 40..47}: cycle row 0..7 backward through legal aim sources. */
     public static final int BUTTON_AIM_BACKWARD_BASE = 40;
+    public static final int PREVIOUS_BANK = 50, NEXT_BANK = 51;
     /** Menu data slot index synced server -&gt; client. */
     public static final int DATA_TOTAL_CANNONS = 0;
     public static final int DATA_SLOT_COUNT = 1;
@@ -126,6 +129,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
     }
 
     private final BlockPos proxyPos;
+    @Nullable private ComputerPayload computer;
     private final boolean serverSide;
     @Nullable
     private BlockPos leftHand;
@@ -174,6 +178,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         if (buf.readableBytes() > 0) {
             this.miners.addAll(MinerProxyLayoutPayload.readMiners(buf));
         }
+        if (buf.readableBytes() > 0) {
+            applyComputer(ComputerPayload.readSettings(buf, proxyPos, cannons));
+        }
         addSlots(inv);
         syncClientMinerFilterStacks();
         registerDataSlots();
@@ -198,6 +205,14 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                                        @Nullable BlockPos leftHand, @Nullable BlockPos rightHand,
                                        List<BlockPos> mountedWeapons, List<CannonMountInfo> cannons,
                                        WalkerCoreBlockEntity core, WalkerWeaponState state) {
+        this(id, inv, proxyPos, leftHand, rightHand, mountedWeapons, cannons, core, state, null);
+    }
+
+    private CombatWalkerWeaponProxyMenu(int id, Inventory inv, BlockPos proxyPos,
+                                       @Nullable BlockPos leftHand, @Nullable BlockPos rightHand,
+                                       List<BlockPos> mountedWeapons, List<CannonMountInfo> cannons,
+                                       @Nullable WalkerCoreBlockEntity core, @Nullable WalkerWeaponState state,
+                                       @Nullable ComputerPayload computer) {
         super(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_MENU.get(), id);
         this.proxyPos = proxyPos.immutable();
         this.serverSide = !inv.player.level().isClientSide;
@@ -210,7 +225,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         this.serverCore = core;
         this.serverState = state;
         this.serverPlayer = inv.player instanceof ServerPlayer player ? player : null;
-        if (state != null) {
+        if (computer != null) {
+            applyComputer(computer);
+        } else if (state != null) {
             state.setProxyPos(proxyPos);
         }
         this.structureSignature = core != null ? core.structureSignature : Long.MIN_VALUE;
@@ -354,16 +371,37 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         }
         WalkerWeaponSystem.syncHands(level, core, state);
         state.setProxyPos(pos);
+        List<CannonMountInfo> liveCannons = ArmamentStations.listCannonMounts(level, core, state);
+        openDirectory(player, pos, core, state, liveCannons, null);
+    }
+
+    public static void openComputer(ServerPlayer player, BlockPos pos) {
+        var level = player.serverLevel();
+        WalkerCoreBlockEntity core = IffService.isCombatWalker(level, pos)
+                ? CombatWalkerControllerBlock.findWalkerCore(level, pos) : null;
+        WalkerWeaponState state = null;
+        if (core instanceof CombatWalkerAccess access && access.isCombatWalker()
+                && access.getCombatWalkerState() != null && !access.getCombatWalkerState().isDestroyed()
+                && IffService.members(level, pos).equals(IffService.members(level, core.getBlockPos()))) {
+            state = access.getOrCreateWeaponState();
+            if (state != null) WalkerWeaponSystem.syncHands(level, core, state);
+        }
+        ComputerPayload page = ComputerPayload.snapshot(level, pos, state != null, 0);
+        openDirectory(player, pos, state == null ? null : core, state, page.cannons(), page);
+    }
+
+    private static void openDirectory(ServerPlayer player, BlockPos pos, @Nullable WalkerCoreBlockEntity core,
+                                      @Nullable WalkerWeaponState state, List<CannonMountInfo> liveCannons,
+                                      @Nullable ComputerPayload computer) {
         WalkerWeaponSystem.HandSlots hands = WalkerWeaponSystem.handSlots(core);
         List<BlockPos> mounted = WalkerWeaponSystem.mountedWeapons(core);
-        // The open buffer keeps its legacy four fields and appends the live cannon directory.
-        List<CannonMountInfo> liveCannons = ArmamentStations.listCannonMounts(level, core, state);
         List<CannonMountInfo> shownCannons = limitCannons(liveCannons);
         List<MinerProxyInfo> liveMiners = installedMiners(core, state);
-        Component title = Component.translatable("gui.letitwalk_combat_walkers.title.weapon_proxy");
+        Component title = Component.translatable(computer == null ? "gui.letitwalk_combat_walkers.title.weapon_proxy"
+                : "block.letitwalk_combat_walkers.autonomous_fire_control_computer");
         player.openMenu(new SimpleMenuProvider(
                 (id, inv, p) -> new CombatWalkerWeaponProxyMenu(id, inv, pos,
-                        hands.left(), hands.right(), mounted, liveCannons, core, state), title),
+                        hands.left(), hands.right(), mounted, liveCannons, core, state, computer), title),
                 buf -> {
                     buf.writeLong(pos.asLong());
                     WeaponProxyLayoutPayload.writePos(buf, hands.left());
@@ -374,7 +412,15 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                     }
                     CannonProxyLayoutPayload.writeCannons(buf, shownCannons);
                     MinerProxyLayoutPayload.writeMiners(buf, liveMiners);
+                    if (computer != null) computer.writeSettings(buf);
                 });
+    }
+
+    @Nullable public ComputerPayload computer() { return computer; }
+
+    public void applyComputer(ComputerPayload next) {
+        computer = next;
+        applyServerCannonState(next.cannons(), next.total(), 0);
     }
 
     /** Installed miners and their current ghost filters for one walker. */
@@ -428,6 +474,12 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
                 continue;
             }
             ServerLevel level = player.serverLevel();
+            if (menu.computer != null) {
+                if (menu.cannonScanTicker++ % 20 == 0) {
+                    menu.computer.refresh(player, menu, menu.computer.bank());
+                }
+                if (!menu.computer.walker()) continue;
+            }
             WalkerCoreBlockEntity core = CombatWalkerControllerBlock.findWalkerCore(level, menu.proxyPos);
             if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
                 player.closeContainer();
@@ -459,7 +511,7 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             // revision moved or every 20 ticks, and push the fresh list to every
             // open menu of the same proxy when anything changed.
             long cannonRevision = state.cannonConfigRevision();
-            if (cannonRevision != menu.serverConfigSeen || menu.cannonScanTicker++ % 20 == 0) {
+            if (menu.computer == null && (cannonRevision != menu.serverConfigSeen || menu.cannonScanTicker++ % 20 == 0)) {
                 List<CannonMountInfo> fresh = ArmamentStations.listCannonMounts(level, core, state);
                 List<CannonMountInfo> shown = limitCannons(fresh);
                 if (!shown.equals(menu.cannons) || fresh.size() != menu.totalCannons) {
@@ -901,6 +953,17 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
             }
             return;
         }
+        if (computer != null && (slot instanceof CannonPropellantFilterSlot || slot instanceof CannonAmmoFilterSlot)) {
+            if (clickType == ClickType.PICKUP && player instanceof ServerPlayer server) {
+                ItemStack item = button == 1 ? ItemStack.EMPTY : getCarried();
+                if (slot instanceof CannonPropellantFilterSlot propellant) {
+                    computer.edit(server, this, propellant.cannonIndex, ComputerPayload.Action.PROPELLANT, item);
+                } else {
+                    computer.edit(server, this, ((CannonAmmoFilterSlot) slot).cannonIndex, ComputerPayload.Action.AMMO, item);
+                }
+            }
+            return;
+        }
         if (slot instanceof CannonPropellantFilterSlot propellantSlot) {
             if (clickType == ClickType.PICKUP && !player.level().isClientSide && serverState != null
                     && player.level() instanceof ServerLevel level) {
@@ -1012,6 +1075,12 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
      */
     @Override
     public boolean clickMenuButton(Player player, int id) {
+        if (computer != null) {
+            if (!(player instanceof ServerPlayer server) || !stillValid(player)
+                    || (id != NEXT_BANK && id != PREVIOUS_BANK)) return false;
+            computer.refresh(server, this, computer.bank() + (id == NEXT_BANK ? 1 : -1));
+            return true;
+        }
         boolean forward;
         int index;
         boolean aimSourceAxis = false;
@@ -1130,6 +1199,16 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
+        if (computer != null) {
+            if (!serverSide) return true;
+            if (!(player instanceof ServerPlayer server) || !ComputerPayload.canEdit(server, proxyPos)) return false;
+            if (!computer.walker()) return true;
+            return serverCore != null && !serverCore.isRemoved() && serverCore.getLevel() == server.serverLevel()
+                    && serverCore instanceof CombatWalkerAccess access && access.getWeaponState() == serverState
+                    && IffService.isCombatWalker(server.serverLevel(), proxyPos)
+                    && IffService.members(server.serverLevel(), proxyPos)
+                    .equals(IffService.members(server.serverLevel(), serverCore.getBlockPos()));
+        }
         if (serverSide && (serverCore == null || serverCore.isRemoved() || serverCore.getLevel() != player.level()
                 || !(serverCore instanceof CombatWalkerAccess access) || access.getWeaponState() != serverState)) {
             return false;
@@ -1441,6 +1520,9 @@ public class CombatWalkerWeaponProxyMenu extends AbstractContainerMenu {
         @Override
         public ItemStack getItem(int slot) {
             CannonMountInfo info = cannonAt(cannonIndex);
+            if (computer != null && info != null) {
+                return propellant ? info.propellantFilter() : info.ammoFilter();
+            }
             if (info == null || serverState == null) {
                 return ItemStack.EMPTY;
             }

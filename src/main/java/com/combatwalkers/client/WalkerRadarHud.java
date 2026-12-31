@@ -4,6 +4,7 @@ import com.combatwalkers.firecontrol.sensor.RadarHudContact;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.iff.IffRelation;
 import com.combatwalkers.missile.MissileTargets;
 import com.combatwalkers.missile.MissileLock;
 import com.combatwalkers.missile.SubLevelContact;
@@ -42,8 +43,6 @@ public final class WalkerRadarHud {
     private static final int RING_COLOR = 0xE64BD67A;
     private static final int GRID_COLOR = 0x704BD67A;
     private static final int SECTOR_COLOR = 0xA64BD67A;
-    private static final int OBSERVED_DOT_COLOR = 0xFFFF4545;
-    private static final int PREDICTED_DOT_COLOR = 0x99FF7A7A;
     private static final float CORNER_LABEL_SCALE = 0.62F;
     private static final int PROJECTILE_LINE_LENGTH = 6;
 
@@ -140,11 +139,17 @@ public final class WalkerRadarHud {
     @Nullable
     public static Integer primaryId() { return state.primaryId(); }
 
-    public static boolean isFriendly(int id) { return state.friendlyIds().contains(id); }
+    public static IffRelation relation(int id) {
+        return state.relations().getOrDefault(id, IffRelation.EXCLUDED);
+    }
 
-    public static boolean isFriendly(Entity entity) {
-        var pilot = Minecraft.getInstance().player;
-        return pilot != null && MissileTargets.friendly(entity, pilot, state.allowFriendlyTargets());
+    static int color(IffRelation relation) {
+        return switch (relation) {
+            case HOSTILE -> MissileTargetHud.GREEN;
+            case NEUTRAL -> 0xFFFFD744;
+            case FRIENDLY -> 0xFF459AFF;
+            case EXCLUDED -> 0;
+        };
     }
 
     public static List<MissileLock> missileLocks() { return state.locks(); }
@@ -244,10 +249,11 @@ public final class WalkerRadarHud {
             }
             int px = (int) Math.round(cx + rotatedRight * radius);
             int py = (int) Math.round(cy - rotatedForward * radius);
+            int color = color(contact.relation());
             if (contact.observed()) {
-                graphics.fill(px - 1, py - 1, px + 2, py + 2, OBSERVED_DOT_COLOR);
+                graphics.fill(px - 1, py - 1, px + 2, py + 2, color);
             } else {
-                graphics.fill(px, py, px + 2, py + 2, PREDICTED_DOT_COLOR);
+                graphics.fill(px, py, px + 2, py + 2, (color & 0xFFFFFF) | 0x99000000);
             }
         }
     }

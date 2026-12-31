@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "BRB",
+    "TCT",
+    "BKB"
+  ],
+  "key": {
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "R": {
+      "item": "create:redstone_link"
+    },
+    "T": {
+      "item": "minecraft:target"
+    },
+    "C": {
+      "item": "create:brass_casing"
+    },
+    "K": {
+      "item": "let_it_walk:klaxium_sheet"
+    }
+  },
+  "result": {
+    "id": "letitwalk_combat_walkers:autonomous_fire_control_computer",
+    "count": 1
+  }
+}

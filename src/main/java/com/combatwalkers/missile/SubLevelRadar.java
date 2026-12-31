@@ -1,9 +1,9 @@
 package com.combatwalkers.missile;
 
-import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.WalkerBodyFilter;
-import com.combatwalkers.firecontrol.policy.ActiveCombatWalkerPilotResolver;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
+import com.combatwalkers.iff.IffRelation;
+import com.combatwalkers.iff.IffService;
 import com.combatwalkers.missile.SubLevelGroups.Group;
 import com.combatwalkers.network.PilotAuthority;
 import com.mojang.logging.LogUtils;
@@ -13,7 +13,6 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
-import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ClipContext;
@@ -39,11 +38,9 @@ final class SubLevelRadar {
     private static final Logger LOGGER = LogUtils.getLogger();
     private UUID lastLogPilot;
     private long lastLogTick;
-    private enum Identification { EXCLUDED, FRIENDLY, ENGAGEABLE }
-    private record Echo(Group group, SubLevelContact center, boolean nearCone) {}
+    private record Echo(Group group, SubLevelContact center, boolean nearCone, IffRelation relation) {}
     private final Map<Integer, SubLevelContact> surfaces = new HashMap<>();
     private final Map<Integer, Echo> echoes = new HashMap<>();
-    private final Set<Integer> friendly = new HashSet<>();
     private @Nullable List<SubLevelContact> hud;
     private Set<UUID> own = Set.of();
     private int nextId = -1;
@@ -52,20 +49,25 @@ final class SubLevelRadar {
         hud = null;
         surfaces.clear();
         echoes.clear();
-        friendly.clear();
         own = Set.of();
     }
 
     boolean canAcquire(int id) {
         Echo echo = echoes.get(id);
-        return echo != null && echo.nearCone() && !friendly.contains(id);
+        return echo != null && echo.nearCone() && echo.relation().canLock();
     }
 
-    boolean hasContact(int id) {
-        return echoes.containsKey(id) && !friendly.contains(id);
+    IffRelation relation(int id) {
+        Echo echo = echoes.get(id);
+        return echo == null ? IffRelation.EXCLUDED : echo.relation();
     }
 
-    Set<Integer> friendlyIds() { return Collections.unmodifiableSet(friendly); }
+    boolean stillLockable(int id, ServerLevel level, WalkerCoreBlockEntity core) {
+        Echo echo = echoes.get(id);
+        if (echo == null || !echo.relation().canLock()) return false;
+        UUID member = surfaces.getOrDefault(id, echo.center()).member();
+        return IffService.relation(level, core.getBlockPos(), member).canLock();
+    }
 
     List<SubLevelContact> contacts(List<Integer> ids) {
         if (hud == null) {
@@ -109,12 +111,11 @@ final class SubLevelRadar {
         Map<UUID, Integer> previous = new HashMap<>();
         echoes.forEach((id, echo) -> previous.put(surfaces.getOrDefault(id, echo.center()).member(), id));
         echoes.clear();
-        friendly.clear();
         var index = SubLevelGroups.scan(level, container);
         updateOwn(core, index);
         Vec3 eye = pilot.getEyePosition();
         Vec3 look = pilot.getViewVector(1);
-        int ownGroups = 0, noCenterGroups = 0, excludedGroups = 0;
+        int ownGroups = 0, noCenterGroups = 0, excludedGroups = 0, friendlyCount = 0;
         int missingMembers = 0, untrackedMembers = 0, noLocalCenter = 0, viewFiltered = 0;
         UUID sample = null;
         // Share only the topology. Check live tracking on each member as we choose the contact.
@@ -176,15 +177,15 @@ final class SubLevelRadar {
                 noCenterGroups++;
                 continue;
             }
-            Identification iff = identify(group, core, pilot, policy);
-            if (iff == Identification.EXCLUDED) {
+            IffRelation iff = IffService.relation(level, core.getBlockPos(), center.member());
+            if (iff == IffRelation.EXCLUDED) {
                 excludedGroups++;
                 continue;
             }
-            if (iff == Identification.FRIENDLY) friendly.add(id);
+            if (iff == IffRelation.FRIENDLY) friendlyCount++;
             if (retained == null) nextId--;
             if (surface != null && !surface.member().equals(center.member())) surfaces.remove(id);
-            echoes.put(id, new Echo(group, center, nearCone));
+            echoes.put(id, new Echo(group, center, nearCone, iff));
             points.put(id, point);
             if (sample == null) sample = center.member();
         }
@@ -195,14 +196,14 @@ final class SubLevelRadar {
                             + "iffExcludedGroups={} allowCombatWalkers={} friendly={} output={} sample={}",
                     pilot.getGameProfile().getName(), tick, index.groups().size(), index.byMember().size(),
                     ownGroups, missingMembers, untrackedMembers, noLocalCenter, viewFiltered, noCenterGroups,
-                    excludedGroups, policy.allowsCombatWalkers(), friendly.size(), echoes.size(), sample);
+                    excludedGroups, policy.allowsCombatWalkers(), friendlyCount, echoes.size(), sample);
         }
     }
 
     /** Mark from the driver's eye, even when looking away from the hull or beyond lock range. */
     boolean mark(int id, ServerPlayer pilot, WalkerCoreBlockEntity core, EngagementPolicy policy) {
         Echo echo = echoes.get(id);
-        if (echo == null || friendly.contains(id)) return false;
+        if (echo == null || !echo.relation().canLock()) return false;
         var container = SubLevelContainer.getContainer(pilot.serverLevel());
         if (container == null) return false;
         // The pilot may have clicked between sweeps. Reject stale split/merge IDs until
@@ -212,7 +213,7 @@ final class SubLevelRadar {
         if (!echo.group().equals(current)) return false;
         updateOwn(core, index);
         if (!Collections.disjoint(own, current.members())
-                || identify(current, core, pilot, policy) != Identification.ENGAGEABLE) return false;
+                || !stillLockable(id, pilot.serverLevel(), core)) return false;
         Vec3 eye = pilot.getEyePosition();
         Vec3 look = pilot.getViewVector(1);
         double depth = 0;
@@ -241,12 +242,12 @@ final class SubLevelRadar {
     MissileTarget resolve(int id, ServerPlayer pilot, WalkerCoreBlockEntity core, EngagementPolicy policy,
                           MissileTargets.LockCone cone) {
         Echo echo = echoes.get(id);
-        if (echo == null || friendly.contains(id)
-                || identify(echo.group(), core, pilot, policy) != Identification.ENGAGEABLE) return null;
+        if (!stillLockable(id, pilot.serverLevel(), core)) return null;
         var container = SubLevelContainer.getContainer(pilot.serverLevel());
         if (container == null) return null;
         SubLevelContact contact = locate(echo.group(), id, surfaces.get(id), pilot, cone, container);
-        if (contact == null || !(container.getSubLevel(contact.member()) instanceof ServerSubLevel body)) return null;
+        if (contact == null || !(container.getSubLevel(contact.member()) instanceof ServerSubLevel body)
+                || !IffService.relation(pilot.serverLevel(), core.getBlockPos(), contact.member()).canLock()) return null;
         if (surfaces.put(id, contact) != contact) hud = null;
         return MissileTarget.subLevel(body, contact.localPoint());
     }
@@ -254,30 +255,6 @@ final class SubLevelRadar {
     private static boolean tracked(ServerSubLevel body, ServerPlayer pilot) {
         // Sable's SubLevelTrackingSystem stores the player's GameProfile ID.
         return !body.isRemoved() && body.getTrackingPlayers().contains(pilot.getGameProfile().getId());
-    }
-
-    private static Identification identify(Group group, WalkerCoreBlockEntity core, ServerPlayer pilot,
-                                           EngagementPolicy policy) {
-        ServerLevel level = pilot.serverLevel();
-        boolean allied = false;
-        boolean combatWalker = false;
-        for (BlockPos pos : group.cores()) {
-            WalkerCoreBlockEntity other = WalkerCoreBlockEntity.at(level, pos);
-            if (other == null || other.isRemoved() || other.walkerId().equals(core.walkerId())) return Identification.EXCLUDED;
-            if (other instanceof CombatWalkerAccess access && access.isCombatWalker()) {
-                var state = access.getCombatWalkerState();
-                if (state == null || state.isDestroyed()) {
-                    return Identification.EXCLUDED;
-                }
-                combatWalker = true;
-            }
-            if (pilot.getTeam() != null && !allied) {
-                var otherPilot = ActiveCombatWalkerPilotResolver.findActivePilot(level, other.walkerId());
-                allied = otherPilot != null && pilot.isAlliedTo(otherPilot);
-            }
-        }
-        if (allied) return Identification.FRIENDLY;
-        return combatWalker && !policy.allowsCombatWalkers() ? Identification.EXCLUDED : Identification.ENGAGEABLE;
     }
 
     @Nullable

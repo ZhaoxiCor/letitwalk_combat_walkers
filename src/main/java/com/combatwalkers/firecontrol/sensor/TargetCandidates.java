@@ -1,6 +1,8 @@
 package com.combatwalkers.firecontrol.sensor;
 
+import com.combatwalkers.config.CombatWalkersConfig;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
+import com.combatwalkers.iff.IffRelation;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -24,7 +26,7 @@ public final class TargetCandidates {
     private final WalkerCoreBlockEntity core;
     private final EngagementPolicy policy;
     private List<TargetObservation> raw = List.of();
-    private Map<UUID, PilotView> views;
+    private Map<UUID, List<TargetObservation>> views;
     private @Nullable AABB observationBounds;
     private @Nullable AABB missileBounds;
     private List<Entity> missiles = List.of();
@@ -58,45 +60,43 @@ public final class TargetCandidates {
         if (observationBounds != null) raw = new ArrayList<>();
         if (missileBounds != null) {
             AABB union = observationBounds == null ? missileBounds : missileBounds.minmax(observationBounds);
-            // Keep the union list. The missile cone checks actual centers, so entities
-            // outside the missile search window cannot be acquired.
-            missiles = level.getEntities((Entity) null, union,
-                    entity -> entity instanceof LivingEntity || missileBounds.intersects(entity.getBoundingBox()));
+            missiles = level.getEntities((Entity) null, union, entity -> entity instanceof LivingEntity);
             if (observationBounds != null) {
                 AssistTargetSensor.collectRaw(level, core, observationBounds, missiles, raw, policy);
             }
         } else if (observationBounds != null) {
             AssistTargetSensor.collectRaw(level, core, observationBounds,
-                    level.getEntitiesOfClass(LivingEntity.class, observationBounds), raw, policy);
+                    CombatWalkersConfig.IFF_LOCK_MOBS.get()
+                            ? level.getEntitiesOfClass(LivingEntity.class, observationBounds)
+                            : level.players(), raw, policy);
         }
     }
 
     /** Mutable copy, uncapped and in source order. Each consumer retains its own range and ranking. */
     public List<TargetObservation> observations(Vec3 origin, double range, @Nullable UUID pilotId) {
-        AABB window = new AABB(origin, origin).inflate(range);
-        List<TargetObservation> result = new ArrayList<>();
-        for (TargetObservation observation : view(pilotId).allowed()) {
-            if (window.intersects(observation.bounds())) result.add(observation);
-        }
+        List<TargetObservation> result = radarContacts(origin, range, pilotId);
+        result.removeIf(contact -> !contact.relation().canLock());
         return result;
     }
 
-    @Nullable
-    String pilotTeam(@Nullable UUID pilotId) {
-        return view(pilotId).team();
-    }
-
-    private PilotView view(@Nullable UUID pilotId) {
+    /** Friendly contacts remain visible on the scope, but are never supplied to aim assist. */
+    List<TargetObservation> radarContacts(Vec3 origin, double range, @Nullable UUID pilotId) {
+        AABB window = new AABB(origin, origin).inflate(range);
         collect();
         if (views == null) views = new HashMap<>();
-        return views.computeIfAbsent(pilotId, id -> {
-            String team = EngagementPolicy.pilotTeam(level, id);
-            List<TargetObservation> allowed = new ArrayList<>();
+        List<TargetObservation> contacts = views.computeIfAbsent(pilotId, id -> {
+            List<TargetObservation> visible = new ArrayList<>();
             for (TargetObservation observation : raw) {
-                if (policy.isEngageable(level, core, id, team, observation.key())) allowed.add(observation);
+                IffRelation relation = policy.identify(level, core, id, observation.key());
+                if (relation != IffRelation.EXCLUDED) visible.add(observation.identifiedAs(relation));
             }
-            return new PilotView(team, allowed);
+            return visible;
         });
+        List<TargetObservation> result = new ArrayList<>();
+        for (TargetObservation observation : contacts) {
+            if (window.intersects(observation.bounds())) result.add(observation);
+        }
+        return result;
     }
 
     /** Missile-specific pilot exclusion, cone and eligibility checks belong to the tracker. */
@@ -105,5 +105,4 @@ public final class TargetCandidates {
         return missiles;
     }
 
-    private record PilotView(@Nullable String team, List<TargetObservation> allowed) {}
 }

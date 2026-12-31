@@ -1,6 +1,7 @@
 package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
+import com.combatwalkers.iff.IffRelation;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
@@ -34,7 +35,9 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             LOCKS = 32, CHANGES = 64, FLAGS_KNOWN = RESET | CONFIG | SWEEP | PRIMARY | HAS_ID | LOCKS | CHANGES;
     private static final int CONFIG_ALLOW_FRIENDLY = 1, CONFIG_SCOPE = 2, CONFIG_MISSILE_RADAR = 4,
             CONFIG_KNOWN = CONFIG_ALLOW_FRIENDLY | CONFIG_SCOPE | CONFIG_MISSILE_RADAR;
-    private static final int REMOVE = 1, FRIENDLY = 2, MEMBER = 4, POINT = 8;
+    private static final int RELATION_MASK = 3, MEMBER = 4, POINT = 8;
+    private static final IffRelation[] RELATIONS = IffRelation.values();
+    private static final int MAX_CONTACTS = 2 * MissileTracker.MAX_TARGETS;
     private static final int OBSERVED = 128, LOADED = 128;
     private static final AssistTargetKind[] KINDS = AssistTargetKind.values();
 
@@ -64,15 +67,17 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         }
     }
 
-    /** An omitted member retains the previous UUID. An omitted point selects the live plot center. */
-    public record Change(int id, boolean remove, boolean friendly, @Nullable UUID member, @Nullable Vec3 point) {
+    /** Negative IDs identify Sable bodies. Vanilla entity changes carry only an ID and IFF. */
+    public record Change(int id, IffRelation relation, @Nullable UUID member, @Nullable Vec3 point) {
         public Change {
-            if (id >= 0 || remove && (friendly || member != null || point != null)
+            if (relation == null || (id >= 0 || relation == IffRelation.EXCLUDED) && (member != null || point != null)
                     || point != null && (!Double.isFinite(point.x) || !Double.isFinite(point.y)
                     || !Double.isFinite(point.z))) {
-                throw new IllegalArgumentException("Invalid radar member change");
+                throw new IllegalArgumentException("Invalid radar contact change");
             }
         }
+
+        public boolean remove() { return relation == IffRelation.EXCLUDED; }
     }
 
     public RadarHudUpdate {
@@ -88,18 +93,18 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             if (locks.size() > MissileTracker.MAX_TARGETS) throw new IllegalArgumentException("Too many locks");
             locks = List.copyOf(locks);
         }
-        if (changes.size() > 2 * MissileTracker.MAX_TARGETS) throw new IllegalArgumentException("Too many changes");
+        if (changes.size() > 2 * MAX_CONTACTS) throw new IllegalArgumentException("Too many changes");
         changes = List.copyOf(changes);
         if (!changes.isEmpty()) {
             var ids = new HashSet<Integer>();
             int removed = 0;
             for (Change change : changes) {
-                if (!ids.add(change.id()) || reset && change.member() == null) {
+                if (!ids.add(change.id()) || reset && (change.remove() || change.id() < 0 && change.member() == null)) {
                     throw new IllegalArgumentException("Duplicate id or missing reset member");
                 }
                 if (change.remove()) removed++;
             }
-            if (removed > MissileTracker.MAX_TARGETS || changes.size() - removed > MissileTracker.MAX_TARGETS) {
+            if (removed > MAX_CONTACTS || changes.size() - removed > MAX_CONTACTS) {
                 throw new IllegalArgumentException("Too many radar removals or updates");
             }
         }
@@ -110,7 +115,7 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); i++) {
             RadarHudContact x = a.get(i), y = b.get(i);
-            if (x.kind() != y.kind() || x.observed() != y.observed()
+            if (x.kind() != y.kind() || x.observed() != y.observed() || x.relation() != y.relation()
                     || quantize(x.right()) != quantize(y.right())
                     || quantize(x.forward()) != quantize(y.forward())) return false;
         }
@@ -139,7 +144,7 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         if (sweep != null) {
             buf.writeFloat(sweep.frameYaw).writeByte(sweep.contacts.size());
             for (RadarHudContact contact : sweep.contacts) {
-                buf.writeByte(contact.kind().ordinal() | (contact.observed() ? OBSERVED : 0));
+                buf.writeByte(contact.kind().ordinal() | (contact.relation().ordinal() << 5) | (contact.observed() ? OBSERVED : 0));
                 buf.writeByte(quantize(contact.right()));
                 buf.writeByte(quantize(contact.forward()));
             }
@@ -156,7 +161,7 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             VarInt.write(buf, update.changes.size());
             for (Change change : update.changes) {
                 writeId(buf, change.id);
-                buf.writeByte((change.remove ? REMOVE : 0) | (change.friendly ? FRIENDLY : 0)
+                buf.writeByte(change.relation().ordinal()
                         | (change.member != null ? MEMBER : 0) | (change.point != null ? POINT : 0));
                 if (change.member != null) {
                     buf.writeLong(change.member.getMostSignificantBits()).writeLong(change.member.getLeastSignificantBits());
@@ -199,16 +204,16 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             }
             List<Change> changes = List.of();
             if ((flags & CHANGES) != 0) {
-                int count = readCount(buf, 2 * MissileTracker.MAX_TARGETS);
+                int count = readCount(buf, 2 * MAX_CONTACTS);
                 changes = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
                     int id = readId(buf), mask = buf.readUnsignedByte();
-                    if ((mask & ~(REMOVE | FRIENDLY | MEMBER | POINT)) != 0) {
+                    if ((mask & ~(RELATION_MASK | MEMBER | POINT)) != 0) {
                         throw new DecoderException("Unknown radar change flags");
                     }
                     UUID member = (mask & MEMBER) == 0 ? null : new UUID(buf.readLong(), buf.readLong());
                     Vec3 point = (mask & POINT) == 0 ? null : new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
-                    changes.add(new Change(id, (mask & REMOVE) != 0, (mask & FRIENDLY) != 0, member, point));
+                    changes.add(new Change(id, RELATIONS[mask & RELATION_MASK], member, point));
                 }
             }
             return new RadarHudUpdate(generation, sequence, (flags & RESET) != 0, config, sweep,
@@ -227,10 +232,10 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         if (count > RadarCapability.DEFAULT_MAX_TRACKS) throw new DecoderException("Too many radar contacts");
         var contacts = new ArrayList<RadarHudContact>(count);
         for (int i = 0; i < count; i++) {
-            int packed = buf.readUnsignedByte(), kind = packed & ~OBSERVED;
+            int packed = buf.readUnsignedByte(), kind = packed & 31;
             if (kind >= KINDS.length) throw new DecoderException("Unknown radar target kind");
             contacts.add(new RadarHudContact(KINDS[kind], buf.readByte() / 127.0F,
-                    buf.readByte() / 127.0F, (packed & OBSERVED) != 0));
+                    buf.readByte() / 127.0F, (packed & OBSERVED) != 0, RELATIONS[(packed >>> 5) & RELATION_MASK]));
         }
         return new Sweep(yaw, contacts);
     }

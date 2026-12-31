@@ -37,7 +37,12 @@ public final class CbcSelfOcclusion {
      */
     public static boolean straightRayHitsOwnBody(ServerLevel level, WalkerCoreBlockEntity core, CbcMuzzlePose pose,
                                                  Vec3 direction, double distance) {
-        if (level == null || core == null || pose == null || direction == null
+        return core != null && straightRayHitsBody(level, WalkerBodyFilter.subLevelIds(core), pose, direction, distance);
+    }
+
+    static boolean straightRayHitsBody(ServerLevel level, Set<UUID> own, CbcMuzzlePose pose,
+                                       Vec3 direction, double distance) {
+        if (level == null || pose == null || direction == null
                 || !finite(direction) || !Double.isFinite(distance) || distance <= 0.0D) {
             return false;
         }
@@ -49,7 +54,6 @@ public final class CbcSelfOcclusion {
         if (distance <= MUZZLE_CLEARANCE + 1.0E-6D) {
             return false;
         }
-        Set<UUID> own = WalkerBodyFilter.subLevelIds(core);
         if (own.isEmpty()) {
             return false;
         }
@@ -74,7 +78,14 @@ public final class CbcSelfOcclusion {
     public static boolean curvedTrajectoryHitsOwnBody(ServerLevel level, WalkerCoreBlockEntity core, CbcMuzzlePose pose,
                                                       Vec3 direction, double speed, BallisticSolver.Profile profile,
                                                       int maxTicks, double stopAfterDistance) {
-        if (level == null || core == null || pose == null || direction == null || profile == null
+        return core != null && curvedTrajectoryHitsBody(level, WalkerBodyFilter.subLevelIds(core), pose, direction,
+                speed, profile, maxTicks, stopAfterDistance);
+    }
+
+    static boolean curvedTrajectoryHitsBody(ServerLevel level, Set<UUID> own, CbcMuzzlePose pose,
+                                             Vec3 direction, double speed, BallisticSolver.Profile profile,
+                                             int maxTicks, double stopAfterDistance) {
+        if (level == null || pose == null || direction == null || profile == null
                 || !finite(direction) || !Double.isFinite(speed) || speed <= MIN_SPEED || maxTicks <= 0
                 || Double.isNaN(stopAfterDistance)
                 || stopAfterDistance <= MUZZLE_CLEARANCE + 1.0E-6D) {
@@ -93,7 +104,6 @@ public final class CbcSelfOcclusion {
         Vec3 initialVelocity = unit.scale(speed);
         List<BallisticPath.Segment> path = BallisticPath.simulate(start, initialVelocity,
                 profile.gravity(), profile.dragPerTick(), maxTicks);
-        Set<UUID> own = WalkerBodyFilter.subLevelIds(core);
         if (own.isEmpty()) {
             return false;
         }

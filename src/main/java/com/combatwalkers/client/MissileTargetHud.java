@@ -1,6 +1,7 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.content.WalkerBodyFilter;
+import com.combatwalkers.iff.IffRelation;
 import com.combatwalkers.missile.MissileLock;
 import com.combatwalkers.missile.MissileSettings;
 import com.combatwalkers.missile.MissileTargets;
@@ -36,7 +37,6 @@ public final class MissileTargetHud {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static long lastRadarLog = Long.MIN_VALUE;
     static final int GREEN = 0xFF45FF65;
-    private static final int BLUE = 0xFF459AFF;
     static final int RED = 0xFFFF4242;
     private static final float FRAME_SCALE = 0.60F;
     private static final int HALF_SIDE = 9;
@@ -99,7 +99,7 @@ public final class MissileTargetHud {
         var player = Minecraft.getInstance().player;
         if (player == null) return;
         if (!WalkerRadarHud.missileRadarActive() || markedId == null || markedId.equals(WalkerRadarHud.primaryId())
-                || WalkerRadarHud.isFriendly(markedId)
+                || !WalkerRadarHud.relation(markedId).canLock()
                 || WalkerRadarHud.missileLocks().stream().anyMatch(lock -> lock.entityId() == markedId && lock.locked())) {
             player.displayClientMessage(Component.translatable("message.letitwalk_combat_walkers.missile.no_target"), true);
             return;
@@ -125,7 +125,8 @@ public final class MissileTargetHud {
         Square primaryBox = null;
         Candidate nearest = null;
         for (Entity entity : mc.level.entitiesForRendering()) {
-            if (entity == mc.player || entity == mc.player.getVehicle() || entity.isRemoved()
+            IffRelation relation = WalkerRadarHud.relation(entity.getId());
+            if (relation == IffRelation.EXCLUDED || entity == mc.player || entity == mc.player.getVehicle() || entity.isRemoved()
                     || !entity.isAlive() || entity.isSpectator() || entity.isInvisibleTo(mc.player)
                     || MissileTargets.blacklisted(entity)) continue;
             Vec3 worldPoint = entity.getBoundingBox().getCenter()
@@ -137,7 +138,7 @@ public final class MissileTargetHud {
             if (primary) primaryBox = box;
             boolean occluded = isOccluded(mc, entity.getUUID(), eye, worldPoint, null, ignoreWalker,
                     primary || box.nearReticle() || LOCKS.containsKey(entity.getId()));
-            nearest = drawTarget(graphics, entity.getId(), box, primary, WalkerRadarHud.isFriendly(entity), occluded,
+            nearest = drawTarget(graphics, entity.getId(), box, primary, relation, occluded,
                     now, partialTick, width, height, nearest);
         }
         var container = SubLevelContainer.getContainer(mc.level);
@@ -148,6 +149,8 @@ public final class MissileTargetHud {
         Vec3 firstWorld = null;
         if (container != null) {
             for (SubLevelContact contact : contacts) {
+                IffRelation relation = WalkerRadarHud.relation(contact.id());
+                if (relation == IffRelation.EXCLUDED) continue;
                 SubLevel sub = container.getSubLevel(contact.member());
                 if (!(sub instanceof ClientSubLevel clientSub)) {
                     missing++;
@@ -184,7 +187,7 @@ public final class MissileTargetHud {
                         ? worldPoint : pose.transformPosition(localCenter);
                 boolean occluded = isOccluded(mc, contact.member(), eye, center, clientSub, ignoreWalker,
                         primary || box.nearReticle() || LOCKS.containsKey(contact.id()));
-                nearest = drawTarget(graphics, contact.id(), box, primary, WalkerRadarHud.isFriendly(contact.id()), occluded,
+                nearest = drawTarget(graphics, contact.id(), box, primary, relation, occluded,
                         now, partialTick, width, height, nearest);
                 drawn++;
                 if (occluded) dashed++;
@@ -202,13 +205,12 @@ public final class MissileTargetHud {
                     firstWorld == null ? null : eye.distanceTo(firstWorld));
         }
         if (primaryPoint != null) {
+            int color = WalkerRadarHud.color(WalkerRadarHud.relation(primaryId));
             Component distance = Component.translatable("hud.letitwalk_combat_walkers.radar.range",
                     WalkerRadarHud.formatRange(eye.distanceTo(primaryPoint)));
             if (!MissileTargets.inViewCone(eye, mc.player.getViewVector(partialTick), primaryPoint)) {
-                drawBearing(graphics, primaryPoint, width, height, distance);
+                drawBearing(graphics, primaryPoint, width, height, distance, color);
             } else if (primaryBox != null) {
-                LockAnimation animation = LOCKS.get(primaryId);
-                int color = animation != null && animation.lock().locked() ? RED : GREEN;
                 double gap = FRAME_HALF_SIZE + 3;
                 double textWidth = mc.font.width(distance) * DISTANCE_SCALE;
                 double x = primaryBox.x() + gap;
@@ -220,20 +222,20 @@ public final class MissileTargetHud {
             markedId = nearest.id();
             int x = Math.clamp(Math.round(nearest.box().x() + FRAME_HALF_SIZE) + 2, 3, width - 4);
             int y = Math.clamp(Math.round(nearest.box().y() - FRAME_HALF_SIZE) - 2, 3, height - 4);
-            drawStroke(graphics, x - 2, y + 2, x + 2, y - 2);
+            drawStroke(graphics, x - 2, y + 2, x + 2, y - 2, WalkerRadarHud.color(WalkerRadarHud.relation(markedId)));
         }
     }
 
-    private static void drawBearing(GuiGraphics graphics, Vec3 point, int width, int height, Component distance) {
+    private static void drawBearing(GuiGraphics graphics, Vec3 point, int width, int height, Component distance, int color) {
         double angle = CombatWalkerPilotHud.targetBearing(point.x, point.y, point.z, width, height);
         if (!Double.isFinite(angle)) return;
         var pose = graphics.pose();
         pose.pushPose();
         pose.translate(width * 0.5, height * 0.5, 0);
         pose.mulPose(Axis.ZP.rotation((float) angle));
-        drawStroke(graphics, 16, -2, ARROW_TIP, 0);
-        drawStroke(graphics, 16, 2, ARROW_TIP, 0);
-        drawStroke(graphics, 16, -2, 16, 2);
+        drawStroke(graphics, 16, -2, ARROW_TIP, 0, color);
+        drawStroke(graphics, 16, 2, ARROW_TIP, 0, color);
+        drawStroke(graphics, 16, -2, 16, 2, color);
         pose.popPose();
 
         // Anchor the horizontal readout at the tip, clear of the arrow at every bearing.
@@ -242,7 +244,7 @@ public final class MissileTargetHud {
         double halfHeight = font.lineHeight * DISTANCE_SCALE * 0.5;
         double x = width * 0.5 + Math.cos(angle) * (ARROW_TIP + 2 + halfWidth) - halfWidth;
         double y = height * 0.5 + Math.sin(angle) * (ARROW_TIP + 2 + halfHeight);
-        drawDistance(graphics, distance, x, y, GREEN);
+        drawDistance(graphics, distance, x, y, color);
     }
 
     private static void drawDistance(GuiGraphics graphics, Component text, double x, double centerY, int color) {
@@ -257,36 +259,36 @@ public final class MissileTargetHud {
         pose.popPose();
     }
 
-    private static void drawStroke(GuiGraphics graphics, double x, double y, double endX, double endY) {
+    private static void drawStroke(GuiGraphics graphics, double x, double y, double endX, double endY, int color) {
         var pose = graphics.pose();
         pose.pushPose();
         pose.translate(x, y, 0);
         pose.mulPose(Axis.ZP.rotation((float) Math.atan2(endY - y, endX - x)));
         pose.translate(0, -0.5, 0);
         pose.scale((float) Math.hypot(endX - x, endY - y), 1, 1);
-        graphics.fill(0, 0, 1, 1, GREEN);
+        graphics.fill(0, 0, 1, 1, color);
         pose.popPose();
     }
 
     @Nullable
     private static Candidate drawTarget(GuiGraphics graphics, int id, Square box,
-                                        boolean primary, boolean friendly, boolean occluded,
+                                        boolean primary, IffRelation relation, boolean occluded,
                                         long now, float partialTick,
                                         int width, int height, @Nullable Candidate best) {
         LockAnimation animation = LOCKS.get(id);
         boolean locked = animation != null && animation.lock().locked();
-        int color = friendly ? BLUE : locked ? RED : GREEN;
+        int color = WalkerRadarHud.color(relation);
         drawFrame(graphics, box.x(), box.y(), color, HALF_SIDE, false, occluded);
         if (primary) {
             drawFrame(graphics, box.x(), box.y(), color, HALF_SIDE - INNER_FRAME_INSET, false, occluded);
         }
         double dx = box.x() - width * 0.5, dy = box.y() - height * 0.5;
-        if (!friendly && animation != null) {
+        if (relation.canLock() && animation != null) {
             double t = animation.ticks(now, partialTick) / MissileLock.LOCK_TICKS;
             drawFrame(graphics, width * 0.5 + dx * t, height * 0.5 + dy * t,
-                    color, HALF_SIDE, true, locked && !animation.lock().loaded());
+                    locked ? RED : color, HALF_SIDE, true, locked && !animation.lock().loaded());
         }
-        if (occluded || primary || friendly || locked) return best;
+        if (occluded || primary || !relation.canLock() || locked) return best;
         double distanceSq = dx * dx + dy * dy;
         if (best == null || distanceSq < best.screenDistanceSq()
                 || (distanceSq == best.screenDistanceSq() && id < best.id())) {

@@ -1,7 +1,6 @@
 package com.combatwalkers.firecontrol.sensor;
 
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
-import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.server.level.ServerLevel;
@@ -14,7 +13,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -41,15 +39,12 @@ public final class RadarSensor {
             pool = new TargetCandidates(level, core, policy);
             pool.include(frame.origin(), capability.range());
         }
-        List<TargetObservation> candidates = pool.observations(frame.origin(), capability.range(), pilotId);
-        boolean differentTeam = !Objects.equals(ownTeam, pool.pilotTeam(pilotId));
-        // Only walkers have extra autonomous IFF unless the caller overrides the pilot's team.
-        candidates.removeIf(observation -> !capability.inEnvelope(frame.origin(), frame.forward(), observation.center())
-                || ((differentTeam || observation.key().kind() == AssistTargetKind.COMBAT_WALKER)
-                && !policy.isEngageableForAutonomous(level, core, pilotId, ownTeam, observation.key())));
+        List<TargetObservation> candidates = pool.radarContacts(frame.origin(), capability.range(), pilotId);
+        candidates.removeIf(observation -> !capability.inEnvelope(frame.origin(), frame.forward(), observation.center()));
+        // Keep information-only friendly dots from displacing all valid firing solutions.
         candidates.sort(Comparator
-                .comparingDouble((TargetObservation observation) ->
-                        observation.center().distanceToSqr(frame.origin()))
+                .comparing((TargetObservation observation) -> !observation.relation().canLock())
+                .thenComparingDouble(observation -> observation.center().distanceToSqr(frame.origin()))
                 .thenComparing(observation -> observation.key().kind())
                 .thenComparing(observation -> observation.key().id()));
         Map<AssistTargetKey, TargetObservation> observations = new LinkedHashMap<>();
@@ -77,7 +72,7 @@ public final class RadarSensor {
                 }
                 return null;
             }
-            case COMBAT_WALKER, SABLELIFE -> {
+            case COMBAT_WALKER, SABLELIFE, SABLE -> {
                 return fallback;
             }
         }

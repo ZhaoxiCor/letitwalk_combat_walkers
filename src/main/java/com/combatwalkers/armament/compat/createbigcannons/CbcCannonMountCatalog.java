@@ -16,8 +16,11 @@ import rbasamoyai.createbigcannons.munitions.autocannon.AutocannonAmmoItem;
 import rbasamoyai.createbigcannons.munitions.big_cannon.ProjectileBlock;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -79,8 +82,22 @@ public final class CbcCannonMountCatalog {
                 positions.add(entry.proxyPos());
             }
         }
-        var mounts = CbcCannonMountStationFactory.boundMounts(level, positions);
-        List<CannonMountInfo> result = new ArrayList<>(mounts.size());
+        return List.copyOf(listBound(level, positions, state).values());
+    }
+
+    /**
+     * Live assembled mounts in the same order as the walker menu, keyed by
+     * their actual proxy positions. The autonomous controller supplies its own
+     * filters and trigger settings independently of the pilot's weapon state.
+     */
+    public static Map<BlockPos, CannonMountInfo> listBound(ServerLevel level, Iterable<BlockPos> proxyPositions) {
+        return listBound(level, proxyPositions, null);
+    }
+
+    private static Map<BlockPos, CannonMountInfo> listBound(ServerLevel level, Iterable<BlockPos> proxyPositions,
+                                                            @Nullable WalkerWeaponState state) {
+        var mounts = CbcCannonMountStationFactory.boundMounts(level, proxyPositions);
+        Map<BlockPos, CannonMountInfo> result = new LinkedHashMap<>();
         for (int order = 0; order < mounts.size(); order++) {
             var mount = mounts.get(order);
             BlockPos pos = mount.block().getBlockPos();
@@ -91,11 +108,11 @@ public final class CbcCannonMountCatalog {
                     : CbcCannonMountStationFactory.effectiveAimSource(state, pos, family);
             ItemStack filter = state == null ? ItemStack.EMPTY : state.cannonAmmoFilter(pos);
             ItemStack propellantFilter = state == null ? ItemStack.EMPTY : state.cannonPropellantFilter(pos);
-            result.add(new CannonMountInfo(pos, family, head.materialId(), head.barrelLength(),
+            result.put(mount.proxyPos(), new CannonMountInfo(pos, family, head.materialId(), head.barrelLength(),
                     head.chamberCount(), head.muzzleCount(), head.breechCount(), head.recoilSpringCount(),
                     head.breechKind(), head.autoLoadable(), assignment, filter, propellantFilter, aimSource, mount.fixed()));
         }
-        return List.copyOf(result);
+        return Collections.unmodifiableMap(result);
     }
 
     /**

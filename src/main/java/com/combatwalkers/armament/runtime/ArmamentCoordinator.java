@@ -409,6 +409,13 @@ public final class ArmamentCoordinator {
                     equipmentLoad.cpu(), equipmentLoad.powerGrid(),
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
+            // A wireless controller replaces the pilot input, but never the walker's load limit.
+            for (WeaponStation station : mountedStations.values()) {
+                if (station instanceof com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation mount
+                        && mount.proxyPos() != null && reservation.isAdmitted(station.descriptor().id())) {
+                    com.combatwalkers.autonomy.AutonomousFireControl.admit(server, mount.proxyPos(), core.walkerId());
+                }
+            }
             // The optical radar controller gates the circular radar HUD and the
             // autonomous-fire radar system; the missile radar controller gates
             // only the missile lock system. Both are separate equipment slots.
@@ -480,7 +487,6 @@ public final class ArmamentCoordinator {
             var seatedPilot = opticalRadar || missileRadar
                     ? ActiveCombatWalkerPilotResolver.findActivePilot(server, core.walkerId()) : null;
             UUID iffPilotId = seatedPilot != null ? seatedPilot.getUUID() : pilotId;
-            String ownTeam = EngagementPolicy.pilotTeam(server, iffPilotId);
             boolean radarActive = opticalRadar && (seatedPilot != null || !participants.isEmpty());
             boolean sweep = radarActive && (lastScanTick == Long.MIN_VALUE || gameTime < lastScanTick
                     || gameTime - lastScanTick >= radarCapability.scanIntervalTicks());
@@ -521,7 +527,7 @@ public final class ArmamentCoordinator {
                 clearRadarSweep();
             } else if (sweep) {
                 lastScanTick = gameTime;
-                scanRadarTargets(server, core, iffPilotId, ownTeam, gameTime, policy, radarCapability, candidates);
+                scanRadarTargets(server, core, iffPilotId, gameTime, policy, radarCapability, candidates);
             }
             Map<StationId, SharedTrackTable.TrackView> assigned;
             if (participants.isEmpty()) {
@@ -532,7 +538,7 @@ public final class ArmamentCoordinator {
                 assigned = Map.of();
             } else {
                 assigned = allocator.allocate(server, gameTime,
-                        engageableTracks(server, core, iffPilotId, ownTeam, gameTime, policy), participants);
+                        engageableTracks(server, core, iffPilotId, gameTime, policy), participants);
             }
             List<StationFireControlReadout> fireControl = new ArrayList<>();
             List<StationReadout> displayReadouts = new ArrayList<>();
@@ -544,7 +550,7 @@ public final class ArmamentCoordinator {
                         ? assistedAim : directAim;
                 SharedTrackTable.TrackView assignedTrack = assigned.get(descriptor.id());
                 if (assignedTrack != null
-                        && (!policy.isEngageableForAutonomous(server, core, iffPilotId, ownTeam,
+                        && (!policy.isEngageable(server, core, iffPilotId,
                                 assignedTrack.key())
                         || !radarAllows(server, core, assignedTrack.key()))) {
                     assignedTrack = null;
@@ -607,11 +613,11 @@ public final class ArmamentCoordinator {
          */
         private List<SharedTrackTable.TrackView> engageableTracks(ServerLevel server, WalkerCoreBlockEntity core,
                                                                     @Nullable UUID pilotId,
-                                                                    @Nullable String ownTeam, long gameTime,
+                                                                    long gameTime,
                                                                     EngagementPolicy policy) {
             List<SharedTrackTable.TrackView> eligible = new ArrayList<>();
             for (SharedTrackTable.TrackView view : tracks.snapshot(gameTime)) {
-                if (policy.isEngageableForAutonomous(server, core, pilotId, ownTeam, view.key())
+                if (policy.isEngageable(server, core, pilotId, view.key())
                         && radarAllows(server, core, view.key())) {
                     eligible.add(view);
                 }
@@ -692,19 +698,20 @@ public final class ArmamentCoordinator {
          * crosshair-only target outside the radar sector as lost.
          */
         private void scanRadarTargets(ServerLevel server, WalkerCoreBlockEntity core,
-                                      @Nullable UUID pilotId, @Nullable String ownTeam, long gameTime,
+                                      @Nullable UUID pilotId, long gameTime,
                                       EngagementPolicy policy, RadarCapability capability, TargetCandidates candidates) {
-            RadarScan scan = RadarSensor.scan(server, core, capability, pilotId, ownTeam,
+            RadarScan scan = RadarSensor.scan(server, core, capability, pilotId, null,
                     policy, gameTime, candidates);
             for (TargetObservation observation : scan.observations().values()) {
-                tracks.observe(gameTime, observation);
+                if (observation.relation().canLock()) tracks.observe(gameTime, observation);
             }
             radarScan = scan;
-            updateRadarHud(scan);
+            updateRadarHud(scan, server, core, pilotId, policy);
             scanCount++;
         }
 
-        private void updateRadarHud(RadarScan scan) {
+        private void updateRadarHud(RadarScan scan, ServerLevel server, WalkerCoreBlockEntity core,
+                                    @Nullable UUID pilotId, EngagementPolicy policy) {
             long now = scan.gameTime();
             radarKnown.entrySet().removeIf(entry ->
                     now - entry.getValue().lastSeenTick() > SharedTrackTable.LOST_TIMEOUT_TICKS);
@@ -728,6 +735,8 @@ public final class ArmamentCoordinator {
                         continue;
                     }
                     TargetObservation observation = entry.getValue().observation();
+                    // A changed IFF must not linger on the scope as a predicted target.
+                    if (policy.identify(server, core, pilotId, observation.key()) != observation.relation()) continue;
                     if (!scan.capability().inEnvelope(scan.origin(), scan.forward(), observation.center())) {
                         continue;
                     }
@@ -750,7 +759,7 @@ public final class ArmamentCoordinator {
             }
             float right = (float) Math.max(-1.0D, Math.min(1.0D, projection.right()));
             float forward = (float) Math.max(-1.0D, Math.min(1.0D, projection.forward()));
-            return new RadarHudContact(observation.key().kind(), right, forward, observed);
+            return new RadarHudContact(observation.key().kind(), right, forward, observed, observation.relation());
         }
 
         private boolean radarAllows(ServerLevel server, WalkerCoreBlockEntity core, AssistTargetKey key) {

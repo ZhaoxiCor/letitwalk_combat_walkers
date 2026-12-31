@@ -1,6 +1,11 @@
 package com.combatwalkers;
 
 import com.combatwalkers.content.CombatWalkerControllerBlock;
+import com.combatwalkers.autonomy.AutonomousComputerBlock;
+import com.combatwalkers.autonomy.AutonomousComputerBlockEntity;
+import com.combatwalkers.iff.IffControllerBlock;
+import com.combatwalkers.iff.IffControllerBlockEntity;
+import net.minecraft.world.item.BlockItem;
 import com.combatwalkers.content.CombatWalkerControllerItem;
 import com.combatwalkers.content.CombatWalkerControllerMenu;
 import com.combatwalkers.content.CombatWalkerCoreItem;
@@ -138,6 +143,24 @@ public final class ModRegistry {
     public static final DeferredItem<CbcMountProxyItem> CBC_MOUNT_PROXY_ITEM = ITEMS.register(
             "cbc_mount_proxy",
             () -> new CbcMountProxyItem(CBC_MOUNT_PROXY.get(), new Item.Properties()));
+
+    public static final DeferredBlock<IffControllerBlock> IFF_CONTROLLER = BLOCKS.register("iff_controller",
+            () -> new IffControllerBlock(computerProperties()));
+    public static final DeferredItem<BlockItem> IFF_CONTROLLER_ITEM = ITEMS.registerSimpleBlockItem(IFF_CONTROLLER);
+    public static final DeferredBlock<AutonomousComputerBlock> AUTONOMOUS_COMPUTER =
+            BLOCKS.register("autonomous_fire_control_computer", () -> new AutonomousComputerBlock(computerProperties()));
+    public static final DeferredItem<BlockItem> AUTONOMOUS_COMPUTER_ITEM = ITEMS.registerSimpleBlockItem(AUTONOMOUS_COMPUTER);
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<IffControllerBlockEntity>> IFF_CONTROLLER_BE =
+            BLOCK_ENTITIES.register("iff_controller", () -> BlockEntityType.Builder.of(
+                    IffControllerBlockEntity::new, IFF_CONTROLLER.get()).build(null));
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<AutonomousComputerBlockEntity>> AUTONOMOUS_COMPUTER_BE =
+            BLOCK_ENTITIES.register("autonomous_fire_control_computer", () -> BlockEntityType.Builder.of(
+                    AutonomousComputerBlockEntity::new, AUTONOMOUS_COMPUTER.get()).build(null));
+
+    private static BlockBehaviour.Properties computerProperties() {
+        return BlockBehaviour.Properties.of().mapColor(MapColor.METAL).strength(2.5F, 6.0F)
+                .sound(SoundType.METAL).requiresCorrectToolForDrops();
+    }
 
     public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
             "walker_hand",

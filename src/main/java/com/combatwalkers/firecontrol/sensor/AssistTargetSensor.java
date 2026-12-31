@@ -8,11 +8,13 @@ import com.combatwalkers.firecontrol.compat.sablelife.SableLifeTargetSource;
 import com.combatwalkers.firecontrol.model.AssistTargetKey;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.policy.EngagementPolicy;
+import com.combatwalkers.iff.IffService;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -33,7 +35,7 @@ import java.util.UUID;
 
 /**
  * Server-side assist candidate sensor: vanilla living creatures, players,
- * other combat walkers (physical Sable hulls) and optional SableLife bodies.
+ * other combat walkers, ordinary Sable structures and optional SableLife bodies.
  */
 public final class AssistTargetSensor {
     private AssistTargetSensor() {
@@ -75,8 +77,28 @@ public final class AssistTargetSensor {
         if (policy.allowsCombatWalkers()) {
             collectCombatWalkers(level, selfCore, search, result);
         }
+        collectStructures(level, search, result);
         if (SableLifeTargetSource.isAvailable()) {
             result.addAll(SableLifeTargetSource.collect(level, search));
+        }
+    }
+
+    /** One contact per connected structure. Walker and SableLife owners have their own sources. */
+    private static void collectStructures(ServerLevel level, AABB search, List<TargetObservation> out) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) return;
+        for (Set<UUID> members : IffService.structures(level)) {
+            AABB bounds = null;
+            for (UUID id : members) {
+                if (!(container.getSubLevel(id) instanceof ServerSubLevel body) || body.isRemoved()) continue;
+                AABB box = body.boundingBox().toMojang();
+                if (!finite(box.getCenter())) continue;
+                bounds = bounds == null ? box : bounds.minmax(box);
+            }
+            if (bounds != null && search.intersects(bounds)) {
+                var key = new AssistTargetKey(AssistTargetKind.SABLE, members.iterator().next());
+                out.add(TargetObservation.of(key, bounds, "hud.letitwalk_combat_walkers.target.sable"));
+            }
         }
     }
 

@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " K ",
+    "RTR",
+    " C "
+  ],
+  "key": {
+    "K": { "item": "let_it_walk:klaxium_sheet" },
+    "R": { "item": "minecraft:redstone" },
+    "T": { "item": "minecraft:target" },
+    "C": { "item": "minecraft:comparator" }
+  },
+  "result": { "id": "letitwalk_combat_walkers:iff_controller", "count": 1 }
+}

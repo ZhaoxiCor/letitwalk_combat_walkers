@@ -1,9 +1,6 @@
 package com.combatwalkers.missile;
 
 import com.combatwalkers.ModRegistry;
-import com.combatwalkers.firecontrol.policy.EngagementPolicy;
-import com.combatwalkers.firecontrol.policy.TargetAffinity;
-import com.combatwalkers.firecontrol.policy.TargetClassifier;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import net.minecraft.core.registries.Registries;
@@ -11,7 +8,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile;
@@ -50,17 +46,6 @@ public final class MissileTargets {
 
     public static boolean blacklisted(Entity entity) {
         return isCbcProjectile(entity) || entity.getType().is(BLACKLIST);
-    }
-
-    static boolean friendly(Entity entity, Player pilot, EngagementPolicy policy) {
-        return friendly(entity, pilot, policy.allowsFriendly());
-    }
-
-    /** Use the server's friendly-fire preference even for contacts beyond weapon range. */
-    public static boolean friendly(Entity entity, Player pilot, boolean allowFriendlyTargets) {
-        return entity.isAlliedTo(pilot) || pilot.isAlliedTo(entity)
-                || (!allowFriendlyTargets && entity instanceof LivingEntity living
-                && TargetClassifier.classify(living) == TargetAffinity.FRIENDLY);
     }
 
     /** Marking does not require a lockable angle or distance. */

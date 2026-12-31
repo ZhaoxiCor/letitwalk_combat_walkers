@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "letitwalk_combat_walkers:block/iff_controller" }
+  }
+}

@@ -2,7 +2,7 @@ package com.combatwalkers.network;
 
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.client.WalkerRadarHud;
-import com.combatwalkers.config.CombatWalkersConfig;
+import com.combatwalkers.iff.IffRelation;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
@@ -24,7 +24,6 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,8 +34,32 @@ import java.util.UUID;
 /** Full cockpit state. Only RadarHudUpdate crosses the wire. */
 public record CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
                                           List<RadarHudContact> contacts, @Nullable Integer primaryId,
-                                          boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
-                                          List<SubLevelContact> subLevels, boolean scope, boolean missileRadar) {
+                                          boolean allowFriendlyTargets, Map<Integer, IffRelation> relations,
+                                          List<MissileLock> locks, List<SubLevelContact> subLevels,
+                                          boolean scope, boolean missileRadar) {
+    /** Compatibility for the original two-state snapshots. */
+    public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
+                                       List<RadarHudContact> contacts, @Nullable Integer primaryId,
+                                       boolean allowFriendlyTargets, Set<Integer> friendlyIds, List<MissileLock> locks,
+                                       List<SubLevelContact> subLevels, boolean scope, boolean missileRadar) {
+        this(active, range, fovDegrees, frameYaw, contacts, primaryId, allowFriendlyTargets,
+                legacyRelations(subLevels, friendlyIds), locks, subLevels, scope, missileRadar);
+    }
+
+    private static Map<Integer, IffRelation> legacyRelations(List<SubLevelContact> bodies, Set<Integer> friendly) {
+        Map<Integer, IffRelation> result = new HashMap<>();
+        for (var body : bodies) {
+            result.put(body.id(), friendly.contains(body.id()) ? IffRelation.FRIENDLY : IffRelation.NEUTRAL);
+        }
+        return result;
+    }
+
+    public Set<Integer> friendlyIds() {
+        return relations.keySet().stream().filter(id -> relations.get(id) == IffRelation.FRIENDLY)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+
     public CombatWalkerRadarHudPayload(boolean active, double range, float fovDegrees, float frameYaw,
                                        List<RadarHudContact> contacts) {
         this(active, range, fovDegrees, frameYaw, contacts, null, false, Set.of(), List.of(), List.of(),
@@ -72,17 +95,17 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             contacts = List.of();
             primaryId = null;
             allowFriendlyTargets = false;
-            friendlyIds = Set.of();
+            relations = Map.of();
             locks = List.of();
             subLevels = List.of();
             scope = false;
             missileRadar = false;
         } else {
             if (locks.size() > MissileTracker.MAX_TARGETS || subLevels.size() > MissileTracker.MAX_TARGETS
-                    || friendlyIds.size() > subLevels.size()) {
+                    || relations.size() > subLevels.size() + MissileTracker.MAX_TARGETS) {
                 throw new IllegalArgumentException("Invalid missile HUD snapshot");
             }
-            friendlyIds = Set.copyOf(friendlyIds);
+            relations = Map.copyOf(relations);
             locks = List.copyOf(locks);
             subLevels = List.copyOf(subLevels);
             if (!Double.isFinite(range) || range <= 0.0D) {
@@ -106,7 +129,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("7").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
+        event.registrar("8").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
             if (FMLEnvironment.dist.isClient()) context.enqueueWork(() -> WalkerRadarHud.apply(update));
         });
     }
@@ -180,7 +203,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
                 ? new RadarHudUpdate.Sweep(frameYaw, contacts) : null;
         boolean mark = reset || !Objects.equals(primaryId, old.primaryId);
         boolean syncLocks = reset || locksChanged(old.locks, locks);
-        List<RadarHudUpdate.Change> changes = bodyChanges(old);
+        List<RadarHudUpdate.Change> changes = contactChanges(old);
         if (config == null && sweep == null && !mark && !syncLocks && changes.isEmpty()) return null;
         return new RadarHudUpdate(generation, sequence, reset, config, sweep, mark, mark ? primaryId : null,
                 syncLocks ? locks : null, changes);
@@ -197,20 +220,28 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         return false;
     }
 
-    private List<RadarHudUpdate.Change> bodyChanges(@Nullable CombatWalkerRadarHudPayload old) {
-        if (old != null && subLevels.equals(old.subLevels) && friendlyIds.equals(old.friendlyIds)) return List.of();
-        Map<Integer, SubLevelContact> remaining = new HashMap<>();
-        if (old != null) for (var contact : old.subLevels) remaining.put(contact.id(), contact);
+    private List<RadarHudUpdate.Change> contactChanges(@Nullable CombatWalkerRadarHudPayload old) {
+        if (old != null && subLevels.equals(old.subLevels) && relations.equals(old.relations)) return List.of();
+        Map<Integer, IffRelation> previous = old == null ? Map.of() : old.relations;
+        Map<Integer, SubLevelContact> bodies = new HashMap<>();
+        if (old != null) for (var contact : old.subLevels) bodies.put(contact.id(), contact);
         List<RadarHudUpdate.Change> changes = new ArrayList<>();
         for (var body : subLevels) {
             int id = body.id();
-            var before = remaining.remove(id);
-            boolean friendly = friendlyIds.contains(id);
-            if (old != null && body.equals(before) && friendly == old.friendlyIds.contains(id)) continue;
+            var before = bodies.get(id);
+            IffRelation relation = relations.get(id);
+            if (body.equals(before) && relation == previous.get(id)) continue;
             UUID member = before == null || !body.member().equals(before.member()) ? body.member() : null;
-            changes.add(new RadarHudUpdate.Change(id, false, friendly, member, body.localPoint()));
+            changes.add(new RadarHudUpdate.Change(id, relation, member, body.localPoint()));
         }
-        for (int id : remaining.keySet()) changes.add(new RadarHudUpdate.Change(id, true, false, null, null));
+        relations.forEach((id, relation) -> {
+            if (id >= 0 && previous.get(id) != relation) {
+                changes.add(new RadarHudUpdate.Change(id, relation, null, null));
+            }
+        });
+        for (int id : previous.keySet()) {
+            if (!relations.containsKey(id)) changes.add(new RadarHudUpdate.Change(id, IffRelation.EXCLUDED, null, null));
+        }
         return changes;
     }
 
@@ -220,23 +251,26 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
         var config = update.config();
         var sweep = update.sweep();
         List<SubLevelContact> bodies = subLevels;
-        Set<Integer> friendly = friendlyIds;
+        Map<Integer, IffRelation> nextRelations = relations;
         if (update.reset() || !update.changes().isEmpty()) {
             Map<Integer, SubLevelContact> byId = new TreeMap<>();
-            friendly = new HashSet<>();
+            nextRelations = new HashMap<>();
             if (!update.reset()) {
                 for (var body : subLevels) byId.put(body.id(), body);
-                friendly.addAll(friendlyIds);
+                nextRelations.putAll(relations);
             }
             for (var change : update.changes()) {
                 int id = change.id();
                 var previous = byId.remove(id);
-                friendly.remove(id);
-                if (change.remove()) continue;
+                if (change.remove()) {
+                    nextRelations.remove(id);
+                    continue;
+                }
+                nextRelations.put(id, change.relation());
+                if (id >= 0) continue;
                 UUID member = change.member();
                 if (member == null && previous != null) member = previous.member();
                 byId.put(id, new SubLevelContact(id, member, change.point()));
-                if (change.friendly()) friendly.add(id);
             }
             bodies = List.copyOf(byId.values());
         }
@@ -244,7 +278,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
                 config == null ? fovDegrees : config.fovDegrees(),
                 sweep == null ? frameYaw : sweep.frameYaw(), sweep == null ? contacts : sweep.contacts(),
                 update.primaryChanged() ? update.primaryId() : primaryId,
-                config == null ? allowFriendlyTargets : config.allowFriendlyTargets(), friendly,
+                config == null ? allowFriendlyTargets : config.allowFriendlyTargets(), nextRelations,
                 update.locks() == null ? locks : update.locks(), bodies,
                 config == null ? scope : config.scope(),
                 config == null ? missileRadar : config.missileRadar());
@@ -270,14 +304,14 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             if (tracker == null) return INACTIVE;
             return new CombatWalkerRadarHudPayload(true, RadarCapability.DEFAULT_RANGE,
                     RadarCapability.DEFAULT_FOV_DEGREES, 0.0F, List.of(), tracker.primaryId(),
-                    CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(), tracker.friendlyIds(), tracker.locks(),
+                    false, tracker.relations(), tracker.locks(),
                     tracker.subLevels(), false, true);
         }
         MissileTracker tracker = missileActive ? ArmamentCoordinator.missileTracker(core) : null;
         if (tracker == null) return fromSnapshot(snapshot);
         return new CombatWalkerRadarHudPayload(true, snapshot.range(), snapshot.fovDegrees(),
-                snapshot.frameYaw(), snapshot.contacts(), tracker.primaryId(), CombatWalkersConfig.LOCK_FRIENDLY_MOBS.get(),
-                tracker.friendlyIds(), tracker.locks(), tracker.subLevels(), true, true);
+                snapshot.frameYaw(), snapshot.contacts(), tracker.primaryId(), false,
+                tracker.relations(), tracker.locks(), tracker.subLevels(), true, true);
     }
 
     static CombatWalkerRadarHudPayload fromSnapshot(@Nullable RadarHudSnapshot snapshot) {

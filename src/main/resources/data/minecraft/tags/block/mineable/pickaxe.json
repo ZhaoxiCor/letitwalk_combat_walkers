@@ -1,6 +1,9 @@
 {
   "replace": false,
   "values": [
+    "letitwalk_combat_walkers:iff_controller",
+    "letitwalk_combat_walkers:autonomous_fire_control_computer",
+    "letitwalk_combat_walkers:cbc_mount_proxy",
     "letitwalk_combat_walkers:walker_hand",
     "letitwalk_combat_walkers:combat_walker_weapon_proxy",
     "letitwalk_combat_walkers:combat_walker_energy_proxy",

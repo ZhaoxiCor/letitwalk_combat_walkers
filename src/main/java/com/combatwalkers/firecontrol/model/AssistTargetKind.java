@@ -9,5 +9,6 @@ public enum AssistTargetKind {
     LIVING,
     PLAYER,
     COMBAT_WALKER,
-    SABLELIFE
+    SABLELIFE,
+    SABLE
 }
