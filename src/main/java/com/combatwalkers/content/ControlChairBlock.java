@@ -32,7 +32,7 @@ import java.util.List;
 /**
  * Combat Walker Control Chair.
  *
- * Appearance is based on Create: Interiors' kelp_chair. The block entity extends
+ * The brass chair keeps the seat surface at 13/16 of a block. The block entity extends
  * let_it_walk's PilotControlsBlockEntity, so the stock pilot_controls screens,
  * frequency slots, redstone keys and WalkerControlPayload server handling all work
  * unchanged. Sitting on the chair starts piloting automatically client-side.

@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller"
+      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller"
+      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller"
+      "model": "letitwalk_combat_walkers:block/combat_walker_missile_radar_controller",
+      "y": 270
     }
   }
 }

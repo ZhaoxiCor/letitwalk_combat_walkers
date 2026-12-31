@@ -26,6 +26,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,12 +44,21 @@ public final class MissileTargetHud {
     private static final int INNER_FRAME_INSET = 2;
     private static final float FRAME_HALF_SIZE = HALF_SIDE * FRAME_SCALE;
     private static final float DISTANCE_SCALE = 0.75F;
-    private static final int ARROW_TIP = 50;
+    private static final int ARROW_BASE = 16;
+    private static final int MIN_TIP = 24;
+    private static final int MAX_TIP = 50;
     private static final int NORMAL_INTERVAL = 5;
     private static final int FAR_INTERVAL = 10;
     private static final double FAR_DISTANCE_SQ = MissileSettings.DEFAULT_RANGE * MissileSettings.DEFAULT_RANGE;
     private record Square(double x, double y, boolean nearReticle) {}
-    private record Candidate(int id, Square box, double screenDistanceSq) {}
+    private record Candidate(int id, Square box, double screenDistanceSq, String name) {}
+    private record Caption(Square box, String name, int color) {}
+    private record LabelBounds(double x, double y, double width, double height) {
+        boolean intersects(LabelBounds other) {
+            return x < other.x + other.width + 2 && other.x < x + width + 2
+                    && y < other.y + other.height + 2 && other.y < y + height + 2;
+        }
+    }
     private record Sight(long checkedAt, boolean occluded) {}
     private record LockAnimation(MissileLock lock, long receivedAt, double correction) {
         double ticks(long now, float partialTick) {
@@ -123,6 +133,8 @@ public final class MissileTargetHud {
         Integer primaryId = WalkerRadarHud.primaryId();
         Vec3 primaryPoint = null;
         Square primaryBox = null;
+        String primaryName = "";
+        List<Caption> secondary = new ArrayList<>();
         Candidate nearest = null;
         for (Entity entity : mc.level.entitiesForRendering()) {
             IffRelation relation = WalkerRadarHud.relation(entity.getId());
@@ -138,7 +150,7 @@ public final class MissileTargetHud {
             if (primary) primaryBox = box;
             boolean occluded = isOccluded(mc, entity.getUUID(), eye, worldPoint, null, ignoreWalker,
                     primary || box.nearReticle() || LOCKS.containsKey(entity.getId()));
-            nearest = drawTarget(graphics, entity.getId(), box, primary, relation, occluded,
+            nearest = drawTarget(graphics, entity.getId(), box, "", primary, relation, occluded,
                     now, partialTick, width, height, nearest);
         }
         var container = SubLevelContainer.getContainer(mc.level);
@@ -176,7 +188,10 @@ public final class MissileTargetHud {
                 Vec3 worldPoint = pose.transformPosition(localPoint);
                 if (firstWorld == null) firstWorld = worldPoint;
                 boolean primary = primaryId != null && primaryId == contact.id();
-                if (primary) primaryPoint = worldPoint;
+                if (primary) {
+                    primaryPoint = worldPoint;
+                    primaryName = contact.displayName();
+                }
                 Square box = project(worldPoint, width, height);
                 if (box == null) {
                     notProjected++;
@@ -187,7 +202,11 @@ public final class MissileTargetHud {
                         ? worldPoint : pose.transformPosition(localCenter);
                 boolean occluded = isOccluded(mc, contact.member(), eye, center, clientSub, ignoreWalker,
                         primary || box.nearReticle() || LOCKS.containsKey(contact.id()));
-                nearest = drawTarget(graphics, contact.id(), box, primary, relation, occluded,
+                var lock = LOCKS.get(contact.id());
+                if (!primary && !contact.displayName().isEmpty() && lock != null && lock.lock().locked()) {
+                    secondary.add(new Caption(box, contact.displayName(), WalkerRadarHud.color(relation)));
+                }
+                nearest = drawTarget(graphics, contact.id(), box, contact.displayName(), primary, relation, occluded,
                         now, partialTick, width, height, nearest);
                 drawn++;
                 if (occluded) dashed++;
@@ -204,59 +223,110 @@ public final class MissileTargetHud {
                     invalidBounds, noPoint, notProjected, drawn, dashed, firstMissing,
                     firstWorld == null ? null : eye.distanceTo(firstWorld));
         }
+        List<LabelBounds> labels = new ArrayList<>();
         if (primaryPoint != null) {
             int color = WalkerRadarHud.color(WalkerRadarHud.relation(primaryId));
             Component distance = Component.translatable("hud.letitwalk_combat_walkers.radar.range",
                     WalkerRadarHud.formatRange(eye.distanceTo(primaryPoint)));
-            if (!MissileTargets.inViewCone(eye, mc.player.getViewVector(partialTick), primaryPoint)) {
-                drawBearing(graphics, primaryPoint, width, height, distance, color);
+            Component text = targetText(primaryName, distance, width);
+            Vec3 look = mc.player.getViewVector(partialTick);
+            if (!MissileTargets.inViewCone(eye, look, primaryPoint)) {
+                Vec3 offset = primaryPoint.subtract(eye);
+                double separation = Math.atan2(look.cross(offset).length(), look.dot(offset));
+                drawBearing(graphics, primaryPoint, width, height, separation, text, color, labels);
             } else if (primaryBox != null) {
-                double gap = FRAME_HALF_SIZE + 3;
-                double textWidth = mc.font.width(distance) * DISTANCE_SCALE;
-                double x = primaryBox.x() + gap;
-                if (x + textWidth > width) x = primaryBox.x() - gap - textWidth;
-                drawDistance(graphics, distance, x, primaryBox.y(), color);
+                drawBeside(graphics, primaryBox, text, color, labels);
             }
         }
         if (nearest != null) {
             markedId = nearest.id();
             int x = Math.clamp(Math.round(nearest.box().x() + FRAME_HALF_SIZE) + 2, 3, width - 4);
             int y = Math.clamp(Math.round(nearest.box().y() - FRAME_HALF_SIZE) - 2, 3, height - 4);
-            drawStroke(graphics, x - 2, y + 2, x + 2, y - 2, WalkerRadarHud.color(WalkerRadarHud.relation(markedId)));
+            int color = WalkerRadarHud.color(WalkerRadarHud.relation(markedId));
+            drawStroke(graphics, x - 2, y + 2, x + 2, y - 2, color);
+            if (!nearest.name().isEmpty()) {
+                drawBeside(graphics, nearest.box(), targetText(nearest.name(), null, width), color, labels);
+            }
+        }
+        for (Caption caption : secondary) {
+            drawBeside(graphics, caption.box(), targetText(caption.name(), null, width), caption.color(), labels);
         }
     }
 
-    private static void drawBearing(GuiGraphics graphics, Vec3 point, int width, int height, Component distance, int color) {
+    private static Component targetText(String name, @Nullable Component distance, int width) {
+        if (name.isEmpty()) return distance == null ? Component.empty() : distance;
+        var font = Minecraft.getInstance().font;
+        int available = (int) (Math.min(124, width * 0.42) / DISTANCE_SCALE);
+        if (distance != null) available -= font.width(distance) + font.width("  ");
+        if (font.width(name) > available) {
+            name = font.plainSubstrByWidth(name, Math.max(0, available - font.width("…"))) + "…";
+        }
+        return distance == null ? Component.literal(name) : Component.literal(name + "  ").append(distance);
+    }
+
+    private static void drawBearing(GuiGraphics graphics, Vec3 point, int width, int height, double separation,
+                                    Component text, int color, List<LabelBounds> labels) {
         double angle = CombatWalkerPilotHud.targetBearing(point.x, point.y, point.z, width, height);
         if (!Double.isFinite(angle)) return;
+        // Bearing controls rotation. The 3D angle to the view axis controls length regardless of zoom.
+        double edge = MissileTargets.HALF_ANGLE_RADIANS;
+        double fraction = Math.clamp((separation - edge) / (Math.PI - edge), 0.0, 1.0);
+        double tip = MIN_TIP + (MAX_TIP - MIN_TIP) * fraction;
         var pose = graphics.pose();
         pose.pushPose();
         pose.translate(width * 0.5, height * 0.5, 0);
         pose.mulPose(Axis.ZP.rotation((float) angle));
-        drawStroke(graphics, 16, -2, ARROW_TIP, 0, color);
-        drawStroke(graphics, 16, 2, ARROW_TIP, 0, color);
-        drawStroke(graphics, 16, -2, 16, 2, color);
+        drawStroke(graphics, ARROW_BASE, -2, tip, 0, color);
+        drawStroke(graphics, ARROW_BASE, 2, tip, 0, color);
+        drawStroke(graphics, ARROW_BASE, -2, ARROW_BASE, 2, color);
         pose.popPose();
 
         // Anchor the horizontal readout at the tip, clear of the arrow at every bearing.
         var font = Minecraft.getInstance().font;
-        double halfWidth = font.width(distance) * DISTANCE_SCALE * 0.5;
+        double halfWidth = font.width(text) * DISTANCE_SCALE * 0.5;
         double halfHeight = font.lineHeight * DISTANCE_SCALE * 0.5;
-        double x = width * 0.5 + Math.cos(angle) * (ARROW_TIP + 2 + halfWidth) - halfWidth;
-        double y = height * 0.5 + Math.sin(angle) * (ARROW_TIP + 2 + halfHeight);
-        drawDistance(graphics, distance, x, y, color);
+        double cos = Math.cos(angle), sin = Math.sin(angle);
+        // Intersect the bearing with the text rectangle so the label follows turns continuously.
+        double radius = tip + 3 + Math.min(halfWidth / Math.abs(cos), halfHeight / Math.abs(sin));
+        double x = width * 0.5 + cos * radius - halfWidth;
+        double y = height * 0.5 + sin * radius;
+        drawLabel(graphics, text, x, y, color, labels);
     }
 
-    private static void drawDistance(GuiGraphics graphics, Component text, double x, double centerY, int color) {
+    private static void drawBeside(GuiGraphics graphics, Square box, Component text, int color, List<LabelBounds> labels) {
+        double gap = FRAME_HALF_SIZE + 5;
+        double width = Minecraft.getInstance().font.width(text) * DISTANCE_SCALE;
+        double x = box.x() + gap;
+        if (x + width > graphics.guiWidth()) x = box.x() - gap - width;
+        drawLabel(graphics, text, x, box.y(), color, labels);
+    }
+
+    private static void drawLabel(GuiGraphics graphics, Component text, double x, double centerY, int color,
+                                  List<LabelBounds> labels) {
         var font = Minecraft.getInstance().font;
         double height = font.lineHeight * DISTANCE_SCALE;
+        double width = font.width(text) * DISTANCE_SCALE;
+        x = Math.clamp(x, 0, Math.max(0, graphics.guiWidth() - width));
+        double top = Math.clamp(centerY - height * 0.5, 0, Math.max(0, graphics.guiHeight() - height));
+        // Primary and next-target labels take precedence when several locks project to the same spot.
+        LabelBounds bounds = new LabelBounds(x, top, width, height);
+        for (int i = 1; overlaps(bounds, labels); i++) {
+            if (i > 6) return; // Hide crowded secondary labels before they drift far from their target.
+            double offset = (i % 2 == 1 ? 1 : -1) * ((i + 1) / 2) * (height + 2);
+            bounds = new LabelBounds(x, Math.clamp(top + offset, 0, Math.max(0, graphics.guiHeight() - height)), width, height);
+        }
+        labels.add(bounds);
         var pose = graphics.pose();
         pose.pushPose();
-        pose.translate(Math.clamp(x, 0, graphics.guiWidth() - font.width(text) * DISTANCE_SCALE),
-                Math.clamp(centerY - height * 0.5, 0, graphics.guiHeight() - height), 0);
+        pose.translate(bounds.x(), bounds.y(), 0);
         pose.scale(DISTANCE_SCALE, DISTANCE_SCALE, 1);
         graphics.drawString(font, text, 0, 0, color, false);
         pose.popPose();
+    }
+
+    private static boolean overlaps(LabelBounds bounds, List<LabelBounds> labels) {
+        for (LabelBounds other : labels) if (bounds.intersects(other)) return true;
+        return false;
     }
 
     private static void drawStroke(GuiGraphics graphics, double x, double y, double endX, double endY, int color) {
@@ -271,7 +341,7 @@ public final class MissileTargetHud {
     }
 
     @Nullable
-    private static Candidate drawTarget(GuiGraphics graphics, int id, Square box,
+    private static Candidate drawTarget(GuiGraphics graphics, int id, Square box, String name,
                                         boolean primary, IffRelation relation, boolean occluded,
                                         long now, float partialTick,
                                         int width, int height, @Nullable Candidate best) {
@@ -292,7 +362,7 @@ public final class MissileTargetHud {
         double distanceSq = dx * dx + dy * dy;
         if (best == null || distanceSq < best.screenDistanceSq()
                 || (distanceSq == best.screenDistanceSq() && id < best.id())) {
-            return new Candidate(id, box, distanceSq);
+            return new Candidate(id, box, distanceSq, name);
         }
         return best;
     }

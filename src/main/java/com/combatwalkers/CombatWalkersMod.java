@@ -49,7 +49,6 @@ import com.combatwalkers.network.SwitchMissileTargetPayload;
 import com.combatwalkers.missile.MissileSettings;
 import com.combatwalkers.missile.PhysicalLinks;
 import com.combatwalkers.network.WeaponProxyLayoutPayload;
-import dev.letitwalk.ModContent;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -62,7 +61,6 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 
 @Mod(ModRegistry.MOD_ID)
@@ -72,7 +70,6 @@ public final class CombatWalkersMod {
         modBus.addListener((net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent event) ->
                 event.put(ModRegistry.COMBAT_WALKER_HITBOX.get(), CombatWalkerHitbox.createAttributes().build()));
         container.registerConfig(ModConfig.Type.COMMON, CombatWalkersConfig.SPEC);
-        modBus.addListener(CombatWalkersMod::addCreative);
         modBus.addListener(ExitChairPayload::register);
         modBus.addListener(IffConfigPayload::register);
         modBus.addListener(ComputerPayload::register);
@@ -140,43 +137,6 @@ public final class CombatWalkersMod {
         NeoForge.EVENT_BUS.addListener(CombatWalkerShotOwnership::onEntityJoin);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientSetup.init(modBus);
-        }
-    }
-
-    private static void addCreative(BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey().equals(ModContent.TAB.getKey())) {
-            event.accept(ModRegistry.CONTROL_CHAIR_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_CONTROLLER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_WEAPON_PROXY_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_ENERGY_PROXY_ITEM.get());
-            event.accept(ModRegistry.CBC_MOUNT_PROXY_ITEM.get());
-            event.accept(ModRegistry.IFF_CONTROLLER_ITEM.get());
-            event.accept(ModRegistry.AUTONOMOUS_COMPUTER_ITEM.get());
-            event.accept(ModRegistry.WALKER_HAND_ITEM.get());
-            event.accept(ModRegistry.TRAINING_SMG.get());
-            event.accept(ModRegistry.TRAINING_AUTOCANNON.get());
-            event.accept(ModRegistry.GUIDANCE_PROXIMITY_FUZE.get());
-            event.accept(ModRegistry.GUIDANCE_IMPACT_FUZE.get());
-            event.accept(ModRegistry.GUIDANCE_HIGH_PERFORMANCE_IMPACT_FUZE.get());
-            event.accept(ModRegistry.COMBAT_WALKER_CORE_LIGHT.get());
-            event.accept(ModRegistry.COMBAT_WALKER_CORE_STANDARD.get());
-            event.accept(ModRegistry.COMBAT_WALKER_CORE_HEAVY.get());
-            event.accept(ModRegistry.COMBAT_WALKER_CORE_EXPERIMENTAL.get());
-            event.accept(ModRegistry.COMBAT_WALKER_RADAR_CONTROLLER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_MISSILE_RADAR_CONTROLLER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_SMALL_SHIELD_RECHARGER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_SHIELD_RECHARGER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_LARGE_SHIELD_RECHARGER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_SMALL_ARMOR_REPAIRER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_MEDIUM_ARMOR_REPAIRER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_LARGE_ARMOR_REPAIRER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_ADAPTIVE_SHIELD_AMPLIFIER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_REACTIVE_ARMOR_AMPLIFIER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_SELF_TUNING_SHIELD_MASK_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_VOLTAGE_NANOFILM_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_MINING_LASER_ITEM.get());
-            event.accept(ModRegistry.COMBAT_WALKER_SURFACE_MINER_ITEM.get());
         }
     }
 

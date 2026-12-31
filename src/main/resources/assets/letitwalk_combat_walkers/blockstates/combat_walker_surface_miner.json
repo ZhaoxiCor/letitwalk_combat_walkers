@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner"
+      "model": "letitwalk_combat_walkers:block/combat_walker_surface_miner",
+      "y": 270
     }
   }
 }

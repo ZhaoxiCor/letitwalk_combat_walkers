@@ -129,7 +129,7 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        event.registrar("8").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
+        event.registrar("9").playToClient(RadarHudUpdate.TYPE, RadarHudUpdate.STREAM_CODEC, (update, context) -> {
             if (FMLEnvironment.dist.isClient()) context.enqueueWork(() -> WalkerRadarHud.apply(update));
         });
     }
@@ -232,7 +232,10 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
             IffRelation relation = relations.get(id);
             if (body.equals(before) && relation == previous.get(id)) continue;
             UUID member = before == null || !body.member().equals(before.member()) ? body.member() : null;
-            changes.add(new RadarHudUpdate.Change(id, relation, member, body.localPoint()));
+            // A new member starts unnamed. Otherwise omit unchanged names, including on moving surface hits.
+            String baseline = member != null ? "" : before.displayName();
+            String name = body.displayName().equals(baseline) ? null : body.displayName();
+            changes.add(new RadarHudUpdate.Change(id, relation, member, body.localPoint(), name));
         }
         relations.forEach((id, relation) -> {
             if (id >= 0 && previous.get(id) != relation) {
@@ -269,8 +272,12 @@ public record CombatWalkerRadarHudPayload(boolean active, double range, float fo
                 nextRelations.put(id, change.relation());
                 if (id >= 0) continue;
                 UUID member = change.member();
-                if (member == null && previous != null) member = previous.member();
-                byId.put(id, new SubLevelContact(id, member, change.point()));
+                String name = change.displayName();
+                if (member == null && previous != null) {
+                    member = previous.member();
+                    if (name == null) name = previous.displayName();
+                }
+                byId.put(id, new SubLevelContact(id, member, change.point(), name == null ? "" : name));
             }
             bodies = List.copyOf(byId.values());
         }

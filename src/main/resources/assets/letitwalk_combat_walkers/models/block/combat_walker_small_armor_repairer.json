@@ -1,6 +1,284 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/block",
   "textures": {
-    "all": "letitwalk_combat_walkers:block/health_equipment/small_armor_repairer"
-  }
+    "particle": "letitwalk_combat_walkers:block/olive/casing",
+    "rim_4": "letitwalk_combat_walkers:block/olive/rim_4",
+    "paint_12": "letitwalk_combat_walkers:block/olive/paint_12",
+    "rim_6": "letitwalk_combat_walkers:block/olive/rim_6",
+    "small_armor_repairer": "letitwalk_combat_walkers:block/olive/small_armor_repairer",
+    "paint_14": "letitwalk_combat_walkers:block/olive/paint_14",
+    "paint_7": "letitwalk_combat_walkers:block/olive/paint_7",
+    "paint_10": "letitwalk_combat_walkers:block/olive/paint_10",
+    "iron": "letitwalk_combat_walkers:block/olive/iron",
+    "rim_8": "letitwalk_combat_walkers:block/olive/rim_8",
+    "paint_11": "letitwalk_combat_walkers:block/olive/paint_11",
+    "bolt": "letitwalk_combat_walkers:block/olive/bolt",
+    "rim": "letitwalk_combat_walkers:block/olive/rim",
+    "dark_3": "letitwalk_combat_walkers:block/olive/dark_3",
+    "iron_3": "letitwalk_combat_walkers:block/olive/iron_3",
+    "paint_5": "letitwalk_combat_walkers:block/olive/paint_5",
+    "paint": "letitwalk_combat_walkers:block/olive/paint",
+    "dark": "letitwalk_combat_walkers:block/olive/dark",
+    "dark_5": "letitwalk_combat_walkers:block/olive/dark_5",
+    "iron_4": "letitwalk_combat_walkers:block/olive/iron_4",
+    "copper": "letitwalk_combat_walkers:block/olive/copper",
+    "vent_4": "letitwalk_combat_walkers:block/olive/vent_4",
+    "paint_8": "letitwalk_combat_walkers:block/olive/paint_8"
+  },
+  "elements": [
+    {
+      "from": [5, 0, 5], "to": [11, 2, 11],
+      "faces": {
+        "north": {"uv": [9, 14, 15, 16], "texture": "#rim_4"},
+        "south": {"uv": [9, 14, 15, 16], "texture": "#rim_4"},
+        "up": {"uv": [7, 0, 13, 6], "texture": "#paint_12"},
+        "down": {"uv": [10, 0, 16, 6], "texture": "#rim_6"}
+      }
+    },
+    {
+      "from": [0, 0, 1], "to": [5, 2, 15],
+      "faces": {
+        "north": {"uv": [10, 8, 15, 10], "texture": "#small_armor_repairer"},
+        "east": {"uv": [0, 8, 14, 10], "texture": "#paint_14"},
+        "south": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "west": {"uv": [0, 8, 14, 10], "texture": "#paint_14"},
+        "up": {"uv": [10, 0, 15, 14], "texture": "#paint_10"},
+        "down": {"uv": [10, 0, 15, 14], "texture": "#paint_10"}
+      }
+    },
+    {
+      "from": [1, 2, 5], "to": [4, 4, 7],
+      "faces": {
+        "north": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "east": {"uv": [5, 1, 7, 3], "texture": "#iron"},
+        "south": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "west": {"uv": [5, 1, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [1, 6, 5], "to": [4, 9, 7],
+      "faces": {
+        "north": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "east": {"uv": [5, 0, 7, 3], "texture": "#iron"},
+        "south": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "west": {"uv": [5, 0, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [1, 2, 9], "to": [4, 4, 11],
+      "faces": {
+        "north": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "east": {"uv": [5, 1, 7, 3], "texture": "#iron"},
+        "south": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "west": {"uv": [5, 1, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [1, 6, 9], "to": [4, 9, 11],
+      "faces": {
+        "north": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "east": {"uv": [5, 0, 7, 3], "texture": "#iron"},
+        "south": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "west": {"uv": [5, 0, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [0, 4, 4], "to": [5, 6, 12],
+      "faces": {
+        "north": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "south": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "west": {"uv": [7, 3, 15, 5], "texture": "#rim_8"},
+        "up": {"uv": [10, 8, 15, 16], "texture": "#paint_11"},
+        "down": {"uv": [10, 8, 15, 16], "texture": "#paint_11"}
+      }
+    },
+    {
+      "from": [1, 4, 3], "to": [4, 6, 4],
+      "faces": {
+        "north": {"uv": [12, 6, 15, 8], "texture": "#bolt"},
+        "west": {"uv": [11, 2, 12, 4], "texture": "#rim"},
+        "up": {"uv": [9, 0, 12, 1], "texture": "#rim"},
+        "down": {"uv": [9, 0, 12, 1], "texture": "#rim"}
+      }
+    },
+    {
+      "from": [1, 4, 12], "to": [4, 6, 13],
+      "faces": {
+        "south": {"uv": [12, 6, 15, 8], "texture": "#bolt"},
+        "west": {"uv": [11, 2, 12, 4], "texture": "#rim"},
+        "up": {"uv": [9, 0, 12, 1], "texture": "#rim"},
+        "down": {"uv": [9, 0, 12, 1], "texture": "#rim"}
+      }
+    },
+    {
+      "from": [11, 0, 1], "to": [16, 2, 15],
+      "faces": {
+        "north": {"uv": [10, 8, 15, 10], "texture": "#small_armor_repairer"},
+        "east": {"uv": [0, 8, 14, 10], "texture": "#paint_14"},
+        "south": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "west": {"uv": [0, 8, 14, 10], "texture": "#paint_14"},
+        "up": {"uv": [10, 0, 15, 14], "texture": "#paint_10"},
+        "down": {"uv": [10, 0, 15, 14], "texture": "#paint_10"}
+      }
+    },
+    {
+      "from": [12, 2, 5], "to": [15, 4, 7],
+      "faces": {
+        "north": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "east": {"uv": [5, 1, 7, 3], "texture": "#iron"},
+        "south": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "west": {"uv": [5, 1, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [12, 6, 5], "to": [15, 9, 7],
+      "faces": {
+        "north": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "east": {"uv": [5, 0, 7, 3], "texture": "#iron"},
+        "south": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "west": {"uv": [5, 0, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [12, 2, 9], "to": [15, 4, 11],
+      "faces": {
+        "north": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "east": {"uv": [5, 1, 7, 3], "texture": "#iron"},
+        "south": {"uv": [5, 1, 8, 3], "texture": "#iron"},
+        "west": {"uv": [5, 1, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [12, 6, 9], "to": [15, 9, 11],
+      "faces": {
+        "north": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "east": {"uv": [5, 0, 7, 3], "texture": "#iron"},
+        "south": {"uv": [4, 9, 7, 12], "texture": "#iron"},
+        "west": {"uv": [5, 0, 7, 3], "texture": "#iron"}
+      }
+    },
+    {
+      "from": [11, 4, 4], "to": [16, 6, 12],
+      "faces": {
+        "north": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "east": {"uv": [7, 3, 15, 5], "texture": "#rim_8"},
+        "south": {"uv": [10, 14, 15, 16], "texture": "#paint_7"},
+        "up": {"uv": [10, 8, 15, 16], "texture": "#paint_11"},
+        "down": {"uv": [10, 8, 15, 16], "texture": "#paint_11"}
+      }
+    },
+    {
+      "from": [12, 4, 3], "to": [15, 6, 4],
+      "faces": {
+        "north": {"uv": [12, 6, 15, 8], "texture": "#bolt"},
+        "east": {"uv": [11, 2, 12, 4], "texture": "#rim"},
+        "up": {"uv": [9, 0, 12, 1], "texture": "#rim"},
+        "down": {"uv": [9, 0, 12, 1], "texture": "#rim"}
+      }
+    },
+    {
+      "from": [12, 4, 12], "to": [15, 6, 13],
+      "faces": {
+        "east": {"uv": [11, 2, 12, 4], "texture": "#rim"},
+        "south": {"uv": [12, 6, 15, 8], "texture": "#bolt"},
+        "up": {"uv": [9, 0, 12, 1], "texture": "#rim"},
+        "down": {"uv": [9, 0, 12, 1], "texture": "#rim"}
+      }
+    },
+    {
+      "from": [6, 2, 6], "to": [10, 4, 10],
+      "faces": {
+        "north": {"uv": [12, 1, 16, 3], "texture": "#dark_3"},
+        "east": {"uv": [12, 1, 16, 3], "texture": "#dark_3"},
+        "south": {"uv": [12, 1, 16, 3], "texture": "#dark_3"},
+        "west": {"uv": [12, 1, 16, 3], "texture": "#dark_3"}
+      }
+    },
+    {
+      "from": [5, 4, 4], "to": [11, 6, 12],
+      "faces": {
+        "north": {"uv": [0, 8, 6, 10], "texture": "#small_armor_repairer"},
+        "south": {"uv": [0, 8, 6, 10], "texture": "#small_armor_repairer"},
+        "up": {"uv": [10, 0, 16, 8], "texture": "#iron_3"},
+        "down": {"uv": [10, 0, 16, 8], "texture": "#iron_3"}
+      }
+    },
+    {
+      "from": [4, 4, 3], "to": [6, 6, 4],
+      "faces": {
+        "north": {"uv": [2, 0, 4, 2], "texture": "#paint_5"},
+        "east": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"},
+        "down": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [4, 4, 12], "to": [6, 6, 13],
+      "faces": {
+        "east": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "south": {"uv": [2, 0, 4, 2], "texture": "#paint_5"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"},
+        "down": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [10, 4, 3], "to": [12, 6, 4],
+      "faces": {
+        "north": {"uv": [2, 0, 4, 2], "texture": "#paint_5"},
+        "west": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"},
+        "down": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [10, 4, 12], "to": [12, 6, 13],
+      "faces": {
+        "south": {"uv": [2, 0, 4, 2], "texture": "#paint_5"},
+        "west": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"},
+        "down": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [5, 7, 5], "to": [11, 8, 11],
+      "faces": {
+        "north": {"uv": [9, 14, 15, 15], "texture": "#dark"},
+        "east": {"uv": [9, 14, 15, 15], "texture": "#dark"},
+        "south": {"uv": [9, 14, 15, 15], "texture": "#dark"},
+        "west": {"uv": [9, 14, 15, 15], "texture": "#dark"},
+        "up": {"uv": [8, 9, 14, 15], "texture": "#dark_5"},
+        "down": {"uv": [9, 0, 15, 6], "texture": "#iron_4"}
+      }
+    },
+    {
+      "from": [6, 8, 6], "to": [10, 9, 10],
+      "faces": {
+        "north": {"uv": [5, 0, 9, 1], "texture": "#copper"},
+        "east": {"uv": [5, 0, 9, 1], "texture": "#copper"},
+        "south": {"uv": [5, 0, 9, 1], "texture": "#copper"},
+        "west": {"uv": [5, 0, 9, 1], "texture": "#copper"}
+      }
+    },
+    {
+      "from": [0, 9, 4], "to": [16, 12, 12],
+      "faces": {
+        "north": {"uv": [0, 7, 16, 10], "texture": "#paint_12"},
+        "east": {"uv": [0, 8, 8, 11], "texture": "#vent_4"},
+        "south": {"uv": [0, 7, 16, 10], "texture": "#paint_12"},
+        "west": {"uv": [0, 8, 8, 11], "texture": "#vent_4"},
+        "up": {"uv": [0, 0, 16, 8], "texture": "#small_armor_repairer"},
+        "down": {"uv": [0, 0, 16, 8], "texture": "#paint_8"}
+      }
+    },
+    {
+      "from": [6, 9, 3], "to": [10, 12, 4],
+      "faces": {
+        "north": {"uv": [6, 8, 10, 11], "texture": "#small_armor_repairer"},
+        "east": {"uv": [0, 8, 1, 11], "texture": "#rim"},
+        "west": {"uv": [0, 8, 1, 11], "texture": "#rim"},
+        "up": {"uv": [9, 0, 13, 1], "texture": "#rim"},
+        "down": {"uv": [9, 0, 13, 1], "texture": "#rim"}
+      }
+    }
+  ]
 }

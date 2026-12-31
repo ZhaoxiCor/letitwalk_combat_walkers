@@ -22,17 +22,18 @@ import org.joml.Vector3f;
  * extends them for the future weapon-grabbing animation.
  */
 public class WalkerHandRenderer implements BlockEntityRenderer<WalkerHandBlockEntity> {
-    private static final float[] FINGER_X = {4.2F, 6.6F, 9.0F, 11.4F};
-    private static final float PROX_PIVOT_Y = 7.5F;
+    // Model-space hinge centres, in sixteenths of a block.
+    private static final float[] FINGER_X = {3.0F, 6.0F, 9.0F, 12.0F};
+    private static final float PROX_PIVOT_Y = 8.0F;
     private static final float PROX_PIVOT_Z = 9.0F;
-    private static final float DIST_PIVOT_Y = 7.5F;
-    private static final float DIST_PIVOT_Z = 12.8F;
+    private static final float DIST_PIVOT_Y = 8.0F;
+    private static final float DIST_PIVOT_Z = 13.0F;
     private static final float FINGER_PROX_CLOSED = (float) Math.toRadians(55.0D);
     private static final float FINGER_DIST_CLOSED = (float) Math.toRadians(75.0D);
     private static final float THUMB_PIVOT_X = 12.0F;
-    private static final float THUMB_PIVOT_Y = 10.2F;
-    private static final float THUMB_PROX_PIVOT_Z = 6.2F;
-    private static final float THUMB_DIST_PIVOT_Z = 10.2F;
+    private static final float THUMB_PIVOT_Y = 11.0F;
+    private static final float THUMB_PROX_PIVOT_Z = 9.0F;
+    private static final float THUMB_DIST_PIVOT_Z = 13.0F;
     private static final float THUMB_PROX_CLOSED = (float) Math.toRadians(-75.0D);
     private static final float THUMB_DIST_CLOSED = (float) Math.toRadians(-45.0D);
 

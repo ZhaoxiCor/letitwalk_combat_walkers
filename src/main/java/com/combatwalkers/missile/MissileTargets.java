@@ -17,7 +17,8 @@ import rbasamoyai.createbigcannons.munitions.fragment_burst.CBCProjectileBurst;
 public final class MissileTargets {
     private static final TagKey<EntityType<?>> BLACKLIST =
             TagKey.create(Registries.ENTITY_TYPE, ModRegistry.id("missile_target_blacklist"));
-    static final double COS_HALF_ANGLE = Math.cos(Math.toRadians(45));
+    public static final double HALF_ANGLE_RADIANS = Math.toRadians(45);
+    static final double COS_HALF_ANGLE = Math.cos(HALF_ANGLE_RADIANS);
 
     private MissileTargets() {}
 

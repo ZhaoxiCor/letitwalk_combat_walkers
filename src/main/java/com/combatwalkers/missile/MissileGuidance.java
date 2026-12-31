@@ -1,8 +1,10 @@
 package com.combatwalkers.missile;
 
-import net.minecraft.server.level.ServerLevel;
+import com.combatwalkers.iff.IffService;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -24,8 +26,13 @@ public final class MissileGuidance {
      * Nested calls restore their parent context, and exceptions always clear the active context.
      */
     public static <T> T withTarget(@Nullable MissileTarget target, Supplier<T> fire) {
+        return withTarget(target, null, fire);
+    }
+
+    /** The attacker's IFF comes from its core or autonomous computer, never the moving shell. */
+    public static <T> T withTarget(@Nullable MissileTarget target, @Nullable BlockPos attacker, Supplier<T> fire) {
         LaunchContext previous = ACTIVE_LAUNCH.get();
-        ACTIVE_LAUNCH.set(new LaunchContext(target));
+        ACTIVE_LAUNCH.set(new LaunchContext(target, attacker));
         try {
             return fire.get();
         } finally {
@@ -52,7 +59,11 @@ public final class MissileGuidance {
         if (velocity.lengthSqr() > 1.0e-10) {
             shell.setDeltaMovement(velocity.normalize().scale(MissileSettings.speed(shell.level())));
             shell.hasImpulse = true;
-            if (shell.level() instanceof ServerLevel level) MissileThreats.incoming(level, context.target, shell);
+            if (shell.level() instanceof ServerLevel level) {
+                MissileThreats.incoming(level, context.target, shell);
+                var member = context.target.memberId();
+                if (context.attacker != null && member != null) IffService.onLaunch(level, context.attacker, member);
+            }
         }
     }
 
@@ -173,10 +184,5 @@ public final class MissileGuidance {
         return Math.max(min, Math.min(max, v));
     }
 
-    private static final class LaunchContext {
-        private final MissileTarget target;
-        private LaunchContext(@Nullable MissileTarget target) {
-            this.target = target;
-        }
-    }
+    private record LaunchContext(@Nullable MissileTarget target, @Nullable BlockPos attacker) {}
 }

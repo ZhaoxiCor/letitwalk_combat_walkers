@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer"
+      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer"
+      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer"
+      "model": "letitwalk_combat_walkers:block/combat_walker_small_armor_repairer",
+      "y": 270
     }
   }
 }

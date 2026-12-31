@@ -1,147 +1,54 @@
 {
-  "texture_size": [
-    64,
-    64
-  ],
+  "parent": "minecraft:block/block",
   "textures": {
-    "0": "letitwalk_combat_walkers:block/walker_hand",
-    "particle": "letitwalk_combat_walkers:block/walker_hand"
+    "particle": "letitwalk_combat_walkers:block/olive/casing",
+    "iron": "letitwalk_combat_walkers:block/olive/iron",
+    "bolt": "letitwalk_combat_walkers:block/olive/bolt",
+    "paint_14": "letitwalk_combat_walkers:block/olive/paint_14",
+    "paint": "letitwalk_combat_walkers:block/olive/paint",
+    "walker_hand_finger_dist": "letitwalk_combat_walkers:block/olive/walker_hand_finger_dist",
+    "dark": "letitwalk_combat_walkers:block/olive/dark",
+    "vent": "letitwalk_combat_walkers:block/olive/vent"
   },
+  "render_type": "minecraft:cutout",
   "elements": [
     {
-      "from": [
-        7.0,
-        6.0,
-        12.8
-      ],
-      "to": [
-        9.0,
-        9.0,
-        15.6
-      ],
+      "from": [7, 7, 13], "to": [9, 9, 14],
       "faces": {
-        "north": {
-          "uv": [
-            3.45,
-            11.175,
-            4.55,
-            12.825
-          ],
-          "texture": "#0"
-        },
-        "south": {
-          "uv": [
-            3.45,
-            11.175,
-            4.55,
-            12.825
-          ],
-          "texture": "#0"
-        },
-        "east": {
-          "uv": [
-            3.23,
-            11.175,
-            4.77,
-            12.825
-          ],
-          "texture": "#0"
-        },
-        "west": {
-          "uv": [
-            3.23,
-            11.175,
-            4.77,
-            12.825
-          ],
-          "texture": "#0"
-        },
-        "up": {
-          "uv": [
-            3.45,
-            11.23,
-            4.55,
-            12.77
-          ],
-          "texture": "#0"
-        },
-        "down": {
-          "uv": [
-            3.45,
-            11.23,
-            4.55,
-            12.77
-          ],
-          "texture": "#0"
-        }
+        "north": {"uv": [5, 1, 7, 3], "texture": "#iron"},
+        "east": {"uv": [0, 0, 1, 2], "texture": "#bolt"},
+        "west": {"uv": [0, 0, 1, 2], "texture": "#bolt"},
+        "up": {"uv": [1, 1, 3, 2], "texture": "#iron"},
+        "down": {"uv": [1, 1, 3, 2], "texture": "#iron"}
       }
     },
     {
-      "from": [
-        6.95,
-        5.95,
-        15.05
-      ],
-      "to": [
-        9.05,
-        9.05,
-        15.65
-      ],
+      "from": [7, 7, 14], "to": [9, 10, 15],
       "faces": {
-        "north": {
-          "uv": [
-            11.422,
-            3.147,
-            12.578,
-            4.853
-          ],
-          "texture": "#0"
-        },
-        "south": {
-          "uv": [
-            11.422,
-            3.147,
-            12.578,
-            4.853
-          ],
-          "texture": "#0"
-        },
-        "east": {
-          "uv": [
-            11.5,
-            3.147,
-            12.5,
-            4.853
-          ],
-          "texture": "#0"
-        },
-        "west": {
-          "uv": [
-            11.5,
-            3.147,
-            12.5,
-            4.853
-          ],
-          "texture": "#0"
-        },
-        "up": {
-          "uv": [
-            11.422,
-            3.5,
-            12.578,
-            4.5
-          ],
-          "texture": "#0"
-        },
-        "down": {
-          "uv": [
-            11.422,
-            3.5,
-            12.578,
-            4.5
-          ],
-          "texture": "#0"
-        }
+        "north": {"uv": [1, 5, 3, 8], "texture": "#paint_14"},
+        "east": {"uv": [0, 8, 1, 11], "texture": "#paint"},
+        "south": {"uv": [1, 5, 3, 8], "texture": "#paint_14"},
+        "west": {"uv": [0, 8, 1, 11], "texture": "#paint"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [7, 7, 15], "to": [9, 9, 16],
+      "faces": {
+        "east": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "south": {"uv": [0, 0, 2, 2], "texture": "#walker_hand_finger_dist"},
+        "west": {"uv": [11, 2, 12, 4], "texture": "#paint"},
+        "up": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+      }
+    },
+    {
+      "from": [7, 6, 14], "to": [9, 7, 16],
+      "faces": {
+        "north": {"uv": [1, 1, 3, 2], "texture": "#dark"},
+        "east": {"uv": [1, 1, 3, 2], "texture": "#dark"},
+        "south": {"uv": [1, 1, 3, 2], "texture": "#dark"},
+        "west": {"uv": [1, 1, 3, 2], "texture": "#dark"},
+        "down": {"uv": [1, 0, 3, 2], "texture": "#vent"}
       }
     }
   ]

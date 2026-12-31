@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier"
+      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier"
+      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier"
+      "model": "letitwalk_combat_walkers:block/combat_walker_reactive_armor_amplifier",
+      "y": 270
     }
   }
 }

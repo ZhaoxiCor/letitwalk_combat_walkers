@@ -39,12 +39,15 @@ import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.combatwalkers.content.WalkerHandItem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -62,6 +65,8 @@ public final class ModRegistry {
 
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MOD_ID);
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MOD_ID);
+    private static final DeferredRegister<CreativeModeTab> CREATIVE_TABS =
+            DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MOD_ID);
     public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, MOD_ID);
     public static final DeferredRegister<EntityType<?>> ENTITY_TYPES =
@@ -104,6 +109,15 @@ public final class ModRegistry {
     public static final DeferredItem<CombatWalkerControllerItem> COMBAT_WALKER_CONTROLLER_ITEM = ITEMS.register(
             "combat_walker_controller",
             () -> new CombatWalkerControllerItem(COMBAT_WALKER_CONTROLLER.get(), new Item.Properties()));
+
+    public static final DeferredBlock<Block> COMBAT_WALKER_CASING = BLOCKS.registerSimpleBlock(
+            "combat_walker_casing", BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.COLOR_GREEN)
+                    .strength(2.5F, 6.0F)
+                    .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops());
+    public static final DeferredItem<BlockItem> COMBAT_WALKER_CASING_ITEM =
+            ITEMS.registerSimpleBlockItem(COMBAT_WALKER_CASING);
 
     public static final DeferredBlock<CombatWalkerWeaponProxyBlock> COMBAT_WALKER_WEAPON_PROXY = BLOCKS.register(
             "combat_walker_weapon_proxy",
@@ -159,7 +173,7 @@ public final class ModRegistry {
 
     private static BlockBehaviour.Properties computerProperties() {
         return BlockBehaviour.Properties.of().mapColor(MapColor.METAL).strength(2.5F, 6.0F)
-                .sound(SoundType.METAL).requiresCorrectToolForDrops();
+                .sound(SoundType.METAL).requiresCorrectToolForDrops().noOcclusion();
     }
 
     public static final DeferredBlock<WalkerHandBlock> WALKER_HAND = BLOCKS.register(
@@ -222,12 +236,7 @@ public final class ModRegistry {
     // present on the walker structure.
     public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_RADAR_CONTROLLER = BLOCKS.register(
             "combat_walker_radar_controller",
-            () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
-                    .mapColor(MapColor.METAL)
-                    .strength(2.0F)
-                    .sound(SoundType.METAL)
-                    .requiresCorrectToolForDrops(),
-                    WalkerEquipmentSlot.RADAR_CONTROLLER));
+            () -> equipmentBlock(WalkerEquipmentSlot.RADAR_CONTROLLER));
 
     public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_RADAR_CONTROLLER_ITEM =
             ITEMS.register(
@@ -240,12 +249,7 @@ public final class ModRegistry {
     public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_MISSILE_RADAR_CONTROLLER =
             BLOCKS.register(
                     "combat_walker_missile_radar_controller",
-                    () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
-                            .mapColor(MapColor.METAL)
-                            .strength(2.0F)
-                            .sound(SoundType.METAL)
-                            .requiresCorrectToolForDrops(),
-                            WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER));
+                    () -> equipmentBlock(WalkerEquipmentSlot.MISSILE_RADAR_CONTROLLER));
 
     public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_MISSILE_RADAR_CONTROLLER_ITEM =
             ITEMS.register(
@@ -256,12 +260,7 @@ public final class ModRegistry {
     public static final DeferredBlock<CombatWalkerEquipmentBlock> COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER =
             BLOCKS.register(
                     "combat_walker_auxiliary_lock_controller",
-                    () -> new CombatWalkerEquipmentBlock(BlockBehaviour.Properties.of()
-                            .mapColor(MapColor.METAL)
-                            .strength(2.0F)
-                            .sound(SoundType.METAL)
-                            .requiresCorrectToolForDrops(),
-                            WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
+                    () -> equipmentBlock(WalkerEquipmentSlot.AUXILIARY_LOCK_CONTROLLER));
 
     public static final DeferredItem<CombatWalkerEquipmentBlockItem> COMBAT_WALKER_AUXILIARY_LOCK_CONTROLLER_ITEM =
             ITEMS.register(
@@ -472,6 +471,21 @@ public final class ModRegistry {
             "combat_walker_weapon_proxy",
             () -> IMenuTypeExtension.create(CombatWalkerWeaponProxyMenu::new));
 
+    public static final DeferredHolder<CreativeModeTab, CreativeModeTab> BLOCKS_TAB =
+            CREATIVE_TABS.register("blocks", () -> CreativeModeTab.builder()
+                    .title(Component.translatable("itemGroup.letitwalk_combat_walkers.blocks"))
+                    .icon(() -> COMBAT_WALKER_CASING_ITEM.get().getDefaultInstance())
+                    .displayItems((parameters, output) -> {
+                        BLOCKS.getEntries().forEach(block -> output.accept(block.get()));
+                        for (var entry : ITEMS.getEntries()) {
+                            Item item = entry.get();
+                            if (!(item instanceof BlockItem)) {
+                                output.accept(item);
+                            }
+                        }
+                    })
+                    .build());
+
     private ModRegistry() {
     }
 
@@ -484,13 +498,15 @@ public final class ModRegistry {
                 .mapColor(MapColor.METAL)
                 .strength(2.0F)
                 .sound(SoundType.METAL)
-                .requiresCorrectToolForDrops(),
+                .requiresCorrectToolForDrops()
+                .noOcclusion(),
                 slot);
     }
 
     public static void register(IEventBus modBus) {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
+        CREATIVE_TABS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
         ENTITY_TYPES.register(modBus);
         MENUS.register(modBus);

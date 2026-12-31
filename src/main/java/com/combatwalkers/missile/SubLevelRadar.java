@@ -71,7 +71,11 @@ final class SubLevelRadar {
 
     List<SubLevelContact> contacts(List<Integer> ids) {
         if (hud == null) {
-            hud = ids.stream().map(id -> surfaces.getOrDefault(id, echoes.get(id).center())).toList();
+            hud = ids.stream().map(id -> {
+                // A retained surface can outlive a rename, or move between limbs of the same unit.
+                SubLevelContact center = echoes.get(id).center();
+                return surfaces.getOrDefault(id, center).withDisplayName(center.displayName());
+            }).toList();
         }
         return hud;
     }
@@ -185,6 +189,7 @@ final class SubLevelRadar {
             if (iff == IffRelation.FRIENDLY) friendlyCount++;
             if (retained == null) nextId--;
             if (surface != null && !surface.member().equals(center.member())) surfaces.remove(id);
+            center = center.withDisplayName(IffService.displayName(level, center.member()));
             echoes.put(id, new Echo(group, center, nearCone, iff));
             points.put(id, point);
             if (sample == null) sample = center.member();

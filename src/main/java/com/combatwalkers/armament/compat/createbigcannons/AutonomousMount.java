@@ -165,7 +165,7 @@ public final class AutonomousMount {
                     || (!mount.cbw$isFixed() && mount.cbw$controlledAimErrorDegrees(center) > FIRE_ALIGNMENT_DEGREES)
                     || CbcSelfOcclusion.straightRayHitsBody(level, ownSubLevels, pose, pose.axis(), distance)
                     || !lineClear(level, pose, target, center)) return;
-            fired = MissileGuidance.withTarget(target, () -> dispatchAuthorizedShot(mount, null, walkerId))
+            fired = MissileGuidance.withTarget(target, computerPos, () -> dispatchAuthorizedShot(mount, null, walkerId))
                     .spawnedProjectiles() > 0;
             if (fired) CbcOrdnanceSupply.recoverSpentBigCartridge(level, proxyPos, big, entity);
             return;

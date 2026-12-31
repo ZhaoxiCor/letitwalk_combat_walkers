@@ -2,6 +2,7 @@ package com.combatwalkers.network;
 
 import com.combatwalkers.ModRegistry;
 import com.combatwalkers.iff.IffRelation;
+import com.combatwalkers.iff.IffService;
 import com.combatwalkers.firecontrol.model.AssistTargetKind;
 import com.combatwalkers.firecontrol.sensor.RadarCapability;
 import com.combatwalkers.firecontrol.sensor.RadarHudContact;
@@ -11,6 +12,7 @@ import com.mojang.logging.LogUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.VarInt;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.phys.Vec3;
@@ -35,7 +37,8 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             LOCKS = 32, CHANGES = 64, FLAGS_KNOWN = RESET | CONFIG | SWEEP | PRIMARY | HAS_ID | LOCKS | CHANGES;
     private static final int CONFIG_ALLOW_FRIENDLY = 1, CONFIG_SCOPE = 2, CONFIG_MISSILE_RADAR = 4,
             CONFIG_KNOWN = CONFIG_ALLOW_FRIENDLY | CONFIG_SCOPE | CONFIG_MISSILE_RADAR;
-    private static final int RELATION_MASK = 3, MEMBER = 4, POINT = 8;
+    private static final int RELATION_MASK = 3, MEMBER = 4, POINT = 8, NAME = 16;
+    private static final StreamCodec<ByteBuf, String> NAME_CODEC = ByteBufCodecs.stringUtf8(IffService.MAX_NAME_LENGTH);
     private static final IffRelation[] RELATIONS = IffRelation.values();
     private static final int MAX_CONTACTS = 2 * MissileTracker.MAX_TARGETS;
     private static final int OBSERVED = 128, LOADED = 128;
@@ -67,10 +70,17 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
         }
     }
 
-    /** Negative IDs identify Sable bodies. Vanilla entity changes carry only an ID and IFF. */
-    public record Change(int id, IffRelation relation, @Nullable UUID member, @Nullable Vec3 point) {
+    /** A null name retains the current member's label, an empty string clears it. Entity IDs never carry labels. */
+    public record Change(int id, IffRelation relation, @Nullable UUID member, @Nullable Vec3 point,
+                         @Nullable String displayName) {
+        public Change(int id, IffRelation relation, @Nullable UUID member, @Nullable Vec3 point) {
+            this(id, relation, member, point, null);
+        }
+
         public Change {
-            if (relation == null || (id >= 0 || relation == IffRelation.EXCLUDED) && (member != null || point != null)
+            if (relation == null || (id >= 0 || relation == IffRelation.EXCLUDED)
+                    && (member != null || point != null || displayName != null)
+                    || displayName != null && displayName.length() > IffService.MAX_NAME_LENGTH
                     || point != null && (!Double.isFinite(point.x) || !Double.isFinite(point.y)
                     || !Double.isFinite(point.z))) {
                 throw new IllegalArgumentException("Invalid radar contact change");
@@ -162,11 +172,13 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
             for (Change change : update.changes) {
                 writeId(buf, change.id);
                 buf.writeByte(change.relation().ordinal()
-                        | (change.member != null ? MEMBER : 0) | (change.point != null ? POINT : 0));
+                        | (change.member != null ? MEMBER : 0) | (change.point != null ? POINT : 0)
+                        | (change.displayName != null ? NAME : 0));
                 if (change.member != null) {
                     buf.writeLong(change.member.getMostSignificantBits()).writeLong(change.member.getLeastSignificantBits());
                 }
                 if (change.point != null) buf.writeDouble(change.point.x).writeDouble(change.point.y).writeDouble(change.point.z);
+                if (change.displayName != null) NAME_CODEC.encode(buf, change.displayName);
             }
         }
     }
@@ -208,12 +220,13 @@ public record RadarHudUpdate(int generation, int sequence, boolean reset, @Nulla
                 changes = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
                     int id = readId(buf), mask = buf.readUnsignedByte();
-                    if ((mask & ~(RELATION_MASK | MEMBER | POINT)) != 0) {
+                    if ((mask & ~(RELATION_MASK | MEMBER | POINT | NAME)) != 0) {
                         throw new DecoderException("Unknown radar change flags");
                     }
                     UUID member = (mask & MEMBER) == 0 ? null : new UUID(buf.readLong(), buf.readLong());
                     Vec3 point = (mask & POINT) == 0 ? null : new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
-                    changes.add(new Change(id, RELATIONS[mask & RELATION_MASK], member, point));
+                    String name = (mask & NAME) == 0 ? null : NAME_CODEC.decode(buf);
+                    changes.add(new Change(id, RELATIONS[mask & RELATION_MASK], member, point, name));
                 }
             }
             return new RadarHudUpdate(generation, sequence, (flags & RESET) != 0, config, sweep,

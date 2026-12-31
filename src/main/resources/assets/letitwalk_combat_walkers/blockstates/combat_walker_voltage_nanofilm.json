@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm"
+      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm"
+      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm"
+      "model": "letitwalk_combat_walkers:block/combat_walker_voltage_nanofilm",
+      "y": 270
     }
   }
 }

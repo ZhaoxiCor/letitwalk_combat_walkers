@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger"
+      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger"
+      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger"
+      "model": "letitwalk_combat_walkers:block/combat_walker_large_shield_recharger",
+      "y": 270
     }
   }
 }

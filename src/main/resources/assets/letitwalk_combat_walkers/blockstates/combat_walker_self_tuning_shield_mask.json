@@ -4,13 +4,16 @@
       "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask"
     },
     "facing=east": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask"
+      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask",
+      "y": 90
     },
     "facing=south": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask"
+      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask",
+      "y": 180
     },
     "facing=west": {
-      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask"
+      "model": "letitwalk_combat_walkers:block/combat_walker_self_tuning_shield_mask",
+      "y": 270
     }
   }
 }

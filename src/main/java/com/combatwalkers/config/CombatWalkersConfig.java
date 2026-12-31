@@ -23,6 +23,7 @@ public final class CombatWalkersConfig {
     public static final ModConfigSpec.IntValue IFF_FRIENDLY_MOB_CHANNEL;
     public static final ModConfigSpec.IntValue IFF_NEUTRAL_MOB_CHANNEL;
     public static final ModConfigSpec.IntValue IFF_HOSTILE_MOB_CHANNEL;
+    public static final ModConfigSpec.IntValue IFF_ALLY_SHARE_RANGE;
     public static final ModConfigSpec.BooleanValue HOSTILE_MOBS_TARGET_WALKERS;
     public static final ModConfigSpec.DoubleValue BLOCK_CHANGE_FALLBACK_DAMAGE;
     public static final ModConfigSpec.DoubleValue PROJECTILE_SWEEP_FALLBACK_DAMAGE;
@@ -44,6 +45,8 @@ public final class CombatWalkersConfig {
         IFF_FRIENDLY_MOB_CHANNEL = builder.defineInRange("friendlyMobChannel", 65534, 1, 65535);
         IFF_NEUTRAL_MOB_CHANNEL = builder.defineInRange("neutralMobChannel", 65533, 1, 65535);
         IFF_HOSTILE_MOB_CHANNEL = builder.defineInRange("hostileMobChannel", 65532, 1, 65535);
+        IFF_ALLY_SHARE_RANGE = builder.comment("Share newly learned enemy channels directly with allied IFF blocks within this many blocks. Zero disables sharing.")
+                .defineInRange("allyShareRange", 96, 0, 4096);
         builder.pop();
         builder.comment("Legacy targeting settings. Use [iff] above to configure target acquisition.").push("targeting");
         LOCK_PLAYERS = builder

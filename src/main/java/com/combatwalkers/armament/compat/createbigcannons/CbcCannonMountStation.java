@@ -495,7 +495,7 @@ public final class CbcCannonMountStation implements WeaponStation, AutonomousSta
             dispatch = dispatchAuthorizedShot(control,
                     CbcShellRecovery.sink(context.level(), context.core(), weaponState), context.core().walkerId());
         } else {
-            dispatch = MissileGuidance.withTarget(context.missileTarget(),
+            dispatch = MissileGuidance.withTarget(context.missileTarget(), context.core().getBlockPos(),
                     () -> dispatchAuthorizedShot(control, null, context.core().walkerId()));
         }
         reportDispatch(context.receipts(), dispatch);

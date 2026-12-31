@@ -16,8 +16,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -30,6 +32,7 @@ import java.util.WeakHashMap;
 
 /** All sensors ask this server-side service for the observer's view of a target. */
 public final class IffService {
+    public static final int MAX_NAME_LENGTH = 32;
     private static final Map<ServerLevel, Set<BlockPos>> CONTROLLERS = new WeakHashMap<>();
     private static final Map<ServerLevel, Index> INDICES = new WeakHashMap<>();
 
@@ -55,8 +58,19 @@ public final class IffService {
         if (SableLifeTargetSource.isAvailable()) IffLifeBodies.clear();
     }
 
+    // A strong block entity reference in INDICES would keep its weak level key alive.
     private record Host(Set<UUID> members, boolean combatWalker, boolean operational,
-                        @Nullable IffChannels channels) {}
+                        @Nullable WeakReference<IffControllerBlockEntity> active) {
+        @Nullable IffControllerBlockEntity controller() {
+            var controller = active == null ? null : active.get();
+            return controller == null || controller.isRemoved() ? null : controller;
+        }
+
+        @Nullable IffChannels channels() {
+            var controller = controller();
+            return controller == null ? null : controller.channels();
+        }
+    }
 
     private static final class Index {
         final long tick;
@@ -65,6 +79,7 @@ public final class IffService {
         final Map<UUID, Host> byCreature = new HashMap<>();
         final Map<BlockPos, Host> observers = new HashMap<>();
         final List<Set<UUID>> ordinary = new ArrayList<>();
+        final List<Host> equipped = new ArrayList<>();
 
         Index(ServerLevel level) {
             tick = level.getGameTime();
@@ -73,13 +88,13 @@ public final class IffService {
             var topology = SubLevelGroups.scan(level, container);
             // The first controller in natural block-position order wins even if a blueprint
             // or a physical merge introduces more than one controller on the same body.
-            Map<UUID, IffChannels> channels = new HashMap<>();
+            Map<UUID, WeakReference<IffControllerBlockEntity>> active = new HashMap<>();
             for (BlockPos pos : CONTROLLERS.getOrDefault(level, Set.of())) {
                 var member = memberAt(level, pos);
                 var group = member == null ? null : topology.byMember().get(member);
                 if (group == null || !level.hasChunkAt(pos)) continue;
                 if (level.getBlockEntity(pos) instanceof IffControllerBlockEntity controller && !controller.isRemoved()) {
-                    channels.putIfAbsent(group.members().iterator().next(), controller.channels());
+                    active.putIfAbsent(group.members().iterator().next(), new WeakReference<>(controller));
                 }
             }
             for (var group : topology.groups()) {
@@ -101,7 +116,8 @@ public final class IffService {
                     operational &= IffLifeBodies.operational(level, group.creatureId());
                 }
                 var ids = Collections.unmodifiableSet(group.members());
-                Host host = new Host(ids, combat, operational, channels.get(ids.iterator().next()));
+                Host host = new Host(ids, combat, operational, active.get(ids.iterator().next()));
+                if (operational && host.active() != null) equipped.add(host);
                 for (UUID member : ids) byMember.put(member, host);
                 if (walkerId != null) byWalker.put(walkerId, host);
                 if (group.creatureId() != null) byCreature.put(group.creatureId(), host);
@@ -143,6 +159,12 @@ public final class IffService {
         return host == null ? subLevel : host.members().iterator().next();
     }
 
+    /** Every part uses the same active IFF controller for its name and channel. */
+    public static String displayName(ServerLevel level, UUID subLevel) {
+        Host host = index(level).byMember.get(subLevel);
+        return host == null || !host.operational() || host.channels() == null ? "" : host.channels().displayName();
+    }
+
     /** One sorted set per ordinary structure. Walkers and life forms use their dedicated sensor sources. */
     public static List<Set<UUID>> structures(ServerLevel level) {
         return Collections.unmodifiableList(index(level).ordinary);
@@ -177,8 +199,54 @@ public final class IffService {
         } else if (target.channels() == null && !CombatWalkersConfig.IFF_LOCK_UNIDENTIFIED_STRUCTURES.get()) {
             return IffRelation.EXCLUDED;
         }
-        return target.channels() == null ? IffRelation.NEUTRAL
-                : identify(observer, target.channels().channel(), IffRelation.NEUTRAL);
+        var profile = target.channels();
+        var controller = observer == null ? null : observer.controller();
+        if (profile == null || controller == null) return IffRelation.NEUTRAL;
+        // Only physical transponders participate in learning, even when a virtual channel has the same number.
+        int channel = profile.channel();
+        return controller.channels().identify(channel,
+                controller.learnedEnemy(channel) ? IffRelation.HOSTILE : IffRelation.NEUTRAL);
+    }
+
+    /** One accepted guided launch starts both the outgoing engagement and the incoming missile warning. */
+    public static void onLaunch(ServerLevel level, BlockPos attacker, UUID targetMember) {
+        Index index = index(level);
+        Host source = host(level, attacker);
+        Host target = index.byMember.get(targetMember);
+        if (source == null || target == null || source == target || !source.operational() || !target.operational()
+                || source.controller() == null || target.controller() == null) return;
+        learnAndShare(level, index, source, target);
+        learnAndShare(level, index, target, source);
+    }
+
+    private static void learnAndShare(ServerLevel level, Index index, Host observer, Host other) {
+        var sender = observer.controller();
+        var profile = other.channels();
+        if (sender == null || profile == null || identify(observer, other) != IffRelation.NEUTRAL
+                || !sender.learnEnemy(profile.channel())) return;
+        int radius = CombatWalkersConfig.IFF_ALLY_SHARE_RANGE.get();
+        if (radius == 0) return;
+        Vec3 origin = worldPosition(level, sender);
+        if (origin == null) return;
+        // One hop only. Never let a unilateral whitelist change an untrusting receiver's state.
+        for (Host ally : index.equipped) {
+            if (ally == observer || ally == other) continue;
+            var receiver = ally.controller();
+            if (receiver == null || sender.channels().identify(receiver.channels().channel(), IffRelation.NEUTRAL) != IffRelation.FRIENDLY
+                    || receiver.channels().identify(sender.channels().channel(), IffRelation.NEUTRAL) != IffRelation.FRIENDLY
+                    || identify(ally, other) != IffRelation.NEUTRAL) continue;
+            Vec3 destination = worldPosition(level, receiver);
+            if (destination != null && origin.distanceToSqr(destination) <= (double) radius * radius) {
+                receiver.learnEnemy(profile.channel());
+            }
+        }
+    }
+
+    @Nullable
+    private static Vec3 worldPosition(ServerLevel level, IffControllerBlockEntity controller) {
+        BlockPos pos = controller.getBlockPos();
+        var body = Sable.HELPER.getContaining(level, pos);
+        return body == null || body.isRemoved() ? null : body.logicalPose().transformPosition(Vec3.atCenterOf(pos));
     }
 
     private static IffRelation identify(@Nullable Host observer, int channel, IffRelation fallback) {
