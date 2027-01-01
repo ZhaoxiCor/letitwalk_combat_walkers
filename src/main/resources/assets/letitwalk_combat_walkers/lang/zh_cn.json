@@ -269,6 +269,7 @@
   "tooltip.letitwalk_combat_walkers.combat_walker_weapon_proxy.recover": "空手潜行右键，取回已拆除手部的武器和弹药",
   "message.letitwalk_combat_walkers.recovered_hands": "已取回 %s 个已拆除手部的装备",
   "block.letitwalk_combat_walkers.combat_walker_energy_proxy": "战斗步行机能量代理",
+  "block.letitwalk_combat_walkers.walker_pipe": "步行机管线",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.summary": "安装在战斗步行机上，从相邻流体容器抽取熔岩或水，为步行机加速回充与散热",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.lava": "熔岩：电容回充由 0.1/s 提升至 1/s（每 5 tick 判定，每次最多抽 5 mB；电容已满时不消耗）",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.water": "水：热量耗散由 0.1/s 提升至 1/s（每 5 tick 判定，每次最多抽 5 mB；无热量时不消耗）",

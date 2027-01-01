@@ -8,6 +8,7 @@
     "letitwalk_combat_walkers:combat_walker_casing",
     "letitwalk_combat_walkers:combat_walker_weapon_proxy",
     "letitwalk_combat_walkers:combat_walker_energy_proxy",
+    "letitwalk_combat_walkers:walker_pipe",
     "letitwalk_combat_walkers:combat_walker_radar_controller",
     "letitwalk_combat_walkers:combat_walker_missile_radar_controller",
     "letitwalk_combat_walkers:combat_walker_auxiliary_lock_controller",

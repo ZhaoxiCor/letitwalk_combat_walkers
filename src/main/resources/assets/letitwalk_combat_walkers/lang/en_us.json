@@ -269,6 +269,7 @@
   "tooltip.letitwalk_combat_walkers.combat_walker_weapon_proxy.recover": "Sneak and right-click with an empty hand to retrieve gear from removed hands",
   "message.letitwalk_combat_walkers.recovered_hands": "Recovered equipment from %s removed hands",
   "block.letitwalk_combat_walkers.combat_walker_energy_proxy": "Combat Walker Energy Proxy",
+  "block.letitwalk_combat_walkers.walker_pipe": "Walker Pipe",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.summary": "Mounted on a combat walker to draw lava or water from adjacent fluid containers, accelerating capacitor recharge and heat dissipation",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.lava": "Lava: capacitor recharge rises from 0.1/s to 1/s (checked every 5 ticks, up to 5 mB drawn per check; nothing is drawn while the capacitor is full)",
   "tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.water": "Water: heat dissipation rises from 0.1/s to 1/s (checked every 5 ticks, up to 5 mB drawn per check; nothing is drawn while there is no heat)",

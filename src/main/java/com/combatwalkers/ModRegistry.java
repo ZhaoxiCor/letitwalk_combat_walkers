@@ -13,6 +13,7 @@ import com.combatwalkers.content.CombatWalkerCoreProfile;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
+import com.combatwalkers.content.WalkerPipeBlock;
 import com.combatwalkers.content.CombatWalkerEquipmentBlock;
 import com.combatwalkers.content.CombatWalkerEquipmentBlockItem;
 import com.combatwalkers.content.CombatWalkerHitbox;
@@ -144,6 +145,12 @@ public final class ModRegistry {
     public static final DeferredItem<CombatWalkerEnergyProxyItem> COMBAT_WALKER_ENERGY_PROXY_ITEM = ITEMS.register(
             "combat_walker_energy_proxy",
             () -> new CombatWalkerEnergyProxyItem(COMBAT_WALKER_ENERGY_PROXY.get(), new Item.Properties()));
+
+    public static final DeferredBlock<WalkerPipeBlock> WALKER_PIPE = BLOCKS.register("walker_pipe",
+            () -> new WalkerPipeBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL).strength(1.5F, 4.0F)
+                    .sound(SoundType.COPPER).requiresCorrectToolForDrops().noOcclusion()));
+    public static final DeferredItem<BlockItem> WALKER_PIPE_ITEM = ITEMS.registerSimpleBlockItem(WALKER_PIPE);
 
     public static final DeferredBlock<CbcMountProxyBlock> CBC_MOUNT_PROXY = BLOCKS.register(
             "cbc_mount_proxy",

@@ -1,52 +1,47 @@
 {
   "parent": "minecraft:block/block",
   "textures": {
-    "particle": "letitwalk_combat_walkers:block/olive/casing",
-    "iron": "letitwalk_combat_walkers:block/olive/iron",
-    "bolt": "letitwalk_combat_walkers:block/olive/bolt",
-    "paint": "letitwalk_combat_walkers:block/olive/paint",
-    "paint_14": "letitwalk_combat_walkers:block/olive/paint_14",
-    "walker_hand_thumb_dist": "letitwalk_combat_walkers:block/olive/walker_hand_thumb_dist",
-    "dark": "letitwalk_combat_walkers:block/olive/dark"
+    "particle": "#atlas",
+    "atlas": "letitwalk_combat_walkers:block/olive/walker_hand"
   },
   "render_type": "minecraft:cutout",
   "elements": [
     {
       "from": [13, 10, 13], "to": [15, 13, 14],
       "faces": {
-        "north": {"uv": [5, 0, 7, 3], "texture": "#iron"},
-        "east": {"uv": [5, 1, 6, 4], "texture": "#iron"},
-        "west": {"uv": [5, 1, 6, 4], "texture": "#iron"},
-        "up": {"uv": [0, 0, 2, 1], "texture": "#bolt"},
-        "down": {"uv": [0, 0, 2, 1], "texture": "#bolt"}
+        "north": {"uv": [5.1666667, 8.5, 5.5, 9], "texture": "#atlas"},
+        "east": {"uv": [13.3333333, 8.6666667, 13.5, 9.1666667], "texture": "#atlas"},
+        "west": {"uv": [13.8333333, 8.6666667, 14, 9.1666667], "texture": "#atlas"},
+        "up": {"uv": [5.5, 14, 5.8333333, 14.1666667], "texture": "#atlas"},
+        "down": {"uv": [6.1666667, 14, 6.5, 14.1666667], "texture": "#atlas"}
       }
     },
     {
       "from": [13, 10, 14], "to": [15, 13, 15],
       "faces": {
-        "east": {"uv": [0, 8, 1, 11], "texture": "#paint"},
-        "south": {"uv": [1, 5, 3, 8], "texture": "#paint_14"},
-        "up": {"uv": [3, 0, 5, 1], "texture": "#walker_hand_thumb_dist"},
-        "down": {"uv": [9, 0, 11, 1], "texture": "#paint"}
+        "east": {"uv": [14.3333333, 8.6666667, 14.5, 9.1666667], "texture": "#atlas"},
+        "south": {"uv": [5.8333333, 8.5, 6.1666667, 9], "texture": "#atlas"},
+        "up": {"uv": [6.8333333, 14, 7.1666667, 14.1666667], "texture": "#atlas"},
+        "down": {"uv": [7.5, 14, 7.8333333, 14.1666667], "texture": "#atlas"}
       }
     },
     {
       "from": [13, 10, 15], "to": [14, 13, 16],
       "faces": {
-        "east": {"uv": [0, 8, 1, 11], "texture": "#paint"},
-        "south": {"uv": [2, 0, 3, 3], "texture": "#walker_hand_thumb_dist"},
-        "up": {"uv": [9, 0, 10, 1], "texture": "#paint"},
-        "down": {"uv": [9, 0, 10, 1], "texture": "#paint"}
+        "east": {"uv": [14.8333333, 8.6666667, 15, 9.1666667], "texture": "#atlas"},
+        "south": {"uv": [15.3333333, 8.6666667, 15.5, 9.1666667], "texture": "#atlas"},
+        "up": {"uv": [3.1666667, 14.5, 3.3333333, 14.6666667], "texture": "#atlas"},
+        "down": {"uv": [3.6666667, 14.5, 3.8333333, 14.6666667], "texture": "#atlas"}
       }
     },
     {
       "from": [12, 10, 14], "to": [13, 13, 16],
       "faces": {
-        "north": {"uv": [4, 1, 5, 4], "texture": "#dark"},
-        "south": {"uv": [4, 1, 5, 4], "texture": "#dark"},
-        "west": {"uv": [0, 0, 2, 3], "texture": "#walker_hand_thumb_dist"},
-        "up": {"uv": [1, 1, 2, 3], "texture": "#dark"},
-        "down": {"uv": [1, 1, 2, 3], "texture": "#dark"}
+        "north": {"uv": [0.1666667, 9, 0.3333333, 9.5], "texture": "#atlas"},
+        "south": {"uv": [0.6666667, 9, 0.8333333, 9.5], "texture": "#atlas"},
+        "west": {"uv": [6.5, 8.5, 6.8333333, 9], "texture": "#atlas"},
+        "up": {"uv": [11.1666667, 11.5, 11.3333333, 11.8333333], "texture": "#atlas"},
+        "down": {"uv": [11.6666667, 11.5, 11.8333333, 11.8333333], "texture": "#atlas"}
       }
     }
   ]
