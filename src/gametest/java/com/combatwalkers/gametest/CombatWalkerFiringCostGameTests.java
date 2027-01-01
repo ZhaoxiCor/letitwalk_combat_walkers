@@ -213,11 +213,11 @@ public final class CombatWalkerFiringCostGameTests {
 
     @GameTest(template = "chair_test", batch = "firing_cost")
     public static void firingHeatDoesNotPausePassiveDissipation(GameTestHelper h) {
-        // Passive base dissipation (no water): 5.0 -> 4.9 over one second.
+        // Passive dissipation: 5.0 -> 4.9 over one second.
         CombatWalkerState base = new CombatWalkerState();
         base.setHeat(5.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            base.tickHeat(false, false);
+            base.tickHeat(false);
         }
         checkStat(h, "base dissipation alone", base.heat(), 4.9D);
 
@@ -227,28 +227,12 @@ public final class CombatWalkerFiringCostGameTests {
         CombatWalkerState firing = new CombatWalkerState();
         firing.setHeat(5.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            firing.tickHeat(false, false);
+            firing.tickHeat(false);
             firing.addHeat(0.075D);
         }
         checkStat(h, "heat with firing while dissipating", firing.heat(), 6.4D);
         checkStat(h, "gross firing heat over 1s", firing.heat() - base.heat(), 1.5D);
 
-        // Water-boosted dissipation (1/s): 5.0 -> 4.0 over one second.
-        CombatWalkerState wetBase = new CombatWalkerState();
-        wetBase.setHeat(5.0D);
-        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            wetBase.tickHeat(false, true);
-        }
-        checkStat(h, "water-boosted dissipation alone", wetBase.heat(), 4.0D);
-
-        CombatWalkerState wetFiring = new CombatWalkerState();
-        wetFiring.setHeat(5.0D);
-        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            wetFiring.tickHeat(false, true);
-            wetFiring.addHeat(0.075D);
-        }
-        checkStat(h, "heat with firing while water-boosted", wetFiring.heat(), 5.5D);
-        checkStat(h, "gross firing heat with water boost", wetFiring.heat() - wetBase.heat(), 1.5D);
         h.succeed();
     }
 

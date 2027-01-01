@@ -3,41 +3,24 @@ package com.combatwalkers.content;
 import com.combatwalkers.ModRegistry;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.FluidType;
+import net.neoforged.neoforge.fluids.FluidUtil;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Block entity for the energy proxy.
- *
- * <p>Work is throttled to one evaluation every {@link #CHECK_INTERVAL_TICKS}
- * ticks. On an evaluation tick the proxy locates its combat walker, claims the
- * walker's single proxy slot, and checks whether the capacitor is not full or
- * heat is present. Only when a boost is actually needed (and not already
- * prepaid) does it inspect the six neighbouring blocks for fluid handlers.</p>
- *
- * <p>A successful supply drains up to {@link #FLUID_PER_CHECK} mB in one batch
- * and prepays the same number of boosted walker ticks (1 mB per boosted tick),
- * so the boosted rate stays at 1/s while container access happens only once
- * per 5 ticks. The proxy holds no inventory and no fluid buffer.</p>
- */
+/** Pumps lava from connected storage and the walker into machine inputs, with no local buffer. */
 public class CombatWalkerEnergyProxyBlockEntity extends BlockEntity {
-    /** Evaluate fluid need and scan neighbouring containers every this many ticks. */
     public static final int CHECK_INTERVAL_TICKS = 5;
-    /** Fluid drained per boosted walker tick: 1 mB. */
-    public static final int FLUID_PER_BOOSTED_TICK = 1;
-    /** Fluid drained per evaluation tick: enough for 5 boosted ticks, i.e. 5 mB. */
-    public static final int FLUID_PER_CHECK = CHECK_INTERVAL_TICKS * FLUID_PER_BOOSTED_TICK;
+    private int nextOutput;
+    @Nullable private WalkerPipeNetwork network;
 
     public CombatWalkerEnergyProxyBlockEntity(BlockPos pos, BlockState state) {
         super(ModRegistry.COMBAT_WALKER_ENERGY_PROXY_BE.get(), pos, state);
@@ -50,11 +33,6 @@ public class CombatWalkerEnergyProxyBlockEntity extends BlockEntity {
         return gameTime % CHECK_INTERVAL_TICKS == 0L;
     }
 
-    /**
-     * Server tick. Off-schedule ticks return immediately before any walker or
-     * container lookup. On schedule ticks: find the walker core, enforce the one
-     * proxy per walker slot, check need, and only then scan adjacent containers.
-     */
     public static void serverTick(Level level, BlockPos pos, CombatWalkerEnergyProxyBlockEntity proxy) {
         if (!(level instanceof ServerLevel server) || proxy == null || proxy.isRemoved()) {
             return;
@@ -62,7 +40,7 @@ public class CombatWalkerEnergyProxyBlockEntity extends BlockEntity {
         if (!isCheckTick(server.getGameTime())) {
             return;
         }
-        WalkerCoreBlockEntity core = CombatWalkerControllerBlock.findWalkerCore(server, pos);
+        WalkerCoreBlockEntity core = proxy.resolveCore(server);
         if (!(core instanceof CombatWalkerAccess access) || !access.isCombatWalker()) {
             return;
         }
@@ -73,14 +51,45 @@ public class CombatWalkerEnergyProxyBlockEntity extends BlockEntity {
         if (!claimProxySlot(server, pos, core, state)) {
             return;
         }
-        if (!needsFluid(state)) {
-            return;
+        WalkerPipeNetwork network = proxy.networkFor(server, core, state.isConstructionMode());
+        network.refreshHandlers(server, core);
+        if (!network.sources.isEmpty() && !network.outputs.isEmpty()) {
+            proxy.nextOutput = distribute(network.sources, network.outputs, proxy.nextOutput);
         }
-        List<IFluidHandler> handlers = adjacentFluidHandlers(server, pos);
-        if (handlers.isEmpty()) {
-            return;
+        // Only reusable storage contributes to the fuel gauge, not machine input buffers.
+        state.updateLavaStorage(network.lavaStorage(), server.getGameTime() + CHECK_INTERVAL_TICKS);
+    }
+
+    @Nullable
+    private WalkerCoreBlockEntity resolveCore(ServerLevel level) {
+        if (network != null && level.hasChunkAt(network.corePos)) {
+            WalkerCoreBlockEntity core = WalkerCoreBlockEntity.at(level, network.corePos);
+            if (core != null && !core.isRemoved()) return core;
         }
-        supplyFromFluidHandlers(state, handlers);
+        return CombatWalkerControllerBlock.findWalkerCore(level, worldPosition);
+    }
+
+    private WalkerPipeNetwork networkFor(ServerLevel level, WalkerCoreBlockEntity core, boolean building) {
+        // Bootstrap once on load. A live, locked walker keeps its last set of connected ports.
+        if (network == null || !network.corePos.equals(core.getBlockPos()) || (building && network.needsScan())) {
+            network = new WalkerPipeNetwork(level, worldPosition, core);
+        }
+        return network;
+    }
+
+    /** Commit any edits made since the last pump tick before closing construction mode. */
+    public static void finishConstruction(WalkerCoreBlockEntity core, CombatWalkerState state) {
+        BlockPos pos = state.energyProxyPos();
+        if (pos != null && core.getLevel() instanceof ServerLevel level && level.hasChunkAt(pos)
+                && level.getBlockEntity(pos) instanceof CombatWalkerEnergyProxyBlockEntity proxy) {
+            proxy.networkFor(level, core, true);
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        network = null;
+        super.setRemoved();
     }
 
     /**
@@ -131,103 +140,33 @@ public class CombatWalkerEnergyProxyBlockEntity extends BlockEntity {
         return level.getBlockEntity(bound) instanceof CombatWalkerEnergyProxyBlockEntity;
     }
 
-    /**
-     * A fluid is needed only when the walker actually has work for it and no
-     * prepaid boosted ticks of that kind remain.
-     */
-    static boolean needsFluid(CombatWalkerState state) {
-        boolean lava = state.needsCapacitorCharge() && !state.hasLavaBoostCredit();
-        boolean water = state.hasHeatToDissipate() && !state.hasWaterBoostCredit();
-        return lava || water;
-    }
-
-    /**
-     * Drains the needed fluids from the supplied handlers and prepays the
-     * matching boosted ticks on the walker state.
-     *
-     * <ul>
-     *     <li>Lava is drained only while the capacitor is below maximum and no
-     *     lava boosted tick is banked.</li>
-     *     <li>Water is drained only while heat is above zero and no water boosted
-     *     tick is banked.</li>
-     * </ul>
-     * At most {@link #FLUID_PER_CHECK} mB of each kind is pulled per call. A
-     * partial supply prepays only the ticks it actually paid for.
-     */
-    public static void supplyFromFluidHandlers(CombatWalkerState state, List<IFluidHandler> handlers) {
-        if (state == null || state.isDestroyed() || handlers == null || handlers.isEmpty()) {
-            return;
-        }
-        if (state.needsCapacitorCharge() && !state.hasLavaBoostCredit()) {
-            int drained = drainFluid(handlers, Fluids.LAVA, FLUID_PER_CHECK);
-            int boostedTicks = drained / FLUID_PER_BOOSTED_TICK;
-            if (boostedTicks > 0) {
-                state.grantLavaBoost(boostedTicks);
-            }
-        }
-        if (state.hasHeatToDissipate() && !state.hasWaterBoostCredit()) {
-            int drained = drainFluid(handlers, Fluids.WATER, FLUID_PER_CHECK);
-            int boostedTicks = drained / FLUID_PER_BOOSTED_TICK;
-            if (boostedTicks > 0) {
-                state.grantWaterBoost(boostedTicks);
-            }
-        }
-    }
-
-    private static List<IFluidHandler> adjacentFluidHandlers(ServerLevel level, BlockPos pos) {
-        List<IFluidHandler> handlers = new ArrayList<>();
-        for (Direction direction : Direction.values()) {
-            BlockPos neighbor = pos.relative(direction);
-            if (!level.isLoaded(neighbor)) {
-                continue;
-            }
-            IFluidHandler handler = level.getCapability(
-                    Capabilities.FluidHandler.BLOCK, neighbor, direction.getOpposite());
-            if (handler == null) {
-                BlockEntity blockEntity = level.getBlockEntity(neighbor);
-                if (blockEntity instanceof IFluidHandler fluidHandler) {
-                    handler = fluidHandler;
+    /** Share one bucket per evaluation across all branches, rotating the first served endpoint. */
+    public static int distribute(List<IFluidHandler> sources, List<IFluidHandler> outputs, int cursor) {
+        if (outputs.isEmpty()) return 0;
+        int start = Math.floorMod(cursor, outputs.size());
+        int remaining = FluidType.BUCKET_VOLUME;
+        for (int i = 0; i < outputs.size(); i++) {
+            int index = (start + i) % outputs.size();
+            IFluidHandler output = outputs.get(index);
+            // Skip full machines before walking the source list.
+            int demand = output.fill(new FluidStack(Fluids.LAVA, remaining), IFluidHandler.FluidAction.SIMULATE);
+            if (demand <= 0) continue;
+            for (IFluidHandler source : sources) {
+                if (demand <= 0) break;
+                if (source == output) continue;
+                for (int tank = 0; tank < source.getTanks(); tank++) {
+                    FluidStack stored = source.getFluidInTank(tank);
+                    if (stored.isEmpty() || !stored.is(Fluids.LAVA)) continue;
+                    // Simulate both drain and fill for this exact fluid and its components before extracting.
+                    FluidStack offer = stored.copyWithAmount(Math.min(demand, stored.getAmount()));
+                    int moved = FluidUtil.tryFluidTransfer(output, source, offer, true).getAmount();
+                    demand -= moved;
+                    remaining -= moved;
+                    if (remaining <= 0) return (index + 1) % outputs.size();
+                    if (demand <= 0) break;
                 }
             }
-            if (handler != null) {
-                handlers.add(handler);
-            }
         }
-        return handlers;
-    }
-
-    /**
-     * Pulls up to {@code maxAmount} mB of the exact fluid across the supplied
-     * handlers, moving on to the next handler for any remainder. Each handler is
-     * simulated first so it is never asked for more than it really has. Other
-     * fluids in the same handler are untouched.
-     */
-    private static int drainFluid(List<IFluidHandler> handlers, Fluid fluid, int maxAmount) {
-        if (maxAmount <= 0) {
-            return 0;
-        }
-        int remaining = maxAmount;
-        int total = 0;
-        for (IFluidHandler handler : handlers) {
-            if (handler == null || remaining <= 0) {
-                continue;
-            }
-            FluidStack simulated = handler.drain(new FluidStack(fluid, remaining), IFluidHandler.FluidAction.SIMULATE);
-            if (simulated == null || simulated.isEmpty() || !simulated.is(fluid)) {
-                continue;
-            }
-            int available = Math.min(remaining, simulated.getAmount());
-            if (available <= 0) {
-                continue;
-            }
-            FluidStack drained = handler.drain(new FluidStack(fluid, available), IFluidHandler.FluidAction.EXECUTE);
-            if (drained == null || drained.isEmpty() || !drained.is(fluid)) {
-                continue;
-            }
-            int moved = Math.min(available, drained.getAmount());
-            total += moved;
-            remaining -= moved;
-        }
-        return total;
+        return (start + 1) % outputs.size();
     }
 }

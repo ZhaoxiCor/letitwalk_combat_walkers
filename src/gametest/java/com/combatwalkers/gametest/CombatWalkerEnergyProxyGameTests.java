@@ -5,6 +5,8 @@ import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
 import com.combatwalkers.content.CombatWalkerState;
+import com.combatwalkers.content.WalkerLavaStorage;
+import com.simibubi.create.content.fluids.tank.CreativeFluidTankBlockEntity.CreativeSmartFluidTank;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -21,12 +23,11 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
+import java.util.Set;
 
 @GameTestHolder(ModRegistry.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class CombatWalkerEnergyProxyGameTests {
-    private static final double EPS = 1.0E-6D;
-
     private CombatWalkerEnergyProxyGameTests() {
     }
 
@@ -63,10 +64,8 @@ public final class CombatWalkerEnergyProxyGameTests {
 
     @GameTest(template = "chair_test", batch = "energy_proxy")
     public static void energyProxyScheduleEveryFiveTicks(GameTestHelper h) {
-        if (CombatWalkerEnergyProxyBlockEntity.CHECK_INTERVAL_TICKS != 5
-                || CombatWalkerEnergyProxyBlockEntity.FLUID_PER_BOOSTED_TICK != 1
-                || CombatWalkerEnergyProxyBlockEntity.FLUID_PER_CHECK != 5) {
-            h.fail("energy proxy schedule constants mismatch");
+        if (CombatWalkerEnergyProxyBlockEntity.CHECK_INTERVAL_TICKS != 5) {
+            h.fail("energy proxy schedule interval mismatch");
             return;
         }
         for (long t = 0L; t < 25L; t++) {
@@ -81,224 +80,69 @@ public final class CombatWalkerEnergyProxyGameTests {
 
     @GameTest(template = "chair_test", batch = "energy_proxy")
     public static void energyProxyIdleConsumesNoFluid(GameTestHelper h) {
-        CombatWalkerState state = new CombatWalkerState();
-        FluidTank lavaTank = tank(Fluids.LAVA, 1000);
-        FluidTank waterTank = tank(Fluids.WATER, 1000);
-        List<IFluidHandler> handlers = List.of(lavaTank, waterTank);
-
-        // Fresh walker: capacitor full and no heat, so neither fluid may be drawn.
-        for (long t = 0L; t <= 100L; t += CombatWalkerEnergyProxyBlockEntity.CHECK_INTERVAL_TICKS) {
-            CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-            if (state.hasLavaBoostCredit() || state.hasWaterBoostCredit()) {
-                h.fail("fresh walker must not receive any boost credit at tick " + t);
-                return;
-            }
-        }
-        if (lavaTank.getFluidAmount() != 1000 || waterTank.getFluidAmount() != 1000) {
-            h.fail("idle proxy consumed fluid: lava=" + lavaTank.getFluidAmount()
-                    + " water=" + waterTank.getFluidAmount());
-            return;
-        }
-        if (state.needsCapacitorCharge() || state.hasHeatToDissipate()) {
-            h.fail("fresh walker should report full capacitor and zero heat");
+        FluidTank lava = tank(Fluids.LAVA, 1000);
+        FluidTank water = tank(Fluids.WATER, 1000);
+        List<IFluidHandler> sources = List.of(lava, water);
+        CombatWalkerEnergyProxyBlockEntity.distribute(sources, List.of(), 0);
+        CombatWalkerEnergyProxyBlockEntity.distribute(sources, List.of(tank(Fluids.WATER, 1000)), 0);
+        if (lava.getFluidAmount() != 1000 || water.getFluidAmount() != 1000) {
+            h.fail("missing or full receivers must not consume fluid");
             return;
         }
         h.succeed();
     }
 
     @GameTest(template = "chair_test", batch = "energy_proxy")
-    public static void energyProxyLavaBoostsCapacitorRecharge(GameTestHelper h) {
-        CombatWalkerState state = new CombatWalkerState();
-        state.addCapacitance(-5.0D);
-        checkStat(h, "drained capacitance", state.capacitance(), 5.0D);
-        FluidTank lavaTank = tank(Fluids.LAVA, 1000);
-        FluidTank waterTank = tank(Fluids.WATER, 1000);
-        List<IFluidHandler> handlers = List.of(lavaTank, waterTank);
-
-        // One evaluation drains a 5 mB batch and prepays 5 boosted ticks.
-        CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-        if (lavaTank.getFluidAmount() != 995 || state.lavaBoostTicks() != 5 || state.hasWaterBoostCredit()) {
-            h.fail("first lava batch mismatch: lava=" + lavaTank.getFluidAmount()
-                    + " credits=" + state.lavaBoostTicks());
+    public static void energyProxyCountsOnlyLavaStorage(GameTestHelper h) {
+        FluidTank lava = new FluidTank(4000);
+        lava.fill(new FluidStack(Fluids.LAVA, 1500), IFluidHandler.FluidAction.EXECUTE);
+        CreativeSmartFluidTank creative = new CreativeSmartFluidTank(8000, ignored -> {});
+        Set<IFluidHandler> tanks = Set.of(lava, new FluidTank(2000), tank(Fluids.WATER, 1000),
+                new FluidTank(3000, stack -> stack.is(Fluids.WATER)), creative);
+        WalkerLavaStorage expected = new WalkerLavaStorage(1500, 6000, false);
+        if (!WalkerLavaStorage.measure(tanks).equals(expected)) {
+            h.fail("only lava and empty lava-compatible tanks should contribute capacity");
             return;
         }
-        // A second evaluation while credit is still banked must not drain again.
-        CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-        if (lavaTank.getFluidAmount() != 995 || state.lavaBoostTicks() != 5) {
-            h.fail("banked lava credit was drained twice: lava=" + lavaTank.getFluidAmount()
-                    + " credits=" + state.lavaBoostTicks());
+        creative.setContainedFluid(new FluidStack(Fluids.LAVA, 1000));
+        if (!WalkerLavaStorage.measure(tanks).infinite()) {
+            h.fail("a creative lava tank should make both readings infinite");
             return;
         }
-        if (waterTank.getFluidAmount() != 1000) {
-            h.fail("water must stay untouched without heat, left " + waterTank.getFluidAmount());
-            return;
-        }
-
-        // One full second of the real 5-tick schedule: 4 batches = 20 mB, +1.0 capacitance.
-        for (long t = 0L; t < CombatWalkerState.TICKS_PER_SECOND; t++) {
-            if (CombatWalkerEnergyProxyBlockEntity.isCheckTick(t)) {
-                CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-            }
-            boolean lavaSupplied = state.useLavaBoostTick();
-            if (!lavaSupplied) {
-                h.fail("lava boost credit missing at tick " + t);
-                return;
-            }
-            state.tickCapacitorRecharge(lavaSupplied);
-        }
-        checkStat(h, "capacitance after 1s lava boost", state.capacitance(), 6.0D);
-        if (lavaTank.getFluidAmount() != 980 || state.lavaBoostTicks() != 0) {
-            h.fail("lava batch accounting mismatch: lava=" + lavaTank.getFluidAmount()
-                    + " credits=" + state.lavaBoostTicks());
-            return;
-        }
-        if (waterTank.getFluidAmount() != 1000) {
-            h.fail("water must stay untouched while cooling is not needed, left " + waterTank.getFluidAmount());
-            return;
-        }
-
-        // One full second without supply: default recharge is only +0.1.
-        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            boolean lavaSupplied = state.useLavaBoostTick();
-            if (lavaSupplied) {
-                h.fail("unexpected stale lava boost");
-                return;
-            }
-            state.tickCapacitorRecharge(lavaSupplied);
-        }
-        checkStat(h, "capacitance after 1s base recharge", state.capacitance(), 6.1D);
-
-        // With no lava available the proxy falls back to the base rate.
-        FluidTank waterOnly = tank(Fluids.WATER, 1000);
-        List<IFluidHandler> noLava = List.of(waterOnly);
-        CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, noLava);
-        if (state.hasLavaBoostCredit()) {
-            h.fail("lava boost granted without any lava");
-            return;
-        }
-        state.tickCapacitorRecharge(state.useLavaBoostTick());
-        checkStat(h, "base recharge without lava", state.capacitance(), 6.105D);
-        if (waterOnly.getFluidAmount() != 1000) {
-            h.fail("water-only tank must not be drained for capacitor recharge");
+        creative.setContainedFluid(new FluidStack(Fluids.WATER, 1000));
+        if (!WalkerLavaStorage.measure(tanks).equals(expected) || lava.getFluidAmount() != 1500) {
+            h.fail("changing creative fluid must restore the finite reading without draining lava");
             return;
         }
         h.succeed();
     }
 
     @GameTest(template = "chair_test", batch = "energy_proxy")
-    public static void energyProxyWaterBoostsHeatDissipation(GameTestHelper h) {
-        CombatWalkerState state = new CombatWalkerState();
-        state.setHeat(5.0D);
-        FluidTank lavaTank = tank(Fluids.LAVA, 1000);
-        FluidTank waterTank = tank(Fluids.WATER, 1000);
-        List<IFluidHandler> handlers = List.of(lavaTank, waterTank);
-
-        // One full second of the real 5-tick schedule: 4 batches = 20 mB, -1.0 heat.
-        for (long t = 0L; t < CombatWalkerState.TICKS_PER_SECOND; t++) {
-            if (CombatWalkerEnergyProxyBlockEntity.isCheckTick(t)) {
-                CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-            }
-            boolean waterSupplied = state.useWaterBoostTick();
-            if (!waterSupplied) {
-                h.fail("water boost credit missing at tick " + t);
-                return;
-            }
-            state.tickHeat(false, waterSupplied);
-        }
-        checkStat(h, "heat after 1s water boost", state.heat(), 4.0D);
-        if (waterTank.getFluidAmount() != 980 || state.waterBoostTicks() != 0) {
-            h.fail("water batch accounting mismatch: water=" + waterTank.getFluidAmount()
-                    + " credits=" + state.waterBoostTicks());
-            return;
-        }
-        if (lavaTank.getFluidAmount() != 1000) {
-            h.fail("lava must stay untouched while capacitor is full, left " + lavaTank.getFluidAmount());
-            return;
-        }
-
-        // One full second without supply: default dissipation is only -0.1.
-        for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
-            boolean waterSupplied = state.useWaterBoostTick();
-            if (waterSupplied) {
-                h.fail("unexpected stale water boost");
-                return;
-            }
-            state.tickHeat(false, waterSupplied);
-        }
-        checkStat(h, "heat after 1s base dissipation", state.heat(), 3.9D);
-
-        // Heat near zero: one batch is prepaid only while heat exists. The unused
-        // credit stays banked and no extra water is drained once heat reaches zero.
-        state.setHeat(0.02D);
-        FluidTank smallWater = tank(Fluids.WATER, 100);
-        List<IFluidHandler> waterOnly = List.of(smallWater);
-        for (long t = 100L; t < 110L; t++) {
-            if (CombatWalkerEnergyProxyBlockEntity.isCheckTick(t)) {
-                CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, waterOnly);
-            }
-            boolean waterSupplied = state.useWaterBoostTick();
-            state.tickHeat(false, waterSupplied);
-        }
-        checkStat(h, "heat cooled to zero", state.heat(), 0.0D);
-        if (smallWater.getFluidAmount() != 95 || state.waterBoostTicks() != 4) {
-            h.fail("zero-heat batch accounting mismatch: water=" + smallWater.getFluidAmount()
-                    + " credits=" + state.waterBoostTicks());
-            return;
-        }
-        for (long t = 110L; t < 120L; t++) {
-            if (CombatWalkerEnergyProxyBlockEntity.isCheckTick(t)) {
-                CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, waterOnly);
-            }
-            if (state.useWaterBoostTick()) {
-                h.fail("water boost used with zero heat at tick " + t);
-                return;
-            }
-            state.tickHeat(false, false);
-        }
-        checkStat(h, "heat stays zero", state.heat(), 0.0D);
-        if (smallWater.getFluidAmount() != 95 || state.waterBoostTicks() != 4) {
-            h.fail("water was consumed while heat was zero: water=" + smallWater.getFluidAmount()
-                    + " credits=" + state.waterBoostTicks());
+    public static void energyProxyRespectsReceiverFiltersAndCapacity(GameTestHelper h) {
+        FluidTank lava = tank(Fluids.LAVA, 1000);
+        FluidTank small = tank(Fluids.LAVA, 60);
+        FluidTank water = tank(Fluids.WATER, 1000);
+        FluidTank waterOnly = new FluidTank(200, stack -> stack.is(Fluids.WATER));
+        FluidTank receiver = new FluidTank(125);
+        CombatWalkerEnergyProxyBlockEntity.distribute(List.of(water, small, lava), List.of(waterOnly, receiver), 0);
+        if (!waterOnly.isEmpty() || !receiver.getFluid().is(Fluids.LAVA) || receiver.getFluidAmount() != 125
+                || lava.getFluidAmount() != 935 || small.getFluidAmount() != 0 || water.getFluidAmount() != 1000) {
+            h.fail("proxy must send only lava, combining sources up to the available receiver capacity");
             return;
         }
         h.succeed();
     }
 
     @GameTest(template = "chair_test", batch = "energy_proxy")
-    public static void energyProxyPartialAndMultipleHandlers(GameTestHelper h) {
-        CombatWalkerState state = new CombatWalkerState();
-        state.addCapacitance(-5.0D);
-        state.setHeat(5.0D);
-        FluidTank smallLava = tank(Fluids.LAVA, 2);
-        FluidTank smallWater = tank(Fluids.WATER, 3);
-        FluidTank moreLava = tank(Fluids.LAVA, 10);
-        List<IFluidHandler> handlers = List.of(smallLava, smallWater, moreLava);
-
-        CombatWalkerEnergyProxyBlockEntity.supplyFromFluidHandlers(state, handlers);
-        if (smallLava.getFluidAmount() != 0 || moreLava.getFluidAmount() != 7
-                || state.lavaBoostTicks() != 5) {
-            h.fail("lava did not fill the batch across handlers: small=" + smallLava.getFluidAmount()
-                    + " more=" + moreLava.getFluidAmount() + " credits=" + state.lavaBoostTicks());
-            return;
-        }
-        if (smallWater.getFluidAmount() != 0 || state.waterBoostTicks() != 3) {
-            h.fail("partial water supply should prepay only 3 ticks: water=" + smallWater.getFluidAmount()
-                    + " credits=" + state.waterBoostTicks());
-            return;
-        }
-        // Ticks prepaid with a partial supply still deliver the full boosted rate.
-        state.setHeat(1.0D);
-        for (int i = 0; i < 3; i++) {
-            boolean supplied = state.useWaterBoostTick();
-            if (!supplied) {
-                h.fail("partial water credit ended early at tick " + i);
-                return;
-            }
-            state.tickHeat(false, supplied);
-        }
-        checkStat(h, "heat after 3 prepaid ticks", state.heat(), 0.85D);
-        if (state.useWaterBoostTick()) {
-            h.fail("water credit exceeded the 3 mB actually supplied");
+    public static void energyProxyRotatesBranches(GameTestHelper h) {
+        FluidTank source = tank(Fluids.LAVA, 3000);
+        FluidTank left = new FluidTank(3000);
+        FluidTank right = new FluidTank(3000);
+        List<IFluidHandler> outputs = List.of(left, right);
+        int next = CombatWalkerEnergyProxyBlockEntity.distribute(List.of(source), outputs, 0);
+        CombatWalkerEnergyProxyBlockEntity.distribute(List.of(source), outputs, next);
+        if (left.getFluidAmount() != 1000 || right.getFluidAmount() != 1000 || source.getFluidAmount() != 1000) {
+            h.fail("one bucket per round must be shared fairly across branches");
             return;
         }
         h.succeed();
@@ -350,13 +194,6 @@ public final class CombatWalkerEnergyProxyGameTests {
             h.fail("replacement proxy could not claim the freed slot");
             return;
         }
-        // Prepaid credit is bounded to one 5-tick batch.
-        state.grantLavaBoost(3);
-        state.grantLavaBoost(4);
-        if (state.lavaBoostTicks() != CombatWalkerState.MAX_PREPAID_BOOST_TICKS) {
-            h.fail("prepaid boost credit exceeded its cap: " + state.lavaBoostTicks());
-            return;
-        }
         h.succeed();
     }
 
@@ -364,11 +201,5 @@ public final class CombatWalkerEnergyProxyGameTests {
         FluidTank tank = new FluidTank(amount);
         tank.fill(new FluidStack(fluid, amount), IFluidHandler.FluidAction.EXECUTE);
         return tank;
-    }
-
-    private static void checkStat(GameTestHelper h, String name, double actual, double expected) {
-        if (Math.abs(actual - expected) > EPS) {
-            h.fail(name + " mismatch: expected " + expected + " got " + actual);
-        }
     }
 }

@@ -75,6 +75,19 @@ public final class WalkerPipeBlock extends PipeBlock {
     }
 
     @Override
+    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
+        super.onPlace(state, level, pos, oldState, movedByPiston);
+        // Unlike tanks, pipes have no block entity to invalidate the watched position automatically.
+        if (!level.isClientSide && !oldState.is(this)) level.invalidateCapabilities(pos);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        if (!level.isClientSide && !newState.is(this)) level.invalidateCapabilities(pos);
+        super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+
+    @Override
     protected BlockState rotate(BlockState state, Rotation rotation) {
         return transform(state, rotation::rotate);
     }

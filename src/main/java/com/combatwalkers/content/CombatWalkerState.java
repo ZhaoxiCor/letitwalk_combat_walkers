@@ -10,14 +10,9 @@ import org.jetbrains.annotations.Nullable;
  * Shield (shown as "护盾" in the controller) absorbs damage first and regenerates
  * on its own; armor takes the overflow and does not regenerate on its own.
  * Redstone-powered walker equipment can spend capacitance to restore shield
- * or armor while the walker is alive. Capacitance
- * recharges on its own at a slow base rate, or faster while a Combat Walker
- * Energy Proxy has prepaid boosted ticks with lava from an adjacent fluid
- * container. Firing training weapons spends capacitance and adds heat. Heat
- * dissipates every tick at a slow base rate, or faster while an energy proxy
- * has prepaid boosted ticks with water; production and dissipation are
- * concurrent. The proxy never consumes fluid when there is nothing to recharge
- * or cool.
+ * or armor while the walker is alive. Firing training weapons spends
+ * capacitance and adds heat. Passive recharge and cooling continue every
+ * tick, including while firing. Fluid consumers apply their own effects.
  * Power grid and CPU are load resources
  * for future installed walker equipment: their current load starts at zero,
  * while the maximum is the capacity supplied by the walker or its core.
@@ -32,19 +27,11 @@ public final class CombatWalkerState {
     public static final double DEFAULT_MAX_STAT = 10.0D;
     public static final double DEFAULT_MAX_ARMOR_AND_SHIELD = 200.0D;
     public static final double SHIELD_REGEN_PER_SECOND = 4.0D;
-    /** Capacitor recharge per second without lava supplied by an energy proxy. */
     public static final double BASE_CAPACITOR_RECHARGE_PER_SECOND = 0.1D;
-    /** Capacitor recharge per second while an energy proxy supplies lava. */
-    public static final double BOOSTED_CAPACITOR_RECHARGE_PER_SECOND = 1.0D;
-    /** Heat dissipation per second without water supplied by an energy proxy. */
     public static final double BASE_HEAT_DISSIPATION_PER_SECOND = 0.1D;
-    /** Heat dissipation per second while an energy proxy supplies water. */
-    public static final double BOOSTED_HEAT_DISSIPATION_PER_SECOND = 1.0D;
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
     public static final int TICKS_PER_SECOND = 20;
-    /** Maximum prepaid boosted ticks an energy proxy may hold on a walker. */
-    public static final int MAX_PREPAID_BOOST_TICKS = 5;
     /**
      * Version 2 changed power grid and CPU from static stats to load resources.
      * Version 3 introduced the 10-point controller baseline, capacity-only cores
@@ -75,18 +62,14 @@ public final class CombatWalkerState {
     private boolean constructionMode = true;
     private boolean destroyed;
     /**
-     * Prepaid boosted ticks granted by an energy proxy that already drained the
-     * matching fluid. Each walker tick uses at most one tick of each kind and
-     * only while the resource still needs work; never persisted.
-     */
-    private transient int lavaBoostTicks;
-    private transient int waterBoostTicks;
-    /**
      * The one energy proxy bound to this walker. Persisted so the limit survives
      * reloads; stale bindings are replaced when no live proxy occupies the slot.
      */
     @Nullable
     private BlockPos energyProxyPos;
+    // Transient: a removed or unloaded proxy stops refreshing its reading.
+    private WalkerLavaStorage lavaStorage = WalkerLavaStorage.NONE;
+    private long lavaStorageExpiresAt;
 
     public double armor() {
         return armor;
@@ -286,69 +269,6 @@ public final class CombatWalkerState {
         return !destroyed && heat > 0.0D;
     }
 
-    public boolean hasLavaBoostCredit() {
-        return lavaBoostTicks > 0;
-    }
-
-    public boolean hasWaterBoostCredit() {
-        return waterBoostTicks > 0;
-    }
-
-    public int lavaBoostTicks() {
-        return lavaBoostTicks;
-    }
-
-    public int waterBoostTicks() {
-        return waterBoostTicks;
-    }
-
-    /**
-     * Records boosted ticks paid for with lava drained by an energy proxy.
-     * Prepayment is capped at {@link #MAX_PREPAID_BOOST_TICKS}.
-     */
-    public void grantLavaBoost(int ticks) {
-        if (ticks > 0) {
-            lavaBoostTicks = Math.min(MAX_PREPAID_BOOST_TICKS, lavaBoostTicks + ticks);
-        }
-    }
-
-    /**
-     * Records boosted ticks paid for with water drained by an energy proxy.
-     */
-    public void grantWaterBoost(int ticks) {
-        if (ticks > 0) {
-            waterBoostTicks = Math.min(MAX_PREPAID_BOOST_TICKS, waterBoostTicks + ticks);
-        }
-    }
-
-    /**
-     * Uses one prepaid lava tick only when the capacitor still needs charging.
-     * Credits stay banked while the capacitor is full.
-     *
-     * @return true when this walker tick recharges at the boosted rate
-     */
-    public boolean useLavaBoostTick() {
-        if (lavaBoostTicks <= 0 || !needsCapacitorCharge()) {
-            return false;
-        }
-        lavaBoostTicks--;
-        return true;
-    }
-
-    /**
-     * Uses one prepaid water tick only when there is heat to dissipate. Credits
-     * stay banked while heat is zero.
-     *
-     * @return true when this walker tick dissipates at the boosted rate
-     */
-    public boolean useWaterBoostTick() {
-        if (waterBoostTicks <= 0 || !hasHeatToDissipate()) {
-            return false;
-        }
-        waterBoostTicks--;
-        return true;
-    }
-
     @Nullable
     public BlockPos energyProxyPos() {
         return energyProxyPos;
@@ -356,6 +276,16 @@ public final class CombatWalkerState {
 
     public void setEnergyProxyPos(@Nullable BlockPos pos) {
         energyProxyPos = pos == null ? null : pos.immutable();
+        lavaStorage = WalkerLavaStorage.NONE;
+    }
+
+    void updateLavaStorage(WalkerLavaStorage storage, long expiresAt) {
+        lavaStorage = storage;
+        lavaStorageExpiresAt = expiresAt;
+    }
+
+    public WalkerLavaStorage lavaStorage(long gameTime) {
+        return gameTime < lavaStorageExpiresAt ? lavaStorage : WalkerLavaStorage.NONE;
     }
 
     public boolean isDestroyed() {
@@ -432,36 +362,20 @@ public final class CombatWalkerState {
         return true;
     }
 
-    /**
-     * Advances one server tick of heat. Heat always dissipates while present:
-     * 0.1 per second by default, or 1 per second while an energy proxy supplies
-     * water. Galloping additionally builds 0.75 per second.
-     */
-    public void tickHeat(boolean galloping, boolean waterSupplied) {
+    /** Apply passive cooling before gallop heat on each server tick. */
+    public void tickHeat(boolean galloping) {
         if (destroyed) {
             return;
         }
-        double dissipation = waterSupplied
-                ? BOOSTED_HEAT_DISSIPATION_PER_SECOND
-                : BASE_HEAT_DISSIPATION_PER_SECOND;
-        addHeat(-dissipation / TICKS_PER_SECOND);
+        addHeat(-BASE_HEAT_DISSIPATION_PER_SECOND / TICKS_PER_SECOND);
         if (galloping) {
             addHeat(GALLOP_HEAT_PER_SECOND / TICKS_PER_SECOND);
         }
     }
 
-    /**
-     * Advances one server tick of capacitor recharge: 0.1 per second by default,
-     * or 1 per second while an energy proxy supplies lava.
-     */
-    public void tickCapacitorRecharge(boolean lavaSupplied) {
-        if (destroyed) {
-            return;
-        }
-        double rate = lavaSupplied
-                ? BOOSTED_CAPACITOR_RECHARGE_PER_SECOND
-                : BASE_CAPACITOR_RECHARGE_PER_SECOND;
-        addCapacitance(rate / TICKS_PER_SECOND);
+    /** Apply passive capacitor recharge once per server tick. */
+    public void tickCapacitorRecharge() {
+        addCapacitance(BASE_CAPACITOR_RECHARGE_PER_SECOND / TICKS_PER_SECOND);
     }
 
     /**

@@ -5,6 +5,7 @@ import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.armament.runtime.ArmamentCoordinator;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.CombatWalkerCoreItem;
+import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerGear;
 import com.combatwalkers.content.CombatWalkerHitboxManager;
 import com.combatwalkers.content.CombatWalkerProtection;
@@ -404,10 +405,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Override
     @Unique
     public void setConstructionMode(boolean value) {
-        if (cbw$combatState == null || !cbw$combatState.setConstructionMode(value)) {
+        if (cbw$combatState == null || cbw$combatState.isConstructionMode() == value) {
             return;
         }
-        ((WalkerCoreBlockEntity) (Object) this).syncToClients();
+        WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        if (!value) CombatWalkerEnergyProxyBlockEntity.finishConstruction(self, cbw$combatState);
+        cbw$combatState.setConstructionMode(value);
+        self.syncToClients();
     }
 
     @Override
@@ -777,10 +781,8 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
             int drive = self.jumpCharging ? keys & -144 : keys;
             galloping = (drive & 128) != 0 && (drive & 3) != 0;
         }
-        boolean waterSupplied = cbw$combatState.useWaterBoostTick();
-        boolean lavaSupplied = cbw$combatState.useLavaBoostTick();
-        cbw$combatState.tickCapacitorRecharge(lavaSupplied);
-        cbw$combatState.tickHeat(galloping, waterSupplied);
+        cbw$combatState.tickCapacitorRecharge();
+        cbw$combatState.tickHeat(galloping);
 
         // A successful jet burst updates dashReadyAt during this tick; release uses the
         // charge accumulated before WalkerBrain resets it to zero.

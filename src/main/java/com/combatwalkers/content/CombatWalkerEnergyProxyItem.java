@@ -73,9 +73,7 @@ public class CombatWalkerEnergyProxyItem extends BlockItem {
         super.appendHoverText(stack, context, tooltip, flag);
         tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.summary")
                 .withStyle(ChatFormatting.GRAY));
-        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.lava")
-                .withStyle(ChatFormatting.DARK_GRAY));
-        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.water")
+        tooltip.add(Component.translatable("tooltip.letitwalk_combat_walkers.combat_walker_energy_proxy.transfer")
                 .withStyle(ChatFormatting.DARK_GRAY));
     }
 }
