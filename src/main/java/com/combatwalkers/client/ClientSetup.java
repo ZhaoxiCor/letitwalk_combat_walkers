@@ -1,6 +1,12 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.ModRegistry;
+import com.simibubi.create.foundation.block.connected.AllCTTypes;
+import com.simibubi.create.foundation.block.connected.CTModel;
+import com.simibubi.create.foundation.block.connected.CTSpriteShiftEntry;
+import com.simibubi.create.foundation.block.connected.CTSpriteShifter;
+import com.simibubi.create.foundation.block.connected.SimpleCTBehaviour;
+import com.simibubi.create.foundation.model.ModelSwapper;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
@@ -8,12 +14,18 @@ import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 public final class ClientSetup {
+    private static final CTSpriteShiftEntry WALKER_CASING = CTSpriteShifter.getCT(
+            AllCTTypes.OMNIDIRECTIONAL,
+            ModRegistry.id("block/olive/combat_walker_casing"),
+            ModRegistry.id("block/olive/combat_walker_casing_connected"));
+
     private ClientSetup() {
     }
 
     public static void init(IEventBus modBus) {
         modBus.addListener(ClientSetup::registerRenderers);
         modBus.addListener(ClientSetup::registerAdditionalModels);
+        modBus.addListener(ClientSetup::connectCasingTextures);
         modBus.addListener(ClientSetup::registerScreens);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onScreenOpening);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onClientTick);
@@ -48,6 +60,12 @@ public final class ClientSetup {
         for (var model : WalkerHandModels.all()) {
             event.register(model);
         }
+    }
+
+    private static void connectCasingTextures(ModelEvent.ModifyBakingResult event) {
+        ModelSwapper.swapModels(event.getModels(),
+                ModelSwapper.getAllBlockStateModelLocations(ModRegistry.COMBAT_WALKER_CASING.get()),
+                model -> new CTModel(model, new SimpleCTBehaviour(WALKER_CASING)));
     }
 
     private static void registerScreens(RegisterMenuScreensEvent event) {
