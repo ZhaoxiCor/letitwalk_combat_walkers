@@ -5,24 +5,30 @@ import com.combatwalkers.content.ChairInputAccess;
 import com.combatwalkers.content.ChairRedstoneChannels;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Server thread only. Seat attachment order survives a temporarily unresolved walker link. */
 public final class PilotQueue {
     private static final Map<UUID, Rider> RIDERS = new LinkedHashMap<>();
     private static Map<WalkerCoreBlockEntity, List<Rider>> queues = new IdentityHashMap<>();
+    @Nullable private static Set<SubLevel> pilotedParts;
 
     private static final class Rider {
         final ServerPlayer player;
@@ -77,6 +83,22 @@ public final class PilotQueue {
                 && queue.getFirst().seat == player.getVehicle();
     }
 
+    /** Share one hull/limb lookup across all motors until the next server tick or seat change. */
+    public static boolean hasSeatedPilotAt(ServerLevel level, BlockPos pos) {
+        if (queues.isEmpty()) return false;
+        SubLevel part = Sable.HELPER.getContaining(level, pos);
+        if (part == null || part.isRemoved()) return false;
+        if (pilotedParts == null) {
+            pilotedParts = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (WalkerCoreBlockEntity core : queues.keySet()) {
+                if (!core.isRemoved() && core.getLevel() instanceof ServerLevel owner) {
+                    pilotedParts.addAll(WalkerWeaponSystem.walkerSubLevels(core, owner));
+                }
+            }
+        }
+        return pilotedParts.contains(part);
+    }
+
     /** Applies after Let It Walk resolves a direct movement packet to its actual target. */
     public static boolean permitsDirectInput(ServerPlayer player, WalkerCoreBlockEntity core) {
         return !queues.containsKey(core) || isDriver(player, core);
@@ -97,9 +119,11 @@ public final class PilotQueue {
     static void clear() {
         RIDERS.clear();
         queues.clear();
+        pilotedParts = null;
     }
 
     private static void refresh(boolean changed) {
+        pilotedParts = null;
         // Only occupied chairs are visited. Changes in assembly, death or spectator
         // status must be noticed even when nobody sends any input.
         for (var iterator = RIDERS.values().iterator(); iterator.hasNext();) {

@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [" S ", "PTP", " C "],
+  "key": {
+    "S": { "item": "create:steam_engine" },
+    "P": { "item": "letitwalk_combat_walkers:walker_pipe" },
+    "T": { "item": "create:fluid_tank" },
+    "C": { "item": "create:rotation_speed_controller" }
+  },
+  "result": { "id": "letitwalk_combat_walkers:lava_motor", "count": 1 }
+}

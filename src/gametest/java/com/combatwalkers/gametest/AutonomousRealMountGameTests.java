@@ -21,6 +21,7 @@ import com.combatwalkers.content.CombatWalkerWeaponProxyBlockEntity;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FireAssignment;
+import com.combatwalkers.content.LavaMotorBlockEntity;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerEquipmentSlot;
@@ -54,7 +55,10 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.jetbrains.annotations.Nullable;
@@ -1207,6 +1211,22 @@ public final class AutonomousRealMountGameTests {
 
             BlockPos mainChair = chairPositions[0];
             BlockPos reserveChair = chairPositions[1];
+            BlockPos motorPos = findProxySite(level, rig.hull(), rig.core().getBlockPos());
+            if (motorPos == null || !level.setBlockAndUpdate(motorPos, ModRegistry.LAVA_MOTOR.get().defaultBlockState())
+                    || !(level.getBlockEntity(motorPos) instanceof LavaMotorBlockEntity motor)) {
+                h.fail("could not install the pilot-controlled lava motor");
+                return;
+            }
+            IFluidHandler inlet = motor.getFluidInput(Direction.WEST);
+            if (inlet == null || inlet.fill(new FluidStack(Fluids.LAVA, 1000), IFluidHandler.FluidAction.EXECUTE) != 1000) {
+                h.fail("could not fuel the pilot-controlled lava motor");
+                return;
+            }
+            motor.tick();
+            if (motor.getGeneratedSpeed() == 0 || motor.getSpeed() == 0) {
+                h.fail("a seated pilot must enable the supplied motor before arming fire control");
+                return;
+            }
             if (!PilotAuthority.canDriveChair(main, mainChair)
                     || PilotAuthority.canDriveChair(reserve, reserveChair)) {
                 h.fail("successful seat order did not grant movement only to the first pilot");
@@ -1292,6 +1312,11 @@ public final class AutonomousRealMountGameTests {
             int latchedForward = (1 << 19) | 1;
             rig.core().receiveInput(latchedForward, now);
             seats[0].unmount(main);
+            motor.tick();
+            if (motor.getGeneratedSpeed() == 0) {
+                h.fail("driver handoff must keep the motor running while a passenger remains");
+                return;
+            }
             if (main.getVehicle() != null || seats[0].getPassengers().contains(main)
                     || ((rig.core().input | rig.core().latchedInput) & 1) != 0
                     || seats[1].pilotPosition() != 1 || seats[2].pilotPosition() != 2
@@ -1336,6 +1361,11 @@ public final class AutonomousRealMountGameTests {
                 return;
             }
             seats[2].unmount(third);
+            motor.tick();
+            if (motor.getGeneratedSpeed() != 0 || motor.getSpeed() != 0) {
+                h.fail("remembered walking must not keep an uncrewed motor running");
+                return;
+            }
             if ((rig.core().latchedInput & 1) == 0 || (rig.core().input & 1) == 0) {
                 h.fail("last driver did not retain walking with the setting enabled");
                 return;
@@ -1343,6 +1373,11 @@ public final class AutonomousRealMountGameTests {
             WalkerPoseAccess.applyRememberWalkKeys(rig.core(), false);
             if (((rig.core().input | rig.core().latchedInput) & 1) != 0 || !seats[2].mount(third)) {
                 h.fail("disabling remembered walking failed to stop the walker or allow remount");
+                return;
+            }
+            motor.tick();
+            if (motor.getGeneratedSpeed() == 0) {
+                h.fail("remounting must restart the motor without another fluid transfer");
                 return;
             }
             WalkerPoseAccess.applyGaitOptimization(rig.core(), true);

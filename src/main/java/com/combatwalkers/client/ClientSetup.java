@@ -24,6 +24,7 @@ public final class ClientSetup {
 
     public static void init(IEventBus modBus) {
         modBus.addListener(ClientSetup::registerRenderers);
+        modBus.addListener(LavaMotorRenderer::registerVisual);
         modBus.addListener(ClientSetup::registerAdditionalModels);
         modBus.addListener(ClientSetup::connectCasingTextures);
         modBus.addListener(ClientSetup::registerScreens);
@@ -50,6 +51,7 @@ public final class ClientSetup {
     private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModRegistry.CONTROL_CHAIR_SEAT.get(), ControlChairSeatRenderer::new);
         event.registerBlockEntityRenderer(ModRegistry.WALKER_HAND_BE.get(), ctx -> new WalkerHandRenderer());
+        event.registerBlockEntityRenderer(ModRegistry.LAVA_MOTOR_BLOCK_ENTITY.get(), LavaMotorRenderer::new);
         event.registerEntityRenderer(ModRegistry.TRAINING_MACHINE_GUN_PROJECTILE.get(),
                 ctx -> new rbasamoyai.createbigcannons.munitions.autocannon.AutocannonProjectileRenderer<>(ctx));
         event.registerEntityRenderer(ModRegistry.TRAINING_AUTOCANNON_PROJECTILE.get(),

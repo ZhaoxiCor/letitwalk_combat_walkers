@@ -13,6 +13,8 @@ import com.combatwalkers.content.CombatWalkerCoreProfile;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
+import com.combatwalkers.content.LavaMotorBlock;
+import com.combatwalkers.content.LavaMotorBlockEntity;
 import com.combatwalkers.content.WalkerPipeBlock;
 import com.combatwalkers.content.CombatWalkerEquipmentBlock;
 import com.combatwalkers.content.CombatWalkerEquipmentBlockItem;
@@ -39,6 +41,8 @@ import com.combatwalkers.content.WalkerHandBlock;
 import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.combatwalkers.content.WalkerHandItem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
+import com.simibubi.create.api.stress.BlockStressValues;
+import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -54,6 +58,9 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
@@ -86,7 +93,6 @@ public final class ModRegistry {
             SOUNDS.register("threat_locked", SoundEvent::createVariableRangeEvent);
     public static final DeferredHolder<SoundEvent, SoundEvent> THREAT_MISSILE =
             SOUNDS.register("threat_missile", SoundEvent::createVariableRangeEvent);
-
     public static final DeferredHolder<SoundEvent, SoundEvent> OVERHEAT_WARNING =
             SOUNDS.register("overheat_warning", SoundEvent::createVariableRangeEvent);
 
@@ -154,6 +160,12 @@ public final class ModRegistry {
                     .mapColor(MapColor.METAL).strength(1.5F, 4.0F)
                     .sound(SoundType.COPPER).requiresCorrectToolForDrops().noOcclusion()));
     public static final DeferredItem<BlockItem> WALKER_PIPE_ITEM = ITEMS.registerSimpleBlockItem(WALKER_PIPE);
+
+    public static final DeferredBlock<LavaMotorBlock> LAVA_MOTOR = BLOCKS.register("lava_motor",
+            () -> new LavaMotorBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.METAL).strength(2.5F, 6.0F)
+                    .sound(SoundType.METAL).requiresCorrectToolForDrops().noOcclusion()));
+    public static final DeferredItem<BlockItem> LAVA_MOTOR_ITEM = ITEMS.registerSimpleBlockItem(LAVA_MOTOR);
 
     public static final DeferredBlock<CbcMountProxyBlock> CBC_MOUNT_PROXY = BLOCKS.register(
             "cbc_mount_proxy",
@@ -414,6 +426,10 @@ public final class ModRegistry {
             () -> BlockEntityType.Builder.of(CombatWalkerEnergyProxyBlockEntity::new,
                     COMBAT_WALKER_ENERGY_PROXY.get()).build(null));
 
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<LavaMotorBlockEntity>>
+            LAVA_MOTOR_BLOCK_ENTITY = BLOCK_ENTITIES.register("lava_motor",
+            () -> BlockEntityType.Builder.of(LavaMotorBlockEntity::new, LAVA_MOTOR.get()).build(null));
+
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<CbcMountProxyBlockEntity>>
             CBC_MOUNT_PROXY_BE = BLOCK_ENTITIES.register(
             "cbc_mount_proxy",
@@ -521,5 +537,13 @@ public final class ModRegistry {
         ENTITY_TYPES.register(modBus);
         MENUS.register(modBus);
         SOUNDS.register(modBus);
+        modBus.addListener((RegisterCapabilitiesEvent event) ->
+                event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, LAVA_MOTOR_BLOCK_ENTITY.get(),
+                        LavaMotorBlockEntity::getFluidInput));
+        modBus.addListener((FMLCommonSetupEvent event) -> {
+            BlockStressValues.CAPACITIES.register(LAVA_MOTOR.get(), () -> LavaMotorBlockEntity.STRESS_PER_RPM);
+            BlockStressValues.RPM.register(LAVA_MOTOR.get(),
+                    new BlockStressValues.GeneratedRpm(CreativeMotorBlockEntity.MAX_SPEED, true));
+        });
     }
 }
