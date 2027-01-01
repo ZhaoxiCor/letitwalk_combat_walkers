@@ -11,6 +11,7 @@ import com.combatwalkers.content.CombatWalkerHitboxManager;
 import com.combatwalkers.content.CombatWalkerProtection;
 import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.ChairInputAccess;
+import com.combatwalkers.content.JetAssistFlags;
 import com.combatwalkers.content.WalkerDamageReduction;
 import com.combatwalkers.content.WalkerPoseAccess;
 import com.combatwalkers.content.WalkerEquipmentState;
@@ -736,6 +737,13 @@ public abstract class WalkerCoreBlockEntityMixin implements WalkerPoseAccess, Co
     @Inject(method = "sable$tick", at = @At("HEAD"))
     private void cbw$captureDashState(ServerSubLevel subLevel, CallbackInfo ci) {
         WalkerCoreBlockEntity self = (WalkerCoreBlockEntity) (Object) this;
+        if (cbw$combatState != null && cbw$combatState.isOverheated()) {
+            // Drop both input overlays so no pre-cooldown toggle survives a later merge.
+            int keep = ~(JetAssistFlags.BOOST | JetAssistFlags.STEER);
+            input &= keep;
+            cbw$directKeys &= keep;
+            cbw$analogKeys &= keep;
+        }
         cbw$prevDashKeyHeld = self.dashKeyHeld;
         cbw$prevDashCharge = self.dashCharge;
         cbw$prevDashReadyAt = self.dashReadyAt;

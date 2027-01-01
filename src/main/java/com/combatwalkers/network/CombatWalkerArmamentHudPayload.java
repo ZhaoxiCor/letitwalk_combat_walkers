@@ -60,8 +60,8 @@ import java.util.UUID;
  * kind next to the legacy ammo count and a follower list above each hand
  * panel.
  *
- * <p>The legacy {@link CombatWalkerPilotHudPayload} keeps its wire format and
- * stays the only source of ammo counts, reload ticks and base HUD state. This
+ * <p>The {@link CombatWalkerPilotHudPayload} remains the only source of
+ * ammo counts, reload ticks and base HUD state. This
  * payload is additive and is only sent while a player sits on a
  * {@link ControlChairSeatEntity}, and only when the snapshot changed.</p>
  *

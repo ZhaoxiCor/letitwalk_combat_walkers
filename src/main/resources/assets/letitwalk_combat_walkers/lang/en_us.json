@@ -240,6 +240,8 @@
   "hud.letitwalk_combat_walkers.threat_tracking": "TRACK",
   "hud.letitwalk_combat_walkers.threat_locked": "LOCK",
   "hud.letitwalk_combat_walkers.threat_missile": "MISSILE",
+  "hud.letitwalk_combat_walkers.overheat_warning": "OVERHEAT",
+  "subtitles.letitwalk_combat_walkers.overheat_warning": "Walker overheat alarm",
   "subtitles.letitwalk_combat_walkers.threat_tracking": "Enemy tracking",
   "subtitles.letitwalk_combat_walkers.threat_locked": "Enemy lock detected",
   "subtitles.letitwalk_combat_walkers.threat_missile": "Incoming missile",

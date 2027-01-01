@@ -1,5 +1,6 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.ModRegistry;
 import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.StationFireControlReadout;
 import com.combatwalkers.content.CombatWalkerGear;
@@ -9,10 +10,13 @@ import com.combatwalkers.network.CombatWalkerArmamentHudPayload.HandAmmoState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -65,6 +69,12 @@ public final class CombatWalkerPilotHud {
     private static double maxCapacitance = 1.0D;
     private static double heat;
     private static double maxHeat = 1.0D;
+    private static final Component LAVA_LABEL = Component.translatable("block.minecraft.lava");
+    private static String lavaReadout = "";
+    private static double lavaFraction;
+    private static boolean overheated;
+    private static final Component OVERHEAT_LABEL = Component.translatable("hud.letitwalk_combat_walkers.overheat_warning");
+    @Nullable private static SoundInstance overheatWarning;
     private static int maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
 
     private static float altitudeY;
@@ -167,9 +177,11 @@ public final class CombatWalkerPilotHud {
     public static void apply(boolean active, double armor, double maxArmor,
                              double shield, double maxShield,
                              double capacitance, double maxCapacitance,
-                             double heat, double maxHeat, int maxSpeedGear) {
+                             double heat, double maxHeat, boolean overheated, int maxSpeedGear) {
         CombatWalkerPilotHud.active = active;
+        applyOverheat(active && overheated);
         if (!active) {
+            applyLava(0, 0, false);
             clearArmament();
             WalkerRadarHud.clear();
             MissileThreatHud.clear();
@@ -184,6 +196,35 @@ public final class CombatWalkerPilotHud {
         CombatWalkerPilotHud.heat = heat;
         CombatWalkerPilotHud.maxHeat = maxHeat;
         CombatWalkerPilotHud.maxSpeedGear = CombatWalkerGear.sanitizeMaxSpeedGear(maxSpeedGear);
+    }
+
+    public static void applyLava(long amountMb, long capacityMb, boolean infinite) {
+        if (!active || (!infinite && capacityMb <= 0)) {
+            lavaReadout = "";
+            lavaFraction = 0;
+            return;
+        }
+        lavaReadout = infinite ? "∞ / ∞" : String.format(Locale.ROOT, "%,d / %,d mB", amountMb, capacityMb);
+        lavaFraction = infinite ? 1.0D : ratio(amountMb, capacityMb);
+    }
+
+    private static void applyOverheat(boolean next) {
+        if (next) ChairPilotControl.disableJetAssists();
+        if (overheated == next) return;
+        overheated = next;
+        if (overheated) {
+            overheatWarning = new SimpleSoundInstance(ModRegistry.OVERHEAT_WARNING.getId(), SoundSource.PLAYERS,
+                    0.75F, 1.0F, SoundInstance.createUnseededRandom(), false, 0,
+                    SoundInstance.Attenuation.NONE, 0, 0, 0, true);
+            Minecraft.getInstance().getSoundManager().play(overheatWarning);
+        } else if (overheatWarning != null) {
+            Minecraft.getInstance().getSoundManager().stop(overheatWarning);
+            overheatWarning = null;
+        }
+    }
+
+    public static boolean isOverheated() {
+        return overheated;
     }
 
     /**
@@ -318,6 +359,8 @@ public final class CombatWalkerPilotHud {
 
     public static void clear() {
         active = false;
+        applyLava(0, 0, false);
+        applyOverheat(false);
         flying = false;
         fireControlUnlocked = false;
         aimAssistEnabled = false;
@@ -368,6 +411,24 @@ public final class CombatWalkerPilotHud {
         // the world view and keep their on-screen size regardless of HUD scale.
         renderAimAssistOverlay(graphics, mc, screenWidth, screenHeight);
         MissileThreatHud.render(graphics, partialTick);
+        if (isOverheated()) {
+            drawWarning(graphics, mc.font, OVERHEAT_LABEL, true);
+        }
+    }
+
+    static void drawWarning(GuiGraphics graphics, Font font, Component label, boolean belowCrosshair) {
+        int cx = graphics.guiWidth() / 2;
+        int cy = graphics.guiHeight() / 2;
+        int h = font.lineHeight + 9;
+        int textWidth = font.width(label);
+        int w = Math.max(2 * h, textWidth + 8);
+        // Place the lower warning one frame height closer to the crosshair.
+        int top = belowCrosshair
+                ? Math.max(cy + 16, Math.min(cy + 64, graphics.guiHeight() - 56 - h) - h)
+                : Math.max(2, cy - 64 - h);
+        graphics.renderOutline(cx - w / 2, top, w, h, MissileTargetHud.GREEN);
+        graphics.drawString(font, label, cx - textWidth / 2, top + (h - font.lineHeight + 1) / 2,
+                MissileTargetHud.GREEN, false);
     }
 
     /**
@@ -404,9 +465,33 @@ public final class CombatWalkerPilotHud {
         drawHorizontalBar(graphics, font, x, armorY, barW, barH, armor, maxArmor,
                 "hud.letitwalk_combat_walkers.armor", 0xFFE53935);
 
+        renderLavaPanel(graphics, font);
         renderJetAssistIndicators(graphics, font, height);
         renderCenterInstrumentHud(graphics, font, width, height);
         renderHandWeaponIndicators(graphics, font, width, height);
+    }
+
+    private static void renderLavaPanel(GuiGraphics graphics, Font font) {
+        if (lavaReadout.isEmpty()) {
+            return;
+        }
+        int x = PilotHudLayout.FC_MARGIN;
+        int y = PilotHudLayout.FC_MARGIN;
+        int padding = PilotHudLayout.FC_PADDING;
+        int textWidth = font.width(lavaReadout);
+        int width = Math.max(160, font.width(LAVA_LABEL) + textWidth + 3 * padding);
+        int right = x + width - padding;
+        int barY = y + padding + font.lineHeight + 2;
+        int height = barY + 3 + padding - y;
+        graphics.fill(x, y, x + width, y + height, 0xA610151C);
+        graphics.renderOutline(x, y, width, height, 0xCC6B7C93);
+        graphics.drawString(font, LAVA_LABEL, x + padding, y + padding, 0xFFFFAD59, true);
+        graphics.drawString(font, lavaReadout, right - textWidth, y + padding, HAND_LINE1_COLOR, true);
+        graphics.fill(x + padding, barY, right, barY + 3, 0xFF252C36);
+        int filled = (int) Math.round((width - 2 * padding) * lavaFraction);
+        if (filled > 0) {
+            graphics.fill(x + padding, barY, x + padding + filled, barY + 3, 0xFFFF8C1A);
+        }
     }
 
     private static void renderHandWeaponIndicators(GuiGraphics graphics, Font font, int width, int height) {
@@ -774,7 +859,7 @@ public final class CombatWalkerPilotHud {
                 ChairPilotControl.isJetAssistSteerEnabled(), 0xFF7DFFA0);
         renderToggleIndicator(graphics, font, x, y + (TOGGLE_PANEL_H + 3) * 2,
                 "hud.letitwalk_combat_walkers.fire_control",
-                fireControlUnlocked, 0xFFFFC857);
+                fireControlUnlocked && !isOverheated(), 0xFFFFC857);
         renderAimModeIndicator(graphics, font, x, y + (TOGGLE_PANEL_H + 3) * 3);
     }
 

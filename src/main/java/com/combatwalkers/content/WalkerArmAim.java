@@ -118,7 +118,7 @@ public final class WalkerArmAim {
             return;
         }
         CombatWalkerState state = access.getCombatWalkerState();
-        if (state == null || state.isDestroyed()) {
+        if (state == null || state.isDestroyed() || state.isOverheated()) {
             clearAimTracking(be);
             return;
         }

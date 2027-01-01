@@ -8,6 +8,7 @@ import com.combatwalkers.content.CombatWalkerState;
 import com.combatwalkers.content.CombatWalkerTelemetry;
 import com.combatwalkers.content.ControlChairBlockEntity;
 import com.combatwalkers.content.WalkerFirearm;
+import com.combatwalkers.content.WalkerLavaStorage;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.content.WalkerWeaponSystem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
@@ -18,6 +19,7 @@ import io.netty.buffer.ByteBuf;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.VarLong;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
@@ -48,7 +50,8 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                                           double armor, double maxArmor,
                                           double shield, double maxShield,
                                           double capacitance, double maxCapacitance,
-                                          double heat, double maxHeat,
+                                          double heat, double maxHeat, boolean overheated,
+                                          WalkerLavaStorage lava,
                                           boolean headingActive, float headingYaw,
                                           float altitudeY, float footClearance,
                                           float tiltDeg, float pitchDeg, float rollDeg,
@@ -61,7 +64,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
 
     public static final CombatWalkerPilotHudPayload INACTIVE =
             new CombatWalkerPilotHudPayload(false, false, false, 1, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
-                    false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F,
+                    false, WalkerLavaStorage.NONE, false, 0.0F, 0.0F, -1.0F, 0.0F, 0.0F, 0.0F, 0.0F,
                     "", 0, 0, 0, "", 0, 0, 0);
 
     public static final StreamCodec<ByteBuf, CombatWalkerPilotHudPayload> STREAM_CODEC =
@@ -89,6 +92,10 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         buf.writeDouble(payload.maxCapacitance());
         buf.writeDouble(payload.heat());
         buf.writeDouble(payload.maxHeat());
+        buf.writeBoolean(payload.overheated());
+        VarLong.write(buf, payload.lava().amountMb());
+        VarLong.write(buf, payload.lava().capacityMb());
+        buf.writeBoolean(payload.lava().infinite());
         buf.writeBoolean(payload.headingActive());
         buf.writeFloat(payload.headingYaw());
         buf.writeFloat(payload.altitudeY());
@@ -128,6 +135,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 buf.readInt(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
                 buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                buf.readBoolean(), new WalkerLavaStorage(VarLong.read(buf), VarLong.read(buf), buf.readBoolean()),
                 buf.readBoolean(), buf.readFloat(),
                 buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
                 buf.readFloat(),
@@ -136,7 +144,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("3");
         registrar.playToClient(TYPE, STREAM_CODEC, CombatWalkerPilotHudPayload::handle);
     }
 
@@ -148,7 +156,9 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
             CombatWalkerPilotHud.apply(payload.active(),
                     payload.armor(), payload.maxArmor(), payload.shield(), payload.maxShield(),
                     payload.capacitance(), payload.maxCapacitance(), payload.heat(), payload.maxHeat(),
-                    payload.maxSpeedGear());
+                    payload.overheated(), payload.maxSpeedGear());
+            CombatWalkerPilotHud.applyLava(payload.lava().amountMb(), payload.lava().capacityMb(),
+                    payload.lava().infinite());
             CombatWalkerPilotHud.applyFlying(payload.flying());
             CombatWalkerPilotHud.applyFireControlUnlocked(payload.fireControlUnlocked());
             CombatWalkerPilotHud.applyTelemetry(payload.altitudeY(), payload.footClearance(),
@@ -215,8 +225,8 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
-                state.heat(), state.maxHeat(),
-                false, 0.0F,
+                state.heat(), state.maxHeat(), state.isOverheated(),
+                WalkerLavaStorage.NONE, false, 0.0F,
                 CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
                 CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
                 CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed(),
@@ -235,7 +245,7 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
         if (state == null || state.isDestroyed()) {
             return new CombatWalkerPilotHudPayload(false, false, chair.isFireControlUnlocked(), 1,
                     0.0D, 1.0D, 0.0D, 1.0D, 0.0D, 1.0D,
-                    0.0D, 1.0D, headingActive, headingYaw,
+                    0.0D, 1.0D, false, WalkerLavaStorage.NONE, headingActive, headingYaw,
                     CombatWalkerTelemetry.IDLE.altitudeY(), CombatWalkerTelemetry.IDLE.footClearance(),
                     CombatWalkerTelemetry.IDLE.tiltDeg(), CombatWalkerTelemetry.IDLE.pitchDeg(),
                     CombatWalkerTelemetry.IDLE.rollDeg(), CombatWalkerTelemetry.IDLE.horizontalSpeed(),
@@ -254,8 +264,8 @@ public record CombatWalkerPilotHudPayload(boolean active, boolean flying, boolea
                 state.armor(), state.maxArmor(),
                 state.shield(), state.maxShield(),
                 state.capacitance(), state.maxCapacitance(),
-                state.heat(), state.maxHeat(),
-                headingActive, headingYaw,
+                state.heat(), state.maxHeat(), state.isOverheated(),
+                state.lavaStorage(level.getGameTime()), headingActive, headingYaw,
                 telemetry.altitudeY(), telemetry.footClearance(),
                 telemetry.tiltDeg(), telemetry.pitchDeg(), telemetry.rollDeg(),
                 telemetry.horizontalSpeed(),

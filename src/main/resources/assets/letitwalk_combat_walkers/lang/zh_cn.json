@@ -240,6 +240,8 @@
   "hud.letitwalk_combat_walkers.threat_tracking": "敌跟踪",
   "hud.letitwalk_combat_walkers.threat_locked": "敌锁定",
   "hud.letitwalk_combat_walkers.threat_missile": "敌导弹",
+  "hud.letitwalk_combat_walkers.overheat_warning": "温度过高",
+  "subtitles.letitwalk_combat_walkers.overheat_warning": "步行机过热警报",
   "subtitles.letitwalk_combat_walkers.threat_tracking": "敌方正在跟踪本机",
   "subtitles.letitwalk_combat_walkers.threat_locked": "敌方已锁定本机",
   "subtitles.letitwalk_combat_walkers.threat_missile": "敌方导弹来袭",

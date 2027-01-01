@@ -255,6 +255,11 @@ public final class ChairPilotControl {
         return jetAssistSteer;
     }
 
+    static void disableJetAssists() {
+        jetAssistBoost = false;
+        jetAssistSteer = false;
+    }
+
     /**
      * Shift leaves the seat when the pressed Shift key itself has no pilot function assigned.
      * If the player assigns a function to Shift in the keymap GUI, that Shift key pilots that
@@ -424,7 +429,7 @@ public final class ChairPilotControl {
                         Component.translatable(crab ? "let_it_walk.controls.crab_on" : "let_it_walk.controls.crab_off"), true);
                 messageTimer = 60;
             }
-            if (isEdge(PilotFunction.JET_ASSIST_BOOST)) {
+            if (isEdge(PilotFunction.JET_ASSIST_BOOST) && !CombatWalkerPilotHud.isOverheated()) {
                 jetAssistBoost = !jetAssistBoost;
                 mc.player.displayClientMessage(
                         Component.translatable(jetAssistBoost
@@ -432,7 +437,7 @@ public final class ChairPilotControl {
                                 : "message.letitwalk_combat_walkers.jet_assist_boost.off"), true);
                 messageTimer = 60;
             }
-            if (isEdge(PilotFunction.JET_ASSIST_STEER)) {
+            if (isEdge(PilotFunction.JET_ASSIST_STEER) && !CombatWalkerPilotHud.isOverheated()) {
                 jetAssistSteer = !jetAssistSteer;
                 mc.player.displayClientMessage(
                         Component.translatable(jetAssistSteer

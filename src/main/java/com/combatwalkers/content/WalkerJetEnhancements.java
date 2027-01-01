@@ -354,6 +354,11 @@ public final class WalkerJetEnhancements {
      * selection. Returns the speed bonus multiplier component (0..0.25).
      */
     private static double processEngineAssist(WalkerCoreBlockEntity be, ServerSubLevel sub, long time) {
+        // A jump can cross the thermal limit during planning, after the input snapshot.
+        CombatWalkerState combat = be instanceof CombatWalkerAccess access ? access.getCombatWalkerState() : null;
+        if (combat != null && combat.isOverheated()) {
+            return 0.0D;
+        }
         boolean boostEnabled = (be.input & JetAssistFlags.BOOST) != 0;
         boolean steerEnabled = (be.input & JetAssistFlags.STEER) != 0;
         int turnDir = 0;

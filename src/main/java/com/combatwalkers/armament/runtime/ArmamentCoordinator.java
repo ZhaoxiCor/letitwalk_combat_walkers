@@ -89,7 +89,9 @@ public final class ArmamentCoordinator {
      * through trigger intent produced while this returns true.
      */
     public static boolean fireControlAllowsFire(@Nullable CombatWalkerAccess access) {
-        return access != null && access.isFireControlArmed();
+        if (access == null || !access.isFireControlArmed()) return false;
+        CombatWalkerState combat = access.getCombatWalkerState();
+        return combat != null && !combat.isOverheated();
     }
 
     /**
@@ -409,13 +411,6 @@ public final class ArmamentCoordinator {
                     equipmentLoad.cpu(), equipmentLoad.powerGrid(),
                     combat.maxCpu(), combat.maxPowerGrid());
             boolean dirty = combat.setLoadReservations(reservation.cpu(), reservation.powerGrid());
-            // A wireless controller replaces the pilot input, but never the walker's load limit.
-            for (WeaponStation station : mountedStations.values()) {
-                if (station instanceof com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation mount
-                        && mount.proxyPos() != null && reservation.isAdmitted(station.descriptor().id())) {
-                    com.combatwalkers.autonomy.AutonomousFireControl.admit(server, mount.proxyPos(), core.walkerId());
-                }
-            }
             // The optical radar controller gates the circular radar HUD and the
             // autonomous-fire radar system; the missile radar controller gates
             // only the missile lock system. Both are separate equipment slots.
@@ -490,7 +485,7 @@ public final class ArmamentCoordinator {
             boolean radarActive = opticalRadar && (seatedPilot != null || !participants.isEmpty());
             boolean sweep = radarActive && (lastScanTick == Long.MIN_VALUE || gameTime < lastScanTick
                     || gameTime - lastScanTick >= radarCapability.scanIntervalTicks());
-            boolean missileRadarActive = missileRadar && seatedPilot instanceof ServerPlayer;
+            boolean missileRadarActive = missileRadar && !combat.isOverheated() && seatedPilot instanceof ServerPlayer;
             this.missileRadarActive = missileRadarActive;
             boolean assist = authorized && auxiliaryLockController && access.isAssistAimEnabled()
                     && pilotInput != null && pilotInput.validAt(gameTime, CombatWalkerAccess.AIM_TIMEOUT_TICKS);
@@ -545,6 +540,12 @@ public final class ArmamentCoordinator {
             for (WeaponStation station : stations.values()) {
                 StationDescriptor descriptor = station.descriptor();
                 TriggerIntent trigger = stationTriggers.get(descriptor.id());
+                // A previous hand may have reached the heat limit this tick.
+                // Still tick locked adapters to silence CBC and spin down tools.
+                if (trigger.authorized() && combat.isOverheated()) {
+                    trigger = new TriggerIntent(trigger.group(), trigger.held(), trigger.pressed(), trigger.released(),
+                            false, false);
+                }
                 boolean admitted = reservation.isAdmitted(descriptor.id());
                 AimIntent stationAim = assistedAim != null && station.descriptor().supportsAimAssist()
                         ? assistedAim : directAim;
@@ -565,6 +566,25 @@ public final class ArmamentCoordinator {
                     displayReadouts.add(stationReadout);
                     fireControl.add(fireControlReadout(stationReadout, descriptor, admitted, result,
                             assignedTrack, station.ballisticDiagnostic()));
+                }
+            }
+            // Wireless fire is resolved at level tick end. Grant permission only
+            // after all heat-producing stations have settled, regardless of pilot input.
+            if (combat.isOverheated()) {
+                if (authorized) {
+                    triggers.clearLatches();
+                    assistAim.reset();
+                    access.clearAssistAim();
+                    allocator.clear();
+                    this.missileRadarActive = false;
+                    missiles.clear();
+                }
+            } else {
+                for (WeaponStation station : mountedStations.values()) {
+                    if (station instanceof com.combatwalkers.armament.compat.createbigcannons.CbcCannonMountStation mount
+                            && mount.proxyPos() != null && reservation.isAdmitted(station.descriptor().id())) {
+                        com.combatwalkers.autonomy.AutonomousFireControl.admit(server, mount.proxyPos(), core.walkerId());
+                    }
                 }
             }
             publishReadout(access, displayReadouts, fireControl);

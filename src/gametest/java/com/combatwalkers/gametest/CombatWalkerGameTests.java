@@ -99,13 +99,36 @@ public final class CombatWalkerGameTests {
             h.fail("heat add/set did not update");
             return;
         }
+        if (state.isOverheated()) {
+            h.fail("warming up below full heat must not engage protection");
+            return;
+        }
         state.addHeat(100.0D);
         checkStat(h, "heat clamped", state.heat(), 10.0);
+        if (!CombatWalkerPilotHudPayload.forState(state).overheated()) {
+            h.fail("full heat must engage protection and warn the pilot");
+            return;
+        }
         state.setHeat(10.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
             state.tickHeat(false);
         }
         checkStat(h, "heat after 1s base dissipation", state.heat(), 9.9);
+        CombatWalkerState cooling = CombatWalkerState.load(state.save(new CompoundTag()));
+        // Cool from 9.9 to 8.0 at 0.1 per second.
+        for (int i = 0; i < 19 * CombatWalkerState.TICKS_PER_SECOND; i++) {
+            cooling.tickHeat(false);
+        }
+        checkStat(h, "cooling to 80% capacity", cooling.heat(), 8.0);
+        if (!cooling.isOverheated()) {
+            h.fail("protection must survive reload and stay engaged at exactly 80% heat");
+            return;
+        }
+        cooling.tickHeat(false);
+        if (CombatWalkerPilotHudPayload.forState(cooling).overheated()) {
+            h.fail("protection must release below 80% heat");
+            return;
+        }
         state.setHeat(5.0D);
         for (int i = 0; i < CombatWalkerState.TICKS_PER_SECOND; i++) {
             state.tickHeat(true);

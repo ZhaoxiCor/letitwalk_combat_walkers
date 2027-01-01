@@ -6,6 +6,7 @@ import com.combatwalkers.armament.contract.ArmamentReadout;
 import com.combatwalkers.armament.contract.StationReadout;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.content.CombatWalkerAccess;
+import com.combatwalkers.content.WalkerLavaStorage;
 import com.combatwalkers.content.WalkerWeaponState;
 import com.combatwalkers.network.CombatWalkerArmamentHudPayload;
 import com.combatwalkers.network.CombatWalkerArmamentHudPayload.HandAmmo;
@@ -397,9 +398,10 @@ public final class CannonHudReadoutGameTests {
         FriendlyByteBuf truncated = new FriendlyByteBuf(Unpooled.wrappedBuffer(bytes, 0, bytes.length - 3));
         expectDecodeFails(h, truncated, "truncated payload");
 
-        // Legacy HUD payload stays wire-compatible: exact round-trip of every old field.
+        // The base HUD carries the server's latched overheat flag separately from current heat.
         CombatWalkerPilotHudPayload legacy = new CombatWalkerPilotHudPayload(true, true, true, 3,
-                12.5D, 20.0D, 4.0D, 16.0D, 10.0D, 24.0D, 1.5D, 30.0D,
+                12.5D, 20.0D, 4.0D, 16.0D, 10.0D, 24.0D, 21.5D, 30.0D, true,
+                new WalkerLavaStorage(3_100_000_000L, 5_000_000_000L, false),
                 true, 45.5F, 64.0F, 1.25F, 2.5F, -1.5F, 0.75F, 3.0F,
                 "letitwalk_combat_walkers:training_smg", 17, 30, 12,
                 "letitwalk_combat_walkers:training_autocannon", 4, 10, 0);

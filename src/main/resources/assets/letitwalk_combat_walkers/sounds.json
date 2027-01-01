@@ -1,4 +1,8 @@
 {
+  "overheat_warning": {
+    "subtitle": "subtitles.letitwalk_combat_walkers.overheat_warning",
+    "sounds": ["letitwalk_combat_walkers:overheat_warning"]
+  },
   "threat_tracking": {
     "subtitle": "subtitles.letitwalk_combat_walkers.threat_tracking",
     "sounds": ["letitwalk_combat_walkers:threat_tracking"]

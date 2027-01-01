@@ -31,6 +31,7 @@ public final class CombatWalkerState {
     public static final double BASE_HEAT_DISSIPATION_PER_SECOND = 0.1D;
     public static final double GALLOP_HEAT_PER_SECOND = 0.75D;
     public static final double DASH_HEAT_FACTOR = 0.2D;
+    private static final double OVERHEAT_RELEASE_FRACTION = 0.8D;
     public static final int TICKS_PER_SECOND = 20;
     /**
      * Version 2 changed power grid and CPU from static stats to load resources.
@@ -58,6 +59,7 @@ public final class CombatWalkerState {
     private double maxPowerGrid = DEFAULT_MAX_STAT;
     private double heat = 0.0D;
     private double maxHeat = DEFAULT_MAX_STAT;
+    private boolean overheated;
     private int maxSpeedGear = CombatWalkerGear.DEFAULT_MAX_SPEED_GEAR;
     private boolean constructionMode = true;
     private boolean destroyed;
@@ -134,6 +136,15 @@ public final class CombatWalkerState {
         return maxHeat;
     }
 
+    public boolean isOverheated() {
+        return overheated;
+    }
+
+    /** Latch at full heat and release only below 80% of capacity. */
+    private void updateOverheat() {
+        overheated = heat >= maxHeat || (overheated && heat >= maxHeat * OVERHEAT_RELEASE_FRACTION);
+    }
+
     /**
      * Highest allowed displayed speed gear (one-based, 1..5).
      */
@@ -155,6 +166,7 @@ public final class CombatWalkerState {
             return false;
         }
         heat = clamped;
+        updateOverheat();
         return true;
     }
 
@@ -164,7 +176,14 @@ public final class CombatWalkerState {
      * @return true if the value changed
      */
     public boolean addHeat(double amount) {
-        return Double.isFinite(amount) && setHeat(heat + amount);
+        double next = heat + amount;
+        // Repeated fractional ticks can otherwise cross a threshold one tick early or late.
+        if (Math.abs(next - maxHeat) < EPSILON) {
+            next = maxHeat;
+        } else if (Math.abs(next - maxHeat * OVERHEAT_RELEASE_FRACTION) < EPSILON) {
+            next = maxHeat * OVERHEAT_RELEASE_FRACTION;
+        }
+        return setHeat(next);
     }
 
     /**
@@ -407,6 +426,7 @@ public final class CombatWalkerState {
         this.shield = maxShield;
         this.capacitance = DEFAULT_MAX_STAT;
         this.heat = 0.0D;
+        this.overheated = false;
         this.powerGrid = 0.0D;
         this.cpu = 0.0D;
         this.destroyed = false;
@@ -430,6 +450,7 @@ public final class CombatWalkerState {
         this.armor = Math.min(this.armor, this.maxArmor);
         this.capacitance = Math.min(this.capacitance, this.maxCapacitance);
         this.heat = Math.min(this.heat, this.maxHeat);
+        updateOverheat();
         this.powerGrid = Math.min(this.powerGrid, this.maxPowerGrid);
         this.cpu = Math.min(this.cpu, this.maxCpu);
         if (this.destroyed) {
@@ -464,6 +485,7 @@ public final class CombatWalkerState {
         tag.putDouble("MaxPowerGrid", maxPowerGrid);
         tag.putDouble("Heat", heat);
         tag.putDouble("MaxHeat", maxHeat);
+        tag.putBoolean("Overheated", overheated);
         tag.putInt("MaxSpeedGear", maxSpeedGear);
         tag.putBoolean("ConstructionMode", constructionMode);
         tag.putBoolean("Destroyed", destroyed);
@@ -505,6 +527,8 @@ public final class CombatWalkerState {
         state.cpu = readClamped(tag, "Cpu", state.maxCpu, 0.0D);
         state.powerGrid = readClamped(tag, "PowerGrid", state.maxPowerGrid, 0.0D);
         state.heat = readClamped(tag, "Heat", state.maxHeat, 0.0D);
+        state.overheated = tag.getBoolean("Overheated");
+        state.updateOverheat();
         state.constructionMode = !tag.contains("ConstructionMode") || tag.getBoolean("ConstructionMode");
         state.destroyed = tag.getBoolean("Destroyed") || state.armor <= 0.0D;
         if (tag.contains(ENERGY_PROXY_POS_TAG)) {

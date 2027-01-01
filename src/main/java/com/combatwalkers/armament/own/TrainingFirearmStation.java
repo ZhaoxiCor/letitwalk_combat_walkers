@@ -130,6 +130,9 @@ public final class TrainingFirearmStation implements WeaponStation {
             entry.setFireCooldown(entry.fireCooldown() - 1);
             dirty = true;
         }
+        if (combat.isOverheated()) {
+            return ExecutionResult.blocked(ExecutionReason.SAFETY_LOCKED, dirty);
+        }
         if (entry.reloadTicks() > 0) {
             int remaining = entry.reloadTicks() - 1;
             entry.setReloadTicks(remaining);

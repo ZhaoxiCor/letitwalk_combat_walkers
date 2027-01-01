@@ -87,6 +87,9 @@ public final class ModRegistry {
     public static final DeferredHolder<SoundEvent, SoundEvent> THREAT_MISSILE =
             SOUNDS.register("threat_missile", SoundEvent::createVariableRangeEvent);
 
+    public static final DeferredHolder<SoundEvent, SoundEvent> OVERHEAT_WARNING =
+            SOUNDS.register("overheat_warning", SoundEvent::createVariableRangeEvent);
+
     public static final DeferredBlock<ControlChairBlock> CONTROL_CHAIR = BLOCKS.register(
             "combat_walker_control_chair",
             () -> new ControlChairBlock(BlockBehaviour.Properties.of()

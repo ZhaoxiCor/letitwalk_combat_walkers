@@ -76,14 +76,7 @@ public final class MissileThreatHud {
         if (mc.level == null) return;
         int width = graphics.guiWidth();
         int height = graphics.guiHeight();
-        Component label = cue(warning.alert()).label();
-        int h = mc.font.lineHeight + 9;
-        int w = Math.max(2 * h, mc.font.width(label) + 8);
-        // Keep the frame above the existing 50 px target pointer and its distance readout.
-        int top = Math.max(2, height / 2 - 64 - h);
-        graphics.renderOutline(width / 2 - w / 2, top, w, h, MissileTargetHud.GREEN);
-        graphics.drawString(mc.font, label, width / 2 - mc.font.width(label) / 2,
-                top + (h - mc.font.lineHeight + 1) / 2, MissileTargetHud.GREEN, false);
+        CombatWalkerPilotHud.drawWarning(graphics, mc.font, cue(warning.alert()).label(), false);
 
         for (var bearing : warning.bearings()) {
             var entity = mc.level.getEntity(bearing.entityId());
