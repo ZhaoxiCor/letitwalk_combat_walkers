@@ -1,0 +1,25 @@
+// Applied only by runClient.cmd. Keep the upstream GameTest setup unchanged on disk.
+gradle.beforeProject { p ->
+    if (p != p.rootProject) return
+
+    p.pluginManager.withPlugin('net.neoforged.moddev') {
+        def neo = p.extensions.getByName('neoForge')
+        def main = p.sourceSets.getByName('main')
+        neo.runs.create('client') { run ->
+            run.client()
+            run.sourceSet.set(main)
+            run.gameDirectory.set(p.layout.projectDirectory.dir('run/client'))
+            run.programArgument('--username')
+            run.programArgument('Dev1')
+            run.jvmArgument('-Xmx4G')
+        }
+        p.afterEvaluate {
+            // The upstream mod model also includes the GameTest sources.
+            def mod = neo.mods.getByName(p.mod_id)
+            mod.modSourceSets.set([main])
+            neo.runs.getByName('client').loadedMods.set([mod])
+            def clientTask = p.tasks.named('runClient')
+            p.logger.lifecycle("Configured ${clientTask.name} for ${p.mod_id} in run/client")
+        }
+    }
+}
