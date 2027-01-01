@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.ICapabilityInvalidationListener;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
@@ -55,9 +56,13 @@ final class WalkerPipeNetwork {
 
     static boolean canConnect(Level level, BlockPos target, Direction face) {
         if (!level.hasChunkAt(target)) return false;
-        Block block = level.getBlockState(target).getBlock();
-        return block instanceof WalkerPipeBlock || block instanceof CombatWalkerEnergyProxyBlock
-                || handler(level, target, face) != null;
+        BlockState state = level.getBlockState(target);
+        if (isPipe(state)) return !EncasedWalkerPipeBlock.isSealed(state, face);
+        return state.getBlock() instanceof CombatWalkerEnergyProxyBlock || handler(level, target, face) != null;
+    }
+
+    static boolean isPipe(BlockState state) {
+        return state.getBlock() instanceof WalkerPipeBlock || state.getBlock() instanceof EncasedWalkerPipeBlock;
     }
 
     @Nullable
@@ -78,18 +83,21 @@ final class WalkerPipeNetwork {
         visited.add(proxy);
         while (!queue.isEmpty()) {
             BlockPos from = queue.removeFirst();
+            BlockState fromState = level.getBlockState(from);
             for (Direction side : SIDES) {
+                if (EncasedWalkerPipeBlock.isSealed(fromState, side)) continue;
                 BlockPos pos = from.relative(side);
                 if (visited.contains(pos)) continue;
                 if (watched.add(pos)) level.registerCapabilityListener(pos, boundaryChanged);
                 if (!level.hasChunkAt(pos)) continue;
-                Block block = level.getBlockState(pos).getBlock();
-                if (block instanceof WalkerPipeBlock) {
+                BlockState target = level.getBlockState(pos);
+                Direction face = side.getOpposite();
+                if (isPipe(target)) {
+                    if (EncasedWalkerPipeBlock.isSealed(target, face)) continue;
                     visited.add(pos);
                     queue.addLast(pos);
-                } else if (!(block instanceof CombatWalkerEnergyProxyBlock) && !pos.equals(corePos)) {
+                } else if (!(target.getBlock() instanceof CombatWalkerEnergyProxyBlock) && !pos.equals(corePos)) {
                     // Check every reachable face. The first one may be a motor's shaft or panel.
-                    Direction face = side.getOpposite();
                     IFluidHandler endpoint = handler(level, pos, face);
                     if (endpoint != null) {
                         ports.add(new Port(pos, face));

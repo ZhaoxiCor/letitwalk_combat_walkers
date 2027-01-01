@@ -272,6 +272,7 @@
   "message.letitwalk_combat_walkers.recovered_hands": "Recovered equipment from %s removed hands",
   "block.letitwalk_combat_walkers.combat_walker_energy_proxy": "Combat Walker Energy Proxy",
   "block.letitwalk_combat_walkers.walker_pipe": "Walker Pipe",
+  "block.letitwalk_combat_walkers.encased_walker_pipe": "Encased Walker Pipe",
   "block.letitwalk_combat_walkers.lava_motor": "Lava Motor",
   "tooltip.letitwalk_combat_walkers.lava_motor.ports": "Supply lava from either side. Hold right-click on the rear panel to set speed and direction.",
   "tooltip.letitwalk_combat_walkers.lava_motor.pilot": "Runs only while a player occupies this walker's control chair.",

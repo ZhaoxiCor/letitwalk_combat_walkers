@@ -13,6 +13,7 @@ import com.combatwalkers.content.CombatWalkerCoreProfile;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlock;
 import com.combatwalkers.content.CombatWalkerEnergyProxyBlockEntity;
 import com.combatwalkers.content.CombatWalkerEnergyProxyItem;
+import com.combatwalkers.content.EncasedWalkerPipeBlock;
 import com.combatwalkers.content.LavaMotorBlock;
 import com.combatwalkers.content.LavaMotorBlockEntity;
 import com.combatwalkers.content.WalkerPipeBlock;
@@ -42,6 +43,7 @@ import com.combatwalkers.content.WalkerHandBlockEntity;
 import com.combatwalkers.content.WalkerHandItem;
 import com.combatwalkers.entity.ControlChairSeatEntity;
 import com.simibubi.create.api.stress.BlockStressValues;
+import com.simibubi.create.content.decoration.encasing.EncasingRegistry;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -52,6 +54,7 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -160,6 +163,9 @@ public final class ModRegistry {
                     .mapColor(MapColor.METAL).strength(1.5F, 4.0F)
                     .sound(SoundType.COPPER).requiresCorrectToolForDrops().noOcclusion()));
     public static final DeferredItem<BlockItem> WALKER_PIPE_ITEM = ITEMS.registerSimpleBlockItem(WALKER_PIPE);
+    public static final DeferredBlock<EncasedWalkerPipeBlock> ENCASED_WALKER_PIPE = BLOCKS.register("encased_walker_pipe",
+            () -> new EncasedWalkerPipeBlock(BlockBehaviour.Properties.ofFullCopy(COMBAT_WALKER_CASING.get())
+                    .lootFrom(WALKER_PIPE)));
 
     public static final DeferredBlock<LavaMotorBlock> LAVA_MOTOR = BLOCKS.register("lava_motor",
             () -> new LavaMotorBlock(BlockBehaviour.Properties.of()
@@ -502,7 +508,9 @@ public final class ModRegistry {
                     .title(Component.translatable("itemGroup.letitwalk_combat_walkers.blocks"))
                     .icon(() -> COMBAT_WALKER_CASING_ITEM.get().getDefaultInstance())
                     .displayItems((parameters, output) -> {
-                        BLOCKS.getEntries().forEach(block -> output.accept(block.get()));
+                        BLOCKS.getEntries().forEach(block -> {
+                            if (block.get().asItem() != Items.AIR) output.accept(block.get());
+                        });
                         for (var entry : ITEMS.getEntries()) {
                             Item item = entry.get();
                             if (!(item instanceof BlockItem)) {
@@ -541,6 +549,7 @@ public final class ModRegistry {
                 event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, LAVA_MOTOR_BLOCK_ENTITY.get(),
                         LavaMotorBlockEntity::getFluidInput));
         modBus.addListener((FMLCommonSetupEvent event) -> {
+            event.enqueueWork(() -> EncasingRegistry.addVariant(WALKER_PIPE.get(), ENCASED_WALKER_PIPE.get()));
             BlockStressValues.CAPACITIES.register(LAVA_MOTOR.get(), () -> LavaMotorBlockEntity.STRESS_PER_RPM);
             BlockStressValues.RPM.register(LAVA_MOTOR.get(),
                     new BlockStressValues.GeneratedRpm(CreativeMotorBlockEntity.MAX_SPEED, true));

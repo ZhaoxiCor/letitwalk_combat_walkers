@@ -272,6 +272,7 @@
   "message.letitwalk_combat_walkers.recovered_hands": "已取回 %s 个已拆除手部的装备",
   "block.letitwalk_combat_walkers.combat_walker_energy_proxy": "战斗步行机能量代理",
   "block.letitwalk_combat_walkers.walker_pipe": "步行机管线",
+  "block.letitwalk_combat_walkers.encased_walker_pipe": "包覆步行机管线",
   "block.letitwalk_combat_walkers.lava_motor": "熔岩马达",
   "tooltip.letitwalk_combat_walkers.lava_motor.ports": "两侧注入熔岩，长按背面面板调整转速和转向",
   "tooltip.letitwalk_combat_walkers.lava_motor.pilot": "仅在本机控制椅有人就座时运转",

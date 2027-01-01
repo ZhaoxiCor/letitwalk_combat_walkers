@@ -1,0 +1,6 @@
+{
+  "parent": "letitwalk_combat_walkers:block/encased_walker_pipe/flat",
+  "textures": {
+    "panel": "letitwalk_combat_walkers:block/olive/encased_walker_pipe"
+  }
+}

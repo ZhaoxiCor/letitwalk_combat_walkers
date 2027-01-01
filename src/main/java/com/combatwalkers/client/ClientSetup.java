@@ -1,17 +1,23 @@
 package com.combatwalkers.client;
 
 import com.combatwalkers.ModRegistry;
+import com.simibubi.create.CreateClient;
+import com.simibubi.create.content.decoration.encasing.EncasedCTBehaviour;
 import com.simibubi.create.foundation.block.connected.AllCTTypes;
 import com.simibubi.create.foundation.block.connected.CTModel;
 import com.simibubi.create.foundation.block.connected.CTSpriteShiftEntry;
 import com.simibubi.create.foundation.block.connected.CTSpriteShifter;
-import com.simibubi.create.foundation.block.connected.SimpleCTBehaviour;
 import com.simibubi.create.foundation.model.ModelSwapper;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.PipeBlock;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.common.NeoForge;
+
+import java.util.List;
 
 public final class ClientSetup {
     private static final CTSpriteShiftEntry WALKER_CASING = CTSpriteShifter.getCT(
@@ -26,6 +32,7 @@ public final class ClientSetup {
         modBus.addListener(ClientSetup::registerRenderers);
         modBus.addListener(LavaMotorRenderer::registerVisual);
         modBus.addListener(ClientSetup::registerAdditionalModels);
+        modBus.addListener(ClientSetup::registerCasingConnectivity);
         modBus.addListener(ClientSetup::connectCasingTextures);
         modBus.addListener(ClientSetup::registerScreens);
         NeoForge.EVENT_BUS.addListener(ChairPilotClient::onScreenOpening);
@@ -64,10 +71,21 @@ public final class ClientSetup {
         }
     }
 
+    private static void registerCasingConnectivity(FMLClientSetupEvent event) {
+        event.enqueueWork(() -> {
+            var casings = CreateClient.CASING_CONNECTIVITY;
+            casings.makeCasing(ModRegistry.COMBAT_WALKER_CASING.get(), WALKER_CASING);
+            casings.make(ModRegistry.ENCASED_WALKER_PIPE.get(), WALKER_CASING,
+                    (state, face) -> !state.getValue(PipeBlock.PROPERTY_BY_DIRECTION.get(face)));
+        });
+    }
+
     private static void connectCasingTextures(ModelEvent.ModifyBakingResult event) {
-        ModelSwapper.swapModels(event.getModels(),
-                ModelSwapper.getAllBlockStateModelLocations(ModRegistry.COMBAT_WALKER_CASING.get()),
-                model -> new CTModel(model, new SimpleCTBehaviour(WALKER_CASING)));
+        var behaviour = new EncasedCTBehaviour(WALKER_CASING);
+        for (Block block : List.of(ModRegistry.COMBAT_WALKER_CASING.get(), ModRegistry.ENCASED_WALKER_PIPE.get())) {
+            ModelSwapper.swapModels(event.getModels(), ModelSwapper.getAllBlockStateModelLocations(block),
+                    model -> new CTModel(model, behaviour));
+        }
     }
 
     private static void registerScreens(RegisterMenuScreensEvent event) {

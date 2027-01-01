@@ -1,0 +1,16 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "panel": "letitwalk_combat_walkers:block/olive/combat_walker_casing",
+    "particle": "#panel"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 15],
+      "to": [16, 16, 16],
+      "faces": {
+        "south": {"uv": [0, 0, 16, 16], "texture": "#panel", "cullface": "south"}
+      }
+    }
+  ]
+}

@@ -1,9 +1,17 @@
 package com.combatwalkers.content;
 
 import com.mojang.serialization.MapCodec;
+import com.simibubi.create.content.decoration.encasing.EncasableBlock;
+import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
@@ -12,13 +20,14 @@ import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.function.UnaryOperator;
 
 /** Six independent connections. The proxy handles fluid transfer, so pipes need no ticker or tank. */
-public final class WalkerPipeBlock extends PipeBlock {
+public final class WalkerPipeBlock extends PipeBlock implements EncasableBlock, IWrenchable {
     public static final MapCodec<WalkerPipeBlock> CODEC = simpleCodec(WalkerPipeBlock::new);
 
     public WalkerPipeBlock(Properties properties) {
@@ -55,6 +64,17 @@ public final class WalkerPipeBlock extends PipeBlock {
     }
 
     @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                              Player player, InteractionHand hand, BlockHitResult hit) {
+        return tryEncase(state, level, pos, stack, player, hand, hit);
+    }
+
+    @Override
+    public InteractionResult onWrenched(BlockState state, UseOnContext context) {
+        return InteractionResult.PASS;
+    }
+
+    @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         BlockState state = defaultBlockState();
         BlockPos pos = context.getClickedPos();
@@ -70,7 +90,8 @@ public final class WalkerPipeBlock extends PipeBlock {
                                      BlockPos pos, BlockPos neighborPos) {
         boolean connected = level instanceof Level world
                 ? WalkerPipeNetwork.canConnect(world, neighborPos, side.getOpposite())
-                : neighbor.is(this) || neighbor.getBlock() instanceof CombatWalkerEnergyProxyBlock;
+                : neighbor.getBlock() instanceof CombatWalkerEnergyProxyBlock
+                        || WalkerPipeNetwork.isPipe(neighbor) && !EncasedWalkerPipeBlock.isSealed(neighbor, side.getOpposite());
         return state.setValue(PROPERTY_BY_DIRECTION.get(side), connected);
     }
 
