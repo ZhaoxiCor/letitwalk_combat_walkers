@@ -1,5 +1,6 @@
 package com.combatwalkers.client;
 
+import com.combatwalkers.content.CoolingControlFlags;
 import com.combatwalkers.content.FlightControlFlags;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,6 +26,7 @@ public enum PilotFunction {
     CRAB("crab", 262144),
     JET_ASSIST_BOOST("jet_assist_boost", 0),
     JET_ASSIST_STEER("jet_assist_steer", 0),
+    ACTIVE_COOLING("active_cooling", CoolingControlFlags.ACTIVE_COOLING),
     FIRE_CONTROL_TOGGLE("fire_control_toggle", 0),
     AIM_ASSIST_TOGGLE("aim_assist_toggle", 0),
     RADAR_RANGE("radar_range", 0),

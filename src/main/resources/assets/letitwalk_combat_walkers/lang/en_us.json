@@ -351,6 +351,8 @@
   "item.letitwalk_combat_walkers.guidance_proximity_fuze": "Proximity Guidance Fuze",
   "item.letitwalk_combat_walkers.guidance_impact_fuze": "Impact Guidance Fuze",
   "item.letitwalk_combat_walkers.guidance_high_performance_impact_fuze": "High Performance Impact Guidance Fuze",
+  "gui.letitwalk_combat_walkers.function.active_cooling": "Active cooling (hold)",
+  "gui.letitwalk_combat_walkers.short.active_cooling": "Cool",
   "gui.letitwalk_combat_walkers.function.switch_missile_target": "Switch primary missile target",
   "gui.letitwalk_combat_walkers.short.switch_missile_target": "Target",
   "subtitles.letitwalk_combat_walkers.missile_acquiring": "Radar acquiring target",

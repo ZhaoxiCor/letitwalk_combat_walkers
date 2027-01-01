@@ -351,6 +351,8 @@
   "item.letitwalk_combat_walkers.guidance_proximity_fuze": "近炸引导头",
   "item.letitwalk_combat_walkers.guidance_impact_fuze": "碰炸引导头",
   "item.letitwalk_combat_walkers.guidance_high_performance_impact_fuze": "高性能碰炸引导头",
+  "gui.letitwalk_combat_walkers.function.active_cooling": "主动散热（按住）",
+  "gui.letitwalk_combat_walkers.short.active_cooling": "散热",
   "gui.letitwalk_combat_walkers.function.switch_missile_target": "切换导弹主目标",
   "gui.letitwalk_combat_walkers.short.switch_missile_target": "换目标",
   "subtitles.letitwalk_combat_walkers.missile_acquiring": "雷达正在锁定目标",

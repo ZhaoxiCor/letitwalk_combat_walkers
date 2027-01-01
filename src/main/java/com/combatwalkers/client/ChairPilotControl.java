@@ -3,6 +3,7 @@ package com.combatwalkers.client;
 import com.combatwalkers.armament.contract.TriggerGroup;
 import com.combatwalkers.content.CombatWalkerAccess;
 import com.combatwalkers.content.ControlChairBlockEntity;
+import com.combatwalkers.content.CoolingControlFlags;
 import com.combatwalkers.content.FaceRef;
 import com.combatwalkers.content.FlightControlFlags;
 import com.combatwalkers.content.JetAssistFlags;
@@ -71,7 +72,8 @@ public final class ChairPilotControl {
     private static final PilotFunction[] HOLD_BIT_FUNCTIONS = {
             PilotFunction.FORWARD, PilotFunction.BACK, PilotFunction.LEFT, PilotFunction.RIGHT,
             PilotFunction.SUSPENSION_UP, PilotFunction.SUSPENSION_DOWN, PilotFunction.JUMP, PilotFunction.FLIGHT_DESCEND,
-            PilotFunction.GALLOP, PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB
+            PilotFunction.GALLOP, PilotFunction.FLIGHT, PilotFunction.DASH, PilotFunction.GRAB,
+            PilotFunction.ACTIVE_COOLING
     };
 
     @Nullable
@@ -128,7 +130,7 @@ public final class ChairPilotControl {
     // another input source (e.g. a redstone proxy) while no pilot key is held.
     private static final int PILOT_HOLD_MASK = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128
             | 32768 | 65536 | 131072 | 262144 | JetAssistFlags.BOOST | JetAssistFlags.STEER
-            | FlightControlFlags.DESCEND;
+            | FlightControlFlags.DESCEND | CoolingControlFlags.ACTIVE_COOLING;
 
     private ChairPilotControl() {
     }

@@ -178,6 +178,13 @@ public final class ChairKeymap {
                 }
                 migrated = true;
             }
+            if (fileVersion < 10) {
+                // Only offer the new default once, without replacing an existing U binding.
+                if (!hasFunction(PilotFunction.ACTIVE_COOLING) && !BINDINGS.containsKey(GLFW.GLFW_KEY_U)) {
+                    putFunction(GLFW.GLFW_KEY_U, PilotFunction.ACTIVE_COOLING);
+                }
+                migrated = true;
+            }
             if (migrated) {
                 save();
             }
@@ -389,6 +396,7 @@ public final class ChairKeymap {
         putFunction(GLFW.GLFW_KEY_B, PilotFunction.AIM_ASSIST_TOGGLE);
         putFunction(GLFW.GLFW_KEY_N, PilotFunction.RADAR_RANGE);
         putFunction(GLFW.GLFW_KEY_Y, PilotFunction.SWITCH_MISSILE_TARGET);
+        putFunction(GLFW.GLFW_KEY_U, PilotFunction.ACTIVE_COOLING);
         putFunction(GLFW.GLFW_KEY_CAPS_LOCK, PilotFunction.LEAN);
         putFunction(GLFW.GLFW_KEY_TAB, PilotFunction.LEAN_MODE);
         putFunction(GLFW.GLFW_KEY_1, PilotFunction.LIMB_1);
@@ -545,7 +553,7 @@ public final class ChairKeymap {
                 Files.createDirectories(path.getParent());
             }
             JsonObject root = new JsonObject();
-            root.addProperty("version", 9);
+            root.addProperty("version", 10);
             JsonObject keys = new JsonObject();
             for (Map.Entry<Integer, KeyBinding> entry : BINDINGS.entrySet()) {
                 KeyBinding binding = entry.getValue();
